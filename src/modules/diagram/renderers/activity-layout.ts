@@ -138,6 +138,8 @@ const LABEL_SIZE = 12
 const LABEL_LINE = 15
 const HEAD_SIZE = 14
 const HEAD_LINE = 18
+/** Nét khung làn (swimlane) đậm hơn nét hình như Visual Paradigm. */
+const LANE_STROKE = 2.4
 const GUTTER_PAD = 14
 const TRACK_GAP = 12
 const GUTTER_MIN = 30
@@ -496,8 +498,9 @@ export const layoutActivity = (d: ActivityLayoutInput): Scene => {
   if (named) {
     lanes.forEach((lane, i) => {
       const id = `lane:${lane.id || i}`
-      scene.rect(id, laneX[i], 0, laneRight[i] - laneX[i], bottom, { name: lane.name, container: true })
-      scene.rect(`${id}#head`, laneX[i], 0, laneRight[i] - laneX[i], headH, { name: lane.name })
+      // Kiểu Visual Paradigm: ô tên làn nền trắng (không tô như action), khung làn và vạch dưới tên làn nét đậm
+      scene.rect(id, laneX[i], 0, laneRight[i] - laneX[i], bottom, { name: lane.name, container: true, strokeWidth: LANE_STROKE })
+      scene.rect(`${id}#head`, laneX[i], 0, laneRight[i] - laneX[i], headH, { name: lane.name, fill: PAPER, strokeWidth: LANE_STROKE })
       headLines[i].forEach((line, k) =>
         scene.text(`${id}#t${k}`, (laneX[i] + laneRight[i]) / 2, headH / 2 + (k - (headLines[i].length - 1) / 2) * HEAD_LINE, line, { owner: `${id}#head`, size: HEAD_SIZE, baseline: "central" })
       )

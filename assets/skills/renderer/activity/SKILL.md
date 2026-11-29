@@ -41,7 +41,7 @@ stub: false
 | `activity_nodes[kind=merge]` | Merge node | the same diamond, no text |
 | `activity_nodes[kind=fork]` / `join` | Fork / join node | thick black bar |
 | `activity_flows[]` | Control flow | solid line, **open arrowhead**, `[guard]` written on the line when `guard` is set |
-| `activity_nodes[].lane` | Activity partition (swimlane) | vertical lane, header = exact actor name, `system` ⇒ `System` (`Hệ thống` in a Vietnamese document) |
+| `activity_nodes[].lane` | Activity partition (swimlane) | vertical lane with a thick frame (as Visual Paradigm), white header (not filled like an action) = exact actor name, `system` ⇒ `System` (`Hệ thống` in a Vietnamese document) |
 
 - Lanes appear in the order their first node appears in `activity_nodes[]`. A node without a lane (initial, decision, merge, fork, join, final usually) sits in the lane of the node before it along the flow, else the node after it. No node has a lane ⇒ no lane frames.
 - Lane actors follow the actor–use case model (`plantuml-conventions` rule 6): an actor of the use case, general actor kept, never a leaf actor, never a Frontend / Backend / Database lane.
