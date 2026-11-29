@@ -81,7 +81,7 @@ Source fields: `use_cases[<owner>].name/.activity_nodes[].id/.kind/.name/.lane/.
 Engine `svg` (no PlantUML source): built in code, fill `#7ACFF5` (`activity.renderer.ts`, `activity-layout.ts`, swimlane layout from FLF-340).
 
 - One diagram per use case that has `activity_nodes[]` (`owner_kind = use_case`, `owner_id` = use case id, `section = feature:<id>` of the use case's feature, else `fixed:2.2.2`); title `Activity Diagram - <use case>`. Not split.
-- Initial = solid dot; activity final = bullseye; action = rounded rectangle with a verb phrase; decision = diamond (a flat hexagon holding the question when `name` is set); merge = diamond; fork / join = thick black bar; control flow = solid line, open arrowhead, `[guard]` on the line.
+- Initial = solid dot; activity final = bullseye; action = rounded rectangle with a verb phrase; decision = small blue diamond with the question written beside it (never inside); merge = the same diamond, no text; flows that come together enter a merge, not an action; fork / join = thick black bar; control flow = solid line, open arrowhead, `[guard]` on the line.
 - Lanes = `lane` of the nodes (actor id ⇒ exact actor name, `system` ⇒ System); a node without a lane sits in the lane of its predecessor. No lane anywhere ⇒ no lane frames.
 - Orthogonal lines; a loop back to an earlier node goes up a gutter. Full rules: `renderer/activity/SKILL.md`.
 
