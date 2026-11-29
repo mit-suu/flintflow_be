@@ -73,11 +73,18 @@ describe("renderActivity - mỗi use case có luồng xử lý một hình (ph�
     expect(svgTitleOf(parts[0].source)).toBe(`Activity Diagram - ${UC_NAME}`)
     expect(parts[0].issues).toEqual([])
     expect(parts[0].source).toContain("[invalid]")
-    // Câu hỏi nằm trong hình thoi (UML) — có thể xuống dòng
+    // Câu hỏi đặt bên trái thoi (kiểu VP), căn phải — có thể xuống dòng
     expect(parts[0].source).toMatch(/Credentials[\s\S]*valid\?/)
-    expect(parts[0].source).toMatch(/<polygon points="[^"]+"/)
-    const diamond = /<polygon points="([^"]+)"[^>]*>\s*(?:<title>)?/.exec(parts[0].source)!
-    expect(diamond[1].trim().split(/\s+/)).toHaveLength(4)
+    expect(parts[0].source).toMatch(/text-anchor="end"[^>]*>Credentials/)
+    const diamond = /<polygon points="([^"]+)"([^>]*)>/.exec(parts[0].source)!
+    const pts = diamond[1].trim().split(/\s+/).map((p) => p.split(",").map(Number))
+    expect(pts).toHaveLength(4)
+    // Thoi nhỏ cố định, hẹp-cao, tô xanh như action — không phình theo chữ, không trắng
+    const xs = pts.map(([x]) => x)
+    const ys = pts.map(([, y]) => y)
+    expect(Math.max(...xs) - Math.min(...xs)).toBe(28)
+    expect(Math.max(...ys) - Math.min(...ys)).toBe(44)
+    expect(diamond[2]).toContain('fill="#7ACFF5"')
   })
 
   it("không function nào có nút ⇒ không có hình; renderKind ghi source_hash", () => {
