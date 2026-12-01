@@ -150,6 +150,18 @@ describe("findUndoTarget - chọn lô nào để hoàn tác", () => {
     expect(findUndoTarget(afterSecondUndo)).toBeNull()
   })
 
+  it("bỏ qua lô Xoá đoạn hướng dẫn (system_change + hoàn tác của nó); lô thay đổi hệ thống khác vẫn undo được", () => {
+    const history = [
+      change({ seq: 1, txn: "T1", path: "actors[id=A01].name" }),
+      change({ seq: 2, txn: "guidance-removal:FLAG-1-1", path: "custom_sections[id=CS01].blocks", by: "system_change:FLAG-1-1" }),
+      change({ seq: 3, txn: "guidance-removal:FLAG-1-1", path: "flags[id=FLAG-1].resolved_at", by: "system_change:FLAG-1-1" })
+    ]
+    expect(findUndoTarget(history)?.txn).toBe("T1")
+    expect(findUndoTarget([...history, change({ seq: 4, txn: "guidance-removal:FLAG-1-1:revert", path: "custom_sections[id=CS01].blocks" })])?.txn).toBe("T1")
+    const other = change({ seq: 5, txn: "template-migration:M1", path: "actors[id=A01].name", by: "system_change:M1" })
+    expect(findUndoTarget([...history, other])?.txn).toBe("template-migration:M1")
+  })
+
   it("lịch sử rỗng ⇒ null", () => {
     expect(findUndoTarget([])).toBeNull()
   })

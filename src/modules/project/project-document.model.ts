@@ -1,5 +1,9 @@
 import mongoose, { Schema, Document } from "mongoose"
 
+/** FLF-509: loại tài liệu đính kèm của dự án — tham khảo (mặc định) hay Phản hồi (BF §3.6). */
+export const PROJECT_DOCUMENT_KINDS = ["reference", "feedback"] as const
+export type ProjectDocumentKind = (typeof PROJECT_DOCUMENT_KINDS)[number]
+
 export interface IProjectDocument extends Document {
   projectId: mongoose.Types.ObjectId
   uploadedBy: mongoose.Types.ObjectId
@@ -40,12 +44,22 @@ export interface IProjectDocument extends Document {
    */
   supersededBy?: mongoose.Types.ObjectId | null
   supersededAt?: Date | null
+  /**
+   * FLF-509 (BF §3.6): `feedback` = tài liệu Phản hồi (kết quả UAT, ticket hỗ trợ, review người dùng) — rút yêu cầu thêm kết
+   * luận viết sai / còn thiếu / mục tiêu chưa đạt. Tài liệu cũ / mặc định: `reference` (tài liệu tham khảo).
+   */
+  kind?: ProjectDocumentKind
   createdAt: Date
   updatedAt: Date
 }
 
 const projectDocumentSchema = new Schema<IProjectDocument>(
   {
+    kind: {
+      type: String,
+      enum: PROJECT_DOCUMENT_KINDS,
+      default: "reference"
+    },
     projectId: {
       type: Schema.Types.ObjectId,
       ref: "Project",

@@ -35,6 +35,10 @@ export const spineProjectSchema = z.strictObject({
   system_name: z.string().nullable().default(null),
   vision: z.string().nullable(),
   goals: z.array(z.string()),
+  /** FLF-509: KPI theo mục tiêu (`goal` = chữ một phần tử của `goals`). Spine cũ không có field ⇒ chưa có KPI. */
+  goal_kpis: z
+    .array(z.strictObject({ goal: z.string().min(1), statement: z.string().min(1), source: z.enum(["user", "ai"]) }))
+    .optional(),
   type: z.string().nullable(),
   domain: z.string().nullable(),
   complexity: z.string().nullable(),

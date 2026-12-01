@@ -230,7 +230,7 @@ describe("FLF-453 - nhánh 3: không mục nào cần rà ⇒ bỏ qua vòng rà
   })
 })
 
-describe("FLF-453 - nhánh 4: nghi sai nghiệp vụ ra 2 phương án + khuyến nghị", () => {
+describe("FLF-453 - nhánh 4: nghi sai nghiệp vụ ra 2-4 phương án, khuyến nghị chỉ khi chắc", () => {
   it("AI rà trả rule business_logic_suspicion ⇒ cờ vàng mang cả hai phương án và khuyến nghị trong message", async () => {
     const SUSPICION = "Bước duyệt bỏ qua vai trò Quản lý. Phương án A: giữ như file (rủi ro: vượt quyền), ưu điểm nhanh. Phương án B: thêm bước duyệt của Quản lý, ưu điểm đúng quy trình, nhược điểm chậm hơn. Khuyến nghị: B vì đúng quy trình đã ký kết."
     const { projectId, importId, userId } = await toReviewGate("fixed", {
@@ -253,14 +253,18 @@ describe("FLF-453 - nhánh 4: nghi sai nghiệp vụ ra 2 phương án + khuyế
     expect(flag!.message).toContain("Phương án B")
     expect(flag!.message).toContain("Khuyến nghị")
 
-    // Prompt thật gửi AI buộc đúng định dạng: nghi ngờ, 2 phương án kèm ưu/nhược + rủi ro/giả định, đúng một khuyến nghị kèm lý do
+    // Prompt thật gửi AI buộc đúng định dạng: nghi ngờ, 2-4 phương án kèm hậu quả (ưu/nhược + rủi ro/giả định), khuyến
+    // nghị chỉ khi chắc kèm căn cứ (BF nguyên tắc 10 luật (c), không còn ngoại lệ luôn khuyến nghị)
     expect(reviewPrompts.length).toBeGreaterThan(0)
     const prompt = reviewPrompts[0]
     const order = ["Phương án A:", "Phương án B:", "Khuyến nghị:"].map((k) => prompt.indexOf(k))
     expect(order.every((i) => i >= 0), JSON.stringify(order)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
     expect(prompt).toMatch(/pros\/cons and\s+risk\/assumption/)
-    expect(prompt).toMatch(/exactly one of\s+A or B with the reason/)
+    expect(prompt).toMatch(/2 to 4\s+options/)
+    expect(prompt).toMatch(/only\s+when sure/)
+    expect(prompt).not.toMatch(/always\s+come with one recommendation/)
+    expect(prompt).not.toMatch(/recommend the safer option/)
     // Không còn câu cấm chọn bên mâu thuẫn với khuyến nghị (BF nguyên tắc 10)
     expect(prompt).not.toMatch(/do not pick a side/i)
   })
@@ -400,5 +404,58 @@ describe("FLF-453 - nút Rà soát bằng AI cho từng mục chỉ được Cod
     expect(run.status, JSON.stringify(run.body.error)).toBe(200)
     expect(calls).toBe(full.calls - 1)
     expect(await listed()).toBeUndefined()
+  })
+})
+
+describe("AI rà gặp chữ hướng dẫn của mẫu còn sót (guidance_leftover) ⇒ cờ Cần xem có Xoá đoạn này / Giữ nguyên", () => {
+  it("phát hiện trỏ một đoạn văn ⇒ cờ import_needs_review target guidance:<block>; Giữ nguyên đóng cờ, đánh dấu đoạn là nội dung", async () => {
+    const { projectId, importId, userId } = await toReviewGate("fixed", {
+      srs: { extraBody: styled("u2", "5.10 Document Conventions") + p("[Describe the conventions.]") }
+    })
+    expect((await ImportedDocument.findById(importId))!.status).toBe("reviewing")
+    const block = (await DocBlock.findOne({ projectId, doc_version: IMPORTED_DOC_VERSION, section_id: "fixed:1", kind: "paragraph" }).lean())!
+    expect(block, "cần một đoạn văn ở mục được rà").toBeTruthy()
+    const leftover = { rule: "guidance_leftover", section_id: "fixed:1", message: "Đoạn này là chữ hướng dẫn của mẫu. Đề xuất: xoá đoạn này", block_ids: [block.block_id] }
+    mockOverrides.next = (prompt) => (prompt.includes("# Import Review Existing") ? JSON.stringify({ findings: [leftover, leftover] }) : fakeMode1(prompt))
+    const headers = await asHttp(projectId, userId)
+    const run = await request(app).post(`/api/v1/projects/${projectId}/import/review/run`).set(headers).send({ import_id: importId })
+    expect(run.status, JSON.stringify(run.body.error)).toBe(200)
+    const spine = (await spineRepository.get(projectId))!
+    const flags = spine.flags.filter((f) => f.target_id === `guidance:${block.block_id}`)
+    // Hai phát hiện trùng đoạn ⇒ một cờ; không thành cờ import_review thường
+    expect(flags).toHaveLength(1)
+    expect(flags[0]).toMatchObject({ rule_id: "import_needs_review", level: "yellow", resolved_at: null })
+    expect(spine.flags.some((f) => f.rule_id === "import_review" && f.message.includes("chữ hướng dẫn của mẫu"))).toBe(false)
+
+    const kept = await request(app).post(`/api/v1/projects/${projectId}/flags/${flags[0].id}/keep-guidance`).set(headers).send({})
+    expect(kept.status, JSON.stringify(kept.body.error)).toBe(200)
+    expect(kept.body.data.resolved_at).not.toBeNull()
+    expect((await DocBlock.findOne({ _id: block._id }).lean())?.guidance_by).toContain("user-kept")
+    // Bấm lại ⇒ không lỗi, cờ vẫn đóng
+    expect((await request(app).post(`/api/v1/projects/${projectId}/flags/${flags[0].id}/keep-guidance`).set(headers).send({})).status).toBe(200)
+    // Cờ không phải đoạn nghi hướng dẫn ⇒ từ chối
+    const other = spine.flags.find((f) => f.resolved_at === null && !f.target_id?.startsWith("guidance:"))
+    if (other) {
+      const refused = await request(app).post(`/api/v1/projects/${projectId}/flags/${other.id}/keep-guidance`).set(headers).send({})
+      expect(refused.status).toBe(400)
+      expect(refused.body.error.code).toBe("FLAG_NOT_GUIDANCE")
+    }
+  })
+})
+
+describe("guidance_leftover trên đoạn người dùng đã Giữ nguyên", () => {
+  it("bỏ hẳn phát hiện: không có cờ Cần xem của đoạn nghi hướng dẫn lẫn cờ import_review thường", async () => {
+    const { projectId, importId, userId } = await toReviewGate("fixed", {
+      srs: { extraBody: styled("u2", "5.10 Document Conventions") + p("[Describe the conventions.]") }
+    })
+    const block = (await DocBlock.findOne({ projectId, doc_version: IMPORTED_DOC_VERSION, section_id: "fixed:1", kind: "paragraph" }).lean())!
+    await DocBlock.updateOne({ _id: block._id }, { $addToSet: { guidance_by: "user-kept" } })
+    const leftover = { rule: "guidance_leftover", section_id: "fixed:1", message: "Đoạn này là chữ hướng dẫn của mẫu. Đề xuất: xoá đoạn này", block_ids: [block.block_id] }
+    mockOverrides.next = (prompt) => (prompt.includes("# Import Review Existing") ? JSON.stringify({ findings: [leftover] }) : fakeMode1(prompt))
+    const run = await request(app).post(`/api/v1/projects/${projectId}/import/review/run`).set(await asHttp(projectId, userId)).send({ import_id: importId })
+    expect(run.status, JSON.stringify(run.body.error)).toBe(200)
+    const spine = (await spineRepository.get(projectId))!
+    expect(spine.flags.some((f) => f.target_id === `guidance:${block.block_id}`)).toBe(false)
+    expect(spine.flags.some((f) => f.rule_id === "import_review" && f.message.includes("chữ hướng dẫn của mẫu"))).toBe(false)
   })
 })

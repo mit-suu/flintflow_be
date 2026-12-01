@@ -134,3 +134,42 @@ describe("normalizeBriefTopic (FLF-449 D1)", () => {
     for (const t of ["metric: no-show rate", "vision", "scale"]) expect(normalizeBriefTopic(t)).toBe(t)
   })
 })
+
+describe("FLF-509 chỗ hở 1: bỏ giả định KPI do AI đề xuất ⇒ bỏ các KPI AI đề xuất", () => {
+  const withKpis = (): Spine => ({
+    ...structuredClone(FIXTURE),
+    project: {
+      ...FIXTURE.project,
+      goals: ["Reduce calls", "Faster booking"],
+      goal_kpis: [
+        { goal: "Reduce calls", statement: "Calls drop 50% within 3 months", source: "ai" },
+        { goal: "Faster booking", statement: "Booking under 2 minutes", source: "user" }
+      ]
+    },
+    assumptions: [
+      ...FIXTURE.assumptions,
+      { id: "AS90", path: "project.goal_kpis", statement: "KPIs proposed by AI", rationale: "r", origin_step_id: "S-1.1", status: "unconfirmed", confirmed_at: null }
+    ]
+  })
+
+  it("lô đổi giả định KPI sang rejected ⇒ op engine bỏ KPI source ai, giữ KPI người dùng nêu", () => {
+    const spine = withKpis()
+    const reject: Op[] = [
+      { op: "set", path: "assumptions[id=AS90].status", value: "rejected" },
+      { op: "set", path: "assumptions[id=AS90].confirmed_at", value: "2026-12-01T00:00:00.000Z" }
+    ]
+    const after = planTransaction(spine, { base_version: spine.spine_version, by: "u1", step_id: "B-2.1", ops: reject }, { startSeq: 1 }).spine
+    expect(after.project.goal_kpis).toEqual([{ goal: "Faster booking", statement: "Booking under 2 minutes", source: "user" }])
+  })
+
+  it("xác nhận giả định, hoặc bỏ giả định khác ⇒ KPI giữ nguyên", () => {
+    const spine = withKpis()
+    const confirm = planTransaction(spine, { base_version: spine.spine_version, by: "u1", ops: [{ op: "set", path: "assumptions[id=AS90].status", value: "confirmed" }] }, { startSeq: 1 }).spine
+    expect(confirm.project.goal_kpis).toHaveLength(2)
+    const other = spine.assumptions.find((a) => a.id !== "AS90" && a.status !== "rejected")
+    if (other) {
+      const after = planTransaction(spine, { base_version: spine.spine_version, by: "u1", ops: [{ op: "set", path: `assumptions[id=${other.id}].status`, value: "rejected" }] }, { startSeq: 1 }).spine
+      expect(after.project.goal_kpis).toHaveLength(2)
+    }
+  })
+})

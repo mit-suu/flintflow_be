@@ -233,6 +233,19 @@ describe("buildPendingQueue - cờ", () => {
     expect(q.items.every((i) => i.entity_path === null && i.dependents === 0)).toBe(true)
     expect(q.items[0].refs.flag_ids).toEqual(["F1", "F2"])
   })
+
+  it("cờ đoạn nghi chữ hướng dẫn của mẫu (guidance:<block>) ⇒ mỗi đoạn một việc, không gom theo mục", () => {
+    const spine = spineAt("S-7")
+    spine.flags = [
+      flag("F1", { target_id: "guidance:B0010", rule_id: "import_needs_review", section_id: "fixed:2.1" }),
+      flag("F2", { target_id: "guidance:B0011", rule_id: "import_needs_review", section_id: "fixed:2.1" })
+    ]
+    const q = buildPendingQueue(spine)
+    expect(q.items.map((i) => [i.key, i.refs.flag_ids, i.entity_path])).toEqual([
+      ["flag_yellow_group:guidance:B0010", ["F1"], null],
+      ["flag_yellow_group:guidance:B0011", ["F2"], null]
+    ])
+  })
 })
 
 describe("buildPendingQueue - thứ tự và dependents", () => {

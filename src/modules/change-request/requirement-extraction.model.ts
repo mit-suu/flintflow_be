@@ -17,6 +17,15 @@ import mongoose, { Schema } from "mongoose"
 export const EXTRACTION_LABELS = ["new", "modification", "duplicate", "contradiction", "ambiguous", "inferred"] as const
 export type ExtractionLabel = (typeof EXTRACTION_LABELS)[number]
 
+/** FLF-509 (BF §3.6): kết luận của một phản hồi — yêu cầu viết sai, còn thiếu, hay mục tiêu chưa đạt. */
+export const FEEDBACK_VERDICTS = ["wrong", "missing", "goal_unmet"] as const
+export type FeedbackVerdict = (typeof FEEDBACK_VERDICTS)[number]
+export interface ExtractionFeedback {
+  verdict: FeedbackVerdict
+  /** KPI của SRS mà phản hồi cho thấy chưa đạt (đúng chữ một `project.goal_kpis[].statement`); không có ⇒ `null`. */
+  kpi: string | null
+}
+
 export const EXTRACTION_STATUSES = ["extracted", "approved"] as const
 export type ExtractionStatus = (typeof EXTRACTION_STATUSES)[number]
 
@@ -83,6 +92,8 @@ export interface IExtractionItem {
   /** Mâu thuẫn: các phía, mỗi phía kèm người nói + câu trích. */
   sides?: ExtractionSide[]
   inference?: ExtractionInference | null
+  /** FLF-509: chỉ với tài liệu Phản hồi. */
+  feedback?: ExtractionFeedback | null
   question: string | null
   suggested_answers: string[]
   /** Quyết định của BA lúc duyệt. */
@@ -162,6 +173,10 @@ const itemSchema = new Schema<IExtractionItem>(
     speaker: { type: String, default: null },
     sides: { type: [sideSchema], default: [] },
     inference: { type: inferenceSchema, default: null },
+    feedback: {
+      type: new Schema<ExtractionFeedback>({ verdict: { type: String, enum: FEEDBACK_VERDICTS, required: true }, kpi: { type: String, default: null } }, { _id: false }),
+      default: null
+    },
     question: { type: String, default: null },
     suggested_answers: { type: [String], default: [] },
     include: { type: Boolean, default: null },
