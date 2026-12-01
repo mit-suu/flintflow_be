@@ -71,6 +71,30 @@ describe("gateTableOf - S-1.1 bảng Brief của bạn | Bản đưa vào SRS", 
     expect(table.truncated).toBe(0)
   })
 
+  it("FLF-509: KPI hiện ngay dưới mục tiêu của nó, ghi rõ AI đề xuất hay người dùng nêu; KPI mồ côi không hiện", () => {
+    const spine: Spine = {
+      ...FIXTURE,
+      addendum: [],
+      project: {
+        ...FIXTURE.project,
+        vision: "V.",
+        goals: ["Reduce calls", "Faster booking"],
+        goal_kpis: [
+          { goal: "Faster booking", statement: "Booking under 2 minutes by Q2", source: "user" },
+          { goal: "Reduce calls", statement: "Calls drop 50% within 3 months", source: "ai" },
+          { goal: "Gone", statement: "x", source: "ai" }
+        ]
+      }
+    }
+    expect(gateTableOf(spine, "S-1.1")!.rows).toEqual([
+      ["Tầm nhìn", "-", "V."],
+      ["Mục tiêu 1", "-", "Reduce calls"],
+      ["Mục tiêu 2", "-", "Faster booking"],
+      ["KPI của mục tiêu 1", "AI đề xuất", "Calls drop 50% within 3 months"],
+      ["KPI của mục tiêu 2", "Bạn đã nêu", "Booking under 2 minutes by Q2"]
+    ])
+  })
+
   it("dự án cũ không có addendum lõi ⇒ cột Brief là dấu gạch, cột SRS vẫn hiện", () => {
     const spine: Spine = { ...FIXTURE, addendum: [], project: { ...FIXTURE.project, vision: "Old vision.", goals: ["Old goal"] } }
     expect(gateTableOf(spine, "S-1.1")!.rows).toEqual([

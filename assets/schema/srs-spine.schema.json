@@ -37,6 +37,35 @@
             "type": "string"
           }
         },
+        "goal_kpis": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "goal": {
+                "type": "string",
+                "minLength": 1
+              },
+              "statement": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "ai"
+                ]
+              }
+            },
+            "required": [
+              "goal",
+              "statement",
+              "source"
+            ],
+            "additionalProperties": false
+          }
+        },
         "type": {
           "anyOf": [
             {

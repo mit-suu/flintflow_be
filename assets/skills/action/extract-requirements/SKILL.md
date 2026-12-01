@@ -1,7 +1,7 @@
 ---
 skill_id: extract-requirements
 kind: action
-version: 2.0.2
+version: 2.1.0
 description: Business-flow §3.6.1 - read a raw reference document (minutes, email, notes) and extract a list of requirements, each pointing to its source paragraph, labelled against the current SRS
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -84,6 +84,15 @@ the current SRS. A business analyst (BA) reviews your list and decides what beco
 8. No limit on the number of items. List each requirement once: if two sentences say the same thing, keep one item.
    Put the requirements the document states first, `inferred` items after them.
 9. Output JSON only, following the schema below. No prose outside the JSON.
+{{#if feedback}}
+
+**This document is feedback** (UAT results, support tickets, user reviews, comments on a released version). Same labels and
+rules; in addition every item has `"feedback": { "verdict": "wrong" | "missing" | "goal_unmet", "kpi": "…" | null }`:
+`wrong` = the SRS states it but users report it is wrong; `missing` = the SRS does not cover it; `goal_unmet` = the system
+works as written but a goal is not reached. `kpi` = the exact text of one KPI below that the feedback shows is not met, else
+`null`. Say in `text` which requirement or use case it concerns. SRS KPIs:
+{{kpis}}
+{{/if}}
 
 <!-- ba-quality:shared:start -->
 **Analysis quality** - applies to every finding, gap, proposed change, recommendation and reason you write (not to the plain answer options of a question):

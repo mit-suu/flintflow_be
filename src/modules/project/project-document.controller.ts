@@ -38,7 +38,7 @@ export const uploadDocument = catchAsync(async (req: Request, res: Response) => 
   const file = (req as Request & { file?: Express.Multer.File }).file
 
   // FLF-398: lựa chọn sau `409 POSSIBLE_NEW_VERSION` — gửi kèm form (multipart): `replace_document_id` hoặc `keep_both=true`
-  const body = (req.body ?? {}) as { replace_document_id?: unknown; keep_both?: unknown }
+  const body = (req.body ?? {}) as { replace_document_id?: unknown; keep_both?: unknown; kind?: unknown }
   const replaceDocumentId = typeof body.replace_document_id === "string" && body.replace_document_id.trim() ? body.replace_document_id.trim() : null
   const keepBoth = body.keep_both === true || body.keep_both === "true"
   // multer đọc tên file theo latin1 — đổi lại UTF-8 để giữ tên tiếng Việt (như `precheckDocument`)
@@ -47,6 +47,11 @@ export const uploadDocument = catchAsync(async (req: Request, res: Response) => 
     replaceDocumentId,
     keepBoth
   })
+  // FLF-509 (BF §3.6): người dùng chọn loại Phản hồi ngay lúc đính kèm (form `kind=feedback`)
+  if (body.kind === "feedback") {
+    await projectDocumentService.setProjectDocumentKind(requireOrgId(req), projectId, String(document._id), "feedback")
+    document.set("kind", "feedback")
+  }
   // Business-flow §3.6: file trông như SRS đính kèm ở chat / ô tham khảo ⇒ FE gợi ý (cập nhật phiên bản mới / dùng làm tham khảo)
   const precheck = file ? await precheckDocx(file.buffer, document.originalName ?? file.originalname, { projectId }).catch(() => null) : null
   return sendSuccess(res, 201, { ...document.toJSON(), precheck })
@@ -109,6 +114,13 @@ export const deleteDocument = catchAsync(async (req: Request, res: Response) => 
 })
 
 const paramOf = (value: string | string[] | undefined): string => (Array.isArray(value) ? value[0] : value) ?? ""
+
+/** FLF-509: `PATCH /projects/:id/documents/:docId/kind` — `{ kind: "reference" | "feedback" }`. */
+export const setDocumentKind = catchAsync(async (req: Request, res: Response) => {
+  const kind = ((req.body ?? {}) as { kind?: unknown }).kind
+  const result = await projectDocumentService.setProjectDocumentKind(requireOrgId(req), paramOf(req.params.projectId), paramOf(req.params.docId), kind)
+  return sendSuccess(res, 200, result)
+})
 
 /** FLF-443: `GET /projects/:id/documents/:docId/text` — chữ tài liệu tham khảo chia đoạn theo mã `D<n>-P<mm>`. */
 export const getDocumentText = catchAsync(async (req: Request, res: Response) => {

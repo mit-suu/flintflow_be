@@ -6,7 +6,7 @@ import { listSections } from "../spine/section-registry.js"
 import { translationUnits, type UnitValue } from "../translation/translation-units.js"
 import { localizeSpine, renderView } from "./localized-spine.js"
 import type { Block } from "./rendered-document.types.js"
-import { buildRecordOfChanges, crRecordUnits, renderContentSlot, renderSection, sectionHeadingOf, type SectionRenderContext } from "./section-renderer.js"
+import { buildRecordOfChanges, crRecordUnits, goalLines, renderContentSlot, renderSection, sectionHeadingOf, type SectionRenderContext } from "./section-renderer.js"
 import { recordChangesHash } from "./cr-record.js"
 import type { CrRecordSummary } from "../change-request/change-request.model.js"
 
@@ -180,6 +180,31 @@ describe("renderSection - fixed sections", () => {
     expect(text).toContain("Every statement must be traceable")
     expect(text).not.toContain("Password must be hashed")
     expect(text).toContain("Payment Gateway")
+  })
+
+  it("FLF-509: fixed:1 in KPI cạnh đúng mục tiêu của nó; bản dịch vẫn nối đúng mục tiêu và dịch câu KPI", () => {
+    const base = spine()
+    const s: Spine = {
+      ...base,
+      project: {
+        ...base.project,
+        goal_kpis: [
+          { goal: "Ship a baseline-quality SRS in one day", statement: "First SRS in under 8 hours by month 3", source: "ai" },
+          { goal: "A goal that was reworded", statement: "Orphan KPI", source: "user" }
+        ]
+      }
+    }
+    const text = JSON.stringify(renderSection(s, "fixed:1", ctx({ number: "1" })).blocks)
+    expect(text).toContain("Ship a baseline-quality SRS in one day (KPI: First SRS in under 8 hours by month 3)")
+    expect(text).not.toContain("Orphan KPI")
+    expect(goalLines({ goals: ["G"], goal_kpis: undefined })).toEqual(["G"])
+
+    const units = translationUnits(s)
+    expect(units.find((u) => u.key === "project.goal_kpis.statement")?.value).toEqual(["First SRS in under 8 hours by month 3", "Orphan KPI"])
+    const vi = renderView(localizeSpine(s, units, new Map(units.map((u) => [u.key, Array.isArray(u.value) ? u.value.map((v) => `vi:${v}`) : `vi:${u.value}`]))))
+    expect(JSON.stringify(renderSection(vi, "fixed:1", ctx({ number: "1" })).blocks)).toContain(
+      "vi:Ship a baseline-quality SRS in one day (KPI: vi:First SRS in under 8 hours by month 3)"
+    )
   })
 
   it("fixed:2.1 - actors table (mọi actor, mọi kind)", () => {

@@ -45,6 +45,7 @@ import { candidatesText, elementName, locatedPathsFor, lookupParagraphs, type Pa
 import {
   RequirementExtraction,
   type ExtractionInference,
+  type ExtractionFeedback,
   type ExtractionLabel,
   type ExtractionSide,
   type ExtractionSituation,
@@ -238,6 +239,19 @@ export interface NormalizeContext {
   documentText?: string
   /** Ứng viên Code đã tra theo đoạn ⇒ `located_paths` của từng mục. */
   hits?: ParagraphHits
+  /** FLF-509: tài liệu Phản hồi ⇒ giữ kết luận; KPI chỉ nhận đúng chữ một KPI của SRS (`project.goal_kpis[].statement`). */
+  feedback?: { kpis: readonly string[] }
+}
+
+/** FLF-509: kết luận phản hồi model trả, đã kiểm KPI; không phải tài liệu Phản hồi ⇒ luôn `null`. */
+export const normalizeFeedback = (
+  raw: ExtractRequirementsOutput["requirements"][number]["feedback"] | undefined,
+  ctx: Pick<NormalizeContext, "feedback">
+): ExtractionFeedback | null => {
+  if (!ctx.feedback || !raw) return null
+  const kpi = raw.kpi?.trim() ?? ""
+  const known = kpi ? ctx.feedback.kpis.find((k) => foldText(k) === foldText(kpi)) : undefined
+  return { verdict: raw.verdict, kpi: known ?? null }
 }
 
 const normalizeInference = (
@@ -323,6 +337,7 @@ export const normalizeItems = (out: ExtractRequirementsOutput, docCode: number, 
       speaker: speaker && documentFold.includes(foldText(speaker)) ? speaker : null,
       sides,
       inference,
+      feedback: normalizeFeedback(r.feedback, ctx),
       question: hasQuestion ? (r.question ?? "").trim() || "Bạn muốn xử lý yêu cầu này thế nào?" : null,
       suggested_answers: hasQuestion ? r.suggested_answers.slice(0, 4) : [],
       include: null,
@@ -510,6 +525,9 @@ export const extractRequirements = async (projectId: string, userId: string, doc
   await syncEmbeddingsForLookup(projectId)
   const hits = await lookupParagraphs(spine, paragraphs, { vector: (text) => vectorCandidates(projectId, text) })
   const goals = (spine.project.goals ?? []).map((g) => g.trim()).filter(Boolean)
+  // FLF-509 (BF §3.6): tài liệu Phản hồi ⇒ cùng luồng rút yêu cầu, thêm kết luận viết sai / còn thiếu / mục tiêu chưa đạt
+  const feedback = doc.kind === "feedback"
+  const kpis = spine.project.goal_kpis ?? []
   const glossary = glossaryText(spine)
   // Chữ AI viết (yêu cầu, hiện trạng, Suy ra, câu hỏi) theo ngôn ngữ tài liệu SRS, như C-2 / C-4 (E2E 24/11: tài liệu tiếng
   // Việt mà danh sách rút ra toàn tiếng Anh vì prompt chỉ dặn "document's language").
@@ -532,6 +550,8 @@ export const extractRequirements = async (projectId: string, userId: string, doc
         candidates: candidatesText(spine, hits, indices, (i) => paragraphId(docCode, i)),
         projection: crProjection(spine, indices.map((i) => paragraphs[i]).join("\n")),
         goals: goals.map((g) => `- ${g}`).join("\n") || "(none)",
+        feedback,
+        kpis: kpis.map((k) => `- ${k.statement} (goal: ${k.goal})`).join("\n") || "(none)",
         glossary,
         output_language: outputLanguage
       }
@@ -547,7 +567,7 @@ export const extractRequirements = async (projectId: string, userId: string, doc
     throw new Mode1Error(reason === "credits" ? "EXTRACTION_INSUFFICIENT_CREDIT" : "EXTRACTION_FAILED", failure?.userMessage ?? "AI chưa đọc xong tài liệu - thử lại sau.", { reason })
   }
   const done = results as Extract<MeteredResult<ExtractRequirementsOutput>, { ok: true }>[]
-  const ctx: NormalizeContext = { goals, documentText: doc.extractedText, hits }
+  const ctx: NormalizeContext = { goals, documentText: doc.extractedText, hits, ...(feedback ? { feedback: { kpis: kpis.map((k) => k.statement) } } : {}) }
   const items = mergeItems(
     done.map((r) => normalizeItems(r.data, docCode, paragraphs, spine, ctx)),
     spine

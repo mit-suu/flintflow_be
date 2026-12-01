@@ -222,9 +222,9 @@ describe("FLF-449 N3: skill hành động nạp reference khai ở prompt_refere
     expect((await getPromptTemplate(ActionType.CONSISTENCY_PASS)).template).toBe(template)
   })
 
-  it("FLF-449 việc 5, 6: review-section 1.2.4 gọn ≤ 150 dòng, có luật quote và 5 lens mới ở reference", async () => {
+  it("FLF-449 việc 5, 6 + FLF-509: review-section 1.3.0 gọn ≤ 150 dòng, có luật quote và các lens mới ở reference", async () => {
     const skill = getSkill("review-section", { references: ["lenses"] })
-    expect(skill.version).toBe("1.2.4")
+    expect(skill.version).toBe("1.3.0")
     expect(skill.template.split("\n").length).toBeLessThanOrEqual(150)
     const { template } = await getPromptTemplate(ActionType.REVIEW)
     expect(template).toContain("verbatim")
@@ -235,7 +235,8 @@ describe("FLF-449 N3: skill hành động nạp reference khai ở prompt_refere
     expect(template).toContain("{{decisions}}")
     expect(template).toContain("{{assumptions}}")
     expect(template).toContain("{{documents}}")
-    for (const lens of ["requirement_conflict", "decision_conflict", "assumption_conflict", "source_conflict", "cross_section_gap"]) {
+    expect(template).toContain("{{domain_checklist}}")
+    for (const lens of ["requirement_conflict", "decision_conflict", "assumption_conflict", "source_conflict", "cross_section_gap", "feature_no_goal", "domain_gap"]) {
       expect(skill.references.lenses, lens).toContain(`## \`${lens}\``)
     }
   })
@@ -248,6 +249,24 @@ describe("FLF-449 N3: skill hành động nạp reference khai ở prompt_refere
     expect(template).toContain("recommendation from general practice alone")
     expect(template).not.toContain(`${REFERENCE_HEADING}conversation-style`)
     expect((await getPromptTemplate(ActionType.DISCOVERY_STEP)).template).toBe(template)
+  })
+
+  it("import-review-existing: nghi sai nghiệp vụ theo luật (c) chung - 2-4 phương án, khuyến nghị chỉ khi chắc", async () => {
+    const { template } = await getPromptTemplate(ActionType.IMPORT_REVIEW_EXISTING)
+    expect(template).toMatch(/2 to 4\s+options/)
+    expect(template).toMatch(/only\s+when sure/)
+    expect(template).toMatch(/common industry habit alone is not a basis/)
+    expect(template).not.toMatch(/always\s+come with one recommendation/)
+    expect(template).not.toMatch(/exception to rule \(c\)/)
+    // Chữ hướng dẫn của mẫu còn sót trong nội dung ⇒ phát hiện riêng, người dùng chọn xoá / giữ
+    expect(template).toContain("`guidance_leftover`")
+    expect(template).toContain("Đề xuất: xoá đoạn này")
+  })
+
+  it("draft-to-ops: chữ hướng dẫn của mẫu không bao giờ thành nội dung; đoạn hướng dẫn lạc trong chữ đang viết lại thì bỏ", async () => {
+    const { template } = await getPromptTemplate(ActionType.DRAFT)
+    expect(template).toContain("is template guidance, never content")
+    expect(template).toContain("drop it from what you write")
   })
 
   it("reference nạp vào prompt không còn chữ nội bộ cũ (đường dẫn code trong chữ, 'Mình đề xuất', FPT)", () => {

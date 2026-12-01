@@ -4,9 +4,10 @@ export type DocVersionKind = (typeof DOC_VERSION_KINDS)[number]
 
 /**
  * FLF-466 (BF §2 "Thay đổi hệ thống"): thay đổi sau baseline không đổi ý nghĩa nội dung nên không phải CR.
- * `template_migration` đổi mẫu · `template_revert` hoàn tác đổi mẫu · `screen_mockup` vẽ lại bằng mockup / dùng ảnh gốc.
+ * `template_migration` đổi mẫu · `template_revert` hoàn tác đổi mẫu · `screen_mockup` vẽ lại bằng mockup / dùng ảnh gốc ·
+ * `guidance_removal` xoá đoạn chữ hướng dẫn của mẫu (cờ Cần xem, BF §3.1.1; hoàn tác ghi `guidance_restore`, `ref = <id>:revert`).
  */
-export const SYSTEM_CHANGE_TYPES = ["template_migration", "template_revert", "screen_mockup"] as const
+export const SYSTEM_CHANGE_TYPES = ["template_migration", "template_revert", "screen_mockup", "guidance_removal", "guidance_restore"] as const
 export type SystemChangeType = (typeof SYSTEM_CHANGE_TYPES)[number]
 
 export interface SystemChangeInfo {

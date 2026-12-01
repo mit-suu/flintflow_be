@@ -16,7 +16,7 @@
 import type { Spine } from "../spine/spine.types.js"
 import type { RenderContext } from "../../shared/diagram/erd-notation.js"
 import type { DiagramSource } from "../diagram/localized-diagram.service.js"
-import { fitTranslation, readUnitField, writeUnitField, type TranslationUnit, type UnitRef, type UnitValue } from "../translation/translation-units.js"
+import { fitTranslation, GOAL_KPI_UNIT_FIELD, readUnitField, writeUnitField, type TranslationUnit, type UnitRef, type UnitValue } from "../translation/translation-units.js"
 import { changedDiagramSources, localizeDiagrams } from "./localized-diagrams.js"
 
 const VIEW: unique symbol = Symbol("LocalizedSpine")
@@ -76,10 +76,21 @@ export const localizeSpine = (
       }
       continue
     }
+    if (unit.ref.group === "project" && unit.ref.field === GOAL_KPI_UNIT_FIELD) {
+      const kpis = view.project.goal_kpis ?? []
+      const text = fitTranslation(kpis.map((k) => k.statement), translated)
+      if (Array.isArray(text)) kpis.forEach((k, i) => (k.statement = text[i]))
+      continue
+    }
     const slot = slotOf(view, unit.ref)
     const source = slot ? readUnitField(slot.owner, slot.field) : null
     const text = source === null ? null : fitTranslation(source, translated)
     if (slot && text !== null) writeUnitField(slot.owner, slot.field, text)
+  }
+  // FLF-509: KPI nối mục tiêu theo đúng chữ — mục tiêu đã dịch thì nối lại theo vị trí của mục tiêu trong bản gốc
+  for (const k of view.project.goal_kpis ?? []) {
+    const i = spine.project.goals.indexOf(k.goal)
+    if (i >= 0 && view.project.goals[i] !== undefined) k.goal = view.project.goals[i]
   }
   if (language) localizeDiagrams(spine, view, language, wireframeText, context)
   return { [VIEW]: view }

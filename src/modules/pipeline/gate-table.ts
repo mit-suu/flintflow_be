@@ -77,6 +77,12 @@ const briefExtractionTable = (spine: Spine): GateTable => {
   const goalCount = Math.max(core.goals.length, spine.project.goals.length)
   const all: string[][] = [["Tầm nhìn", pick(core.vision?.content), pick(spine.project.vision)]]
   for (let i = 0; i < goalCount; i++) all.push([`Mục tiêu ${i + 1}`, pick(core.goals[i]?.content), pick(spine.project.goals[i])])
+  // FLF-509: KPI của từng mục tiêu ngay dưới mục tiêu đó; KPI AI đề xuất ghi rõ để người dùng biết phải xem lại
+  for (const [i, goal] of spine.project.goals.entries()) {
+    for (const k of (spine.project.goal_kpis ?? []).filter((x) => x.goal === goal)) {
+      all.push([`KPI của mục tiêu ${i + 1}`, k.source === "ai" ? "AI đề xuất" : "Bạn đã nêu", k.statement])
+    }
+  }
   const { rows, truncated } = clip(all)
   return { title_vi: "Tầm nhìn & mục tiêu", columns: ["Mục", "Brief của bạn", "Bản đưa vào SRS"], rows, truncated }
 }

@@ -80,6 +80,8 @@ export const renderVersionFile = async (projectId: string, projectName: string, 
   const fidelity = await sourceFidelityFor(projectId, doc, render, {
     otherLanguage: !!opts.languages && opts.languages.locale !== opts.languages.source,
     ...(anchor ? { anchor } : {}),
+    // Đoạn hướng dẫn đã xoá chốt trong binding (binding cũ / chưa xoá đoạn nào: không truyền gì, in như trước)
+    ...(opts.templateSource?.removed_blocks?.length ? { removed: opts.templateSource.removed_blocks } : {}),
     ...(opts.versionCreatedAt ? { versionCreatedAt: opts.versionCreatedAt } : {})
   })
   // Version file của dự án import thật ⇒ phụ lục cờ tiếng Việt (thông điệp cờ đã là tiếng Việt), bỏ qua ngôn ngữ tài

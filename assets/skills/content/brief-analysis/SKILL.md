@@ -1,7 +1,7 @@
 ---
 skill_id: brief-analysis
 kind: content
-version: 0.3.0
+version: 0.4.0
 description: "S-1.1 Brief Extraction, S-1.3 Conflict & Assumption Review, S-1.4 Gap List"
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -44,6 +44,8 @@ The Brief keeps vision and goals in the user's language as addendum entries (`to
   entries in addendum order, from each `content_en`) - even when the fields already have values. No entry ⇒ do not
   write that field. Never merge two goals, never invent a goal no entry supports. Any batch that sets `project.goals`
   (also a revision) must have exactly one item per `goals` entry; the server rejects a mismatch.
+- **KPIs.** Every goal in `project.goals` (rebuilt now or already there) leaves this step with 1-2 KPIs: `set project.goal_kpis` (full array) `{ "goal", "statement", "source" }`, `goal` = the exact English string of one goal, `statement` = one English sentence with metric, target and time frame, at most 2 per goal. Build them from `topic: "kpi"` / `"success metric"` addenda and the user's answers (`source: "user"` when the user gave the number).
+  A goal still without one ⇒ propose 1-2 from its own words (`source: "ai"`) plus an unconfirmed `assumptions[]` entry (`path` = `project.goal_kpis`) naming them. Never state a baseline figure nobody gave; the server rejects a KPI whose `goal` is not one of the goals.
 - No such addenda (older project, imported brief): fill `project.vision`/`goals[]` only when empty or clearly weaker
   than the other addenda say; do not invent.
 - `project.form_factor`, `stakes` are set at B-0; only touch one if an addendum
@@ -62,10 +64,8 @@ Nothing to extract is a valid outcome: return `ops: []` and say so in `notes`.
 
 Two jobs, both about honesty rather than volume.
 
-**Conflicts.** Two addenda that cannot both be true ("mobile first" vs "desktop dashboard for analysts"),
-an addendum that contradicts `project.goals[]`, or a metric that contradicts the stated scope. For each
-one: open an `other_requirements[kind=open_question]` stating **both sides and what depends on the
-answer** - never pick a winner silently. A conflict the user has to discover at S-4 costs a whole phase.
+**Conflicts.** Two addenda that cannot both be true ("mobile first" vs "desktop dashboard for analysts"), an addendum that contradicts `project.goals[]`, or a metric that contradicts the stated scope. For each one open an `other_requirements[kind=open_question]` that quotes **both sides**, then gives **2-4 options** (`A: … ⇒ <what happens if chosen>, + <pro> / - <con, risk>`), or **one proposal** when only one way is sensible - never an "Other" option, the user chats for that.
+Recommend one (it goes first, with its reason and basis) **only when you are sure** from the Brief, a document, the user's words or a settled decision; not sure ⇒ options side by side, consequences spelled out. Never pick a winner silently. A conflict found at S-4 costs a whole phase.
 
 **Assumptions.** Sweep `assumptions[status=unconfirmed]` again, but only the ones whose truth changes
 what the document will say. Present those; leave the rest for S-9.1's sweep. Do not mass-confirm:

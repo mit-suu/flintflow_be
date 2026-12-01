@@ -755,6 +755,17 @@ describe("validateOps / briefExtractionErrors - S-1.1", () => {
     expect(validateOps(withCore, [add("goals")], { writable, stepId: "S-1.1" })).toEqual([])
     expect(validateOps(withCore, [add("Risks")], { writable, stepId: "S-1.1" })[0]).toMatchObject({ rule: "op_out_of_scope" })
   })
+
+  it("FLF-509: KPI phải trỏ đúng chữ một mục tiêu sau lô, tối đa 2 KPI một mục tiêu", () => {
+    const kpis = (items: { goal: string; statement: string }[]) => ({ op: "set" as const, path: "project.goal_kpis", value: items.map((k) => ({ ...k, source: "ai" })) })
+    const ok = kpis([{ goal: "Goal 1", statement: "Support calls drop 50% within 3 months" }, { goal: "Goal 2", statement: "Checkout under 2 minutes by Q2" }])
+    expect(briefExtractionErrors(withCore, [vision, goals(2), ok], "S-1.1", "draft")).toEqual([])
+    expect(validateOps(withCore, [vision, goals(2), ok], { writable, stepId: "S-1.1" })).toEqual([])
+    const orphan = kpis([{ goal: "Old goal wording", statement: "x" }])
+    expect(briefExtractionErrors(withCore, [vision, goals(2), orphan], "S-1.1", "draft")).toMatchObject([{ rule: "goal_kpi_orphan", path: "project.goal_kpis[0]" }])
+    const three = kpis([1, 2, 3].map((n) => ({ goal: "Goal 1", statement: `KPI ${n}` })))
+    expect(briefExtractionErrors(withCore, [vision, goals(2), three], "S-1.1", "draft")).toMatchObject([{ rule: "goal_kpi_too_many" }])
+  })
 })
 
 describe("validateOps - Brief chặn chỉ khi giá trị đổi, message ưu tiên", () => {

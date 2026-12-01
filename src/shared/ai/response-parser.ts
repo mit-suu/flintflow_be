@@ -486,6 +486,11 @@ export const extractRequirementsSchema = z.object({
           })
           .nullable()
           .default(null),
+        /** FLF-509: tài liệu Phản hồi — kết luận + KPI chưa đạt. Model trả giá trị lạ ⇒ `null` (không làm hỏng cả lô). */
+        feedback: z
+          .object({ verdict: z.enum(["wrong", "missing", "goal_unmet"]), kpi: z.string().nullable().default(null) })
+          .nullable()
+          .catch(null),
         question: z.string().nullable().default(null),
         suggested_answers: z.array(z.string().min(1)).default([])
       })

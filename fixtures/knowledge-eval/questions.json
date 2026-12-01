@@ -199,7 +199,7 @@
       "language": "en",
       "question": "Which lenses does the semantic check of an imported SRS look for?",
       "answer_points": ["ambiguity and missing_acceptance", "fr_nfr_conflict", "semantic_duplicate and term_drift"],
-      "gold_chunk_ids": ["import-semantic-check#context+lenses"]
+      "gold_chunk_ids": ["import-semantic-check#lenses"]
     },
     {
       "id": "q26",

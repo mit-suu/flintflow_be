@@ -240,6 +240,38 @@ export const briefExtractionErrors = (spine: Spine, ops: readonly Op[], stepId: 
       message: `project.goals có ${goals.length} mục nhưng addendum có ${core.goals.length} entry topic goals - phải 1:1, không gộp, không bịa thêm.`
     })
   }
+  errors.push(...goalKpiErrors(after))
+  return errors
+}
+
+/** FLF-509: số KPI tối đa của một mục tiêu (BF nguyên tắc 10: 1–2 KPI đo được cho mỗi mục tiêu). */
+export const MAX_KPIS_PER_GOAL = 2
+
+/**
+ * FLF-509: sau lô của S-1.1, mỗi `project.goal_kpis[].goal` phải đúng chữ một mục tiêu đang có (đổi chữ mục tiêu mà không
+ * dựng lại KPI ⇒ KPI mồ côi, không in được dưới mục tiêu nào) và mỗi mục tiêu không quá `MAX_KPIS_PER_GOAL` KPI.
+ */
+export const goalKpiErrors = (spine: Spine): ValidationError[] => {
+  const kpis = spine.project.goal_kpis ?? []
+  const goals = new Set(spine.project.goals)
+  const errors: ValidationError[] = []
+  const perGoal = new Map<string, number>()
+  kpis.forEach((k, i) => {
+    if (!goals.has(k.goal)) {
+      errors.push({
+        rule: "goal_kpi_orphan",
+        path: `project.goal_kpis[${i}]`,
+        message: `KPI "${k.statement}" trỏ tới mục tiêu "${k.goal}" không có trong project.goals - set lại project.goal_kpis cùng lô, goal đúng chữ một mục tiêu.`
+      })
+      return
+    }
+    perGoal.set(k.goal, (perGoal.get(k.goal) ?? 0) + 1)
+  })
+  for (const [goal, n] of perGoal) {
+    if (n > MAX_KPIS_PER_GOAL) {
+      errors.push({ rule: "goal_kpi_too_many", path: "project.goal_kpis", message: `Mục tiêu "${goal}" có ${n} KPI - tối đa ${MAX_KPIS_PER_GOAL}, giữ những KPI đo trực tiếp nhất.` })
+    }
+  }
   return errors
 }
 
