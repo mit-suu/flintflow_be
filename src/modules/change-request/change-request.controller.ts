@@ -114,6 +114,7 @@ const toExtractionDto = (e: IRequirementExtraction): ExtractionDto => ({
           serves_goal: i.inference.serves_goal ?? null
         }
       : null,
+    feedback: i.feedback ? { verdict: i.feedback.verdict, kpi: i.feedback.kpi ?? null } : null,
     question: i.question ?? null,
     suggested_answers: [...i.suggested_answers],
     include: i.include ?? null,

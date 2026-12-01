@@ -29,6 +29,8 @@ tiếng Anh sẽ được render vào tài liệu. Dịch lúc ghi, không để
 
 ## B-1.5 có số hay không
 
-Người dùng hiếm khi có KPI sẵn. Không ép. Ghi cái họ nói ("phải nhanh"), rồi ghi một `assumptions[]` nói
-rõ con số sẽ dùng làm mặc định ở S-6 nếu không ai sửa. Như vậy S-6.3/S-6.4 có chỗ bấu, và user vẫn thấy
-được mình chưa quyết.
+Mỗi mục tiêu cần 1–2 KPI đo được (BF nguyên tắc 10): chỉ số, đích, mốc thời gian. Người dùng hiếm khi có KPI sẵn.
+Họ đã nói số ⇒ dùng đúng số đó. Chưa nói ⇒ **đề xuất** từ chính lời họ ("phải nhanh", "giảm tải CS" → "số cuộc gọi hỏi
+tình trạng đơn giảm 50% sau 3 tháng") và ghi một `assumptions[]` nói rõ KPI là AI đề xuất, để cổng đọc lại cho người dùng
+Chấp nhận hay bỏ. Không bịa số hiện trạng người dùng chưa nói. Mỗi KPI là một addendum `topic: "kpi"`, `target_section`
+`fixed:1`, `content` mở đầu bằng mục tiêu nó đo, để S-1.1 ghép đúng mục tiêu.

@@ -114,3 +114,26 @@ export const planBriefReextract = (after: Spine, before: Spine, byStepId?: strin
     }
   ]
 }
+
+/** Giả định nói về KPI của mục tiêu (`path` trỏ `project.goal_kpis` hoặc phần tử của nó). */
+const isKpiAssumption = (path: string): boolean => /^project\.goal_kpis(?:$|[.[])/.test(path.replace(/\s+/g, ""))
+
+/**
+ * FLF-509 (chỗ hở 1): người dùng bỏ giả định "KPI do AI đề xuất" (ở bước rà giả định, S-1.3, cổng hay chat) ⇒ bỏ luôn các
+ * KPI `source: "ai"` khỏi `project.goal_kpis`; KPI người dùng đã nêu giữ nguyên. Mục tiêu mất KPI sẽ được S-9.3 báo
+ * "chưa có chỉ số đo" để người dùng tự đưa số. Op engine gọi sau cascade, như `planBriefReextract`.
+ */
+export const planRejectedKpiCleanup = (after: Spine, before: Spine): Op[] => {
+  const was = new Map(before.assumptions.map((a) => [a.id, a.status]))
+  const rejectedNow = after.assumptions.some((a) => a.status === "rejected" && was.get(a.id) !== "rejected" && isKpiAssumption(a.path))
+  const kpis = after.project.goal_kpis ?? []
+  if (!rejectedNow || !kpis.some((k) => k.source === "ai")) return []
+  return [
+    {
+      op: "set",
+      path: "project.goal_kpis",
+      value: kpis.filter((k) => k.source !== "ai"),
+      reason: "Người dùng bỏ giả định KPI do AI đề xuất ⇒ bỏ các KPI AI đề xuất"
+    }
+  ]
+}

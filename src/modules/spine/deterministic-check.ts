@@ -126,6 +126,10 @@ export const NON_WAIVABLE_RULES: ReadonlySet<string> = new Set(RULES.filter((r) 
 export const MODEL_OWNED_RULES: ReadonlySet<string> = new Set([
   "accepted_as_is",
   "goal_not_covered",
+  // FLF-509: cờ của S-9.3 phân tích kiểu BA — chỉ bước đó mở / đóng
+  "feature_no_goal",
+  "goal_no_kpi",
+  "domain_gap",
   "import_semantic",
   "import_image_unread",
   // FLF-252: quyền của ma trận phân quyền không khớp màn / vai trò lúc import — chỉ import đặt được, recompute không đóng
