@@ -8,8 +8,9 @@
  * một hình, nên hình gốc chỉ ẩn hình FlintFlow cùng loại CỦA chủ đó (khoá `<kind>@<owner>`), dữ liệu của hình là của chủ đó.
  */
 
-import { computeSourceHash } from "./source-hash.js"
-import type { CustomBlock, Diagram, OriginalDiagram, OriginalDiagramKind, Spine } from "./spine.types.js"
+import { createHash } from "node:crypto"
+import { computeSourceHash, stableStringify } from "./source-hash.js"
+import type { CustomBlock, Diagram, OriginalDiagram, OriginalDiagramKind, OriginalDiagramRole, Spine } from "./spine.types.js"
 
 export const ORIGINAL_DIAGRAM_KINDS: readonly OriginalDiagramKind[] = ["context", "usecase", "screen_flow", "erd", "sequence", "activity", "deployment"]
 
@@ -66,16 +67,75 @@ export const originalKey = (kind: string, ownerId: string | null | undefined): s
 /** Khoá của một hình FlintFlow trong `diagrams[]` (so với `keptOriginalKinds`). */
 export const diagramKey = (d: Pick<Diagram, "kind" | "owner_id">): string => originalKey(d.kind, d.owner_id)
 
-/** Hash dữ liệu mà sơ đồ loại đó thể hiện — cùng hàm `diagram_stale` dùng cho hình PlantUML. */
-export const originalDiagramHash = (spine: Spine, kind: OriginalDiagramKind, ownerId: string | null = null): string =>
-  computeSourceHash(spine, { kind, owner_id: OWNER_DIAGRAM_KINDS.has(kind) ? ownerId : null })
+/**
+ * FLF-511: phạm vi của MỘT chỗ hình gốc — chỉ các phần tử trong `members`. Không có `members` (hình import trước FLF-511,
+ * hoặc ảnh chưa đọc được) ⇒ không có phạm vi, hash theo cả loại như §4.13.
+ */
+export interface DiagramScope {
+  members: readonly string[]
+  role?: OriginalDiagramRole
+}
 
-/** Giá trị `diagram` ghi lên khối ảnh gốc. */
-export const originalDiagramValue = (spine: Spine, kind: OriginalDiagramKind, ownerId: string | null = null): OriginalDiagram => ({
-  kind,
-  ...(OWNER_DIAGRAM_KINDS.has(kind) ? { owner_id: ownerId } : {}),
-  source_hash: originalDiagramHash(spine, kind, ownerId)
-})
+const byId = <T extends { id: string }>(items: readonly T[]): T[] => [...items].sort((a, b) => a.id.localeCompare(b.id))
+
+/**
+ * Dữ liệu vẽ lên MỘT hình use case / phân cấp tác nhân:
+ * - `usecase`: tên hệ thống, use case trong `members`, actor mà chúng dùng (và actor nằm sẵn trong `members`), include /
+ *   extend giữa các use case trong `members`;
+ * - `actor_hierarchy`: actor trong `members` với `name`, `kind`, `parent_id`.
+ */
+const scopedProjection = (spine: Spine, scope: DiagramScope): unknown => {
+  const members = new Set(scope.members)
+  if (scope.role === "actor_hierarchy") {
+    return {
+      role: "actor_hierarchy",
+      actors: byId(spine.actors.filter((a) => members.has(a.id))).map(({ id, name, kind, parent_id }) => ({ id, name, kind, parent_id: parent_id ?? undefined }))
+    }
+  }
+  const useCases = byId(spine.use_cases.filter((u) => members.has(u.id)))
+  const actorIds = new Set([...spine.actors.filter((a) => members.has(a.id)).map((a) => a.id), ...useCases.flatMap((u) => u.actor_ids)])
+  const inScope = (ids: readonly string[]): string[] => ids.filter((x) => members.has(x))
+  return {
+    role: "usecase",
+    system_name: spine.project.system_name?.trim() || undefined,
+    actors: byId(spine.actors.filter((a) => actorIds.has(a.id))).map(({ id, name, kind, parent_id }) => ({ id, name, kind, parent_id: parent_id ?? undefined })),
+    use_cases: useCases.map(({ id, name, actor_ids, includes, extends: ext }) => ({ id, name, actor_ids, includes: inScope(includes), extends: inScope(ext) }))
+  }
+}
+
+/**
+ * Hash dữ liệu mà sơ đồ loại đó thể hiện — cùng hàm `diagram_stale` dùng cho hình PlantUML. FLF-511: có `scope.members` thì
+ * chỉ tính trên phần tử của chỗ đó, nên đổi use case của chỗ khác không làm hình này lệch.
+ */
+export const originalDiagramHash = (spine: Spine, kind: OriginalDiagramKind, ownerId: string | null = null, scope?: DiagramScope): string =>
+  scope && scope.members.length > 0 && kind === "usecase"
+    ? createHash("sha256").update(stableStringify(scopedProjection(spine, scope))).digest("hex")
+    : computeSourceHash(spine, { kind, owner_id: OWNER_DIAGRAM_KINDS.has(kind) ? ownerId : null })
+
+/** Phạm vi của một khối ảnh gốc (`null` ⇒ hash theo cả loại). */
+export const scopeOf = (diagram: Pick<OriginalDiagram, "kind" | "members" | "role">): DiagramScope | undefined =>
+  diagram.members && diagram.members.length > 0 ? { members: diagram.members, ...(diagram.role ? { role: diagram.role } : {}) } : undefined
+
+/** Chữ ký thêm (FLF-511) khi ghi `diagram` lên khối ảnh gốc. */
+export interface DiagramExtras {
+  members?: readonly string[]
+  role?: OriginalDiagramRole
+  caption?: string
+}
+
+/** Giá trị `diagram` ghi lên khối ảnh gốc. `extras.members` có ⇒ hash theo phạm vi của chỗ. */
+export const originalDiagramValue = (spine: Spine, kind: OriginalDiagramKind, ownerId: string | null = null, extras: DiagramExtras = {}): OriginalDiagram => {
+  const members = extras.members && extras.members.length > 0 ? [...extras.members] : undefined
+  const scope = members ? { members, ...(extras.role ? { role: extras.role } : {}) } : undefined
+  return {
+    kind,
+    ...(OWNER_DIAGRAM_KINDS.has(kind) ? { owner_id: ownerId } : {}),
+    source_hash: originalDiagramHash(spine, kind, ownerId, scope),
+    ...(members ? { members } : {}),
+    ...(extras.role ? { role: extras.role } : {}),
+    ...(extras.caption ? { caption: extras.caption } : {})
+  }
+}
 
 export const originalDiagramOf = (block: CustomBlock): OriginalDiagram | null => (block.kind === "image" && block.image_ref && block.diagram ? block.diagram : null)
 
@@ -102,8 +162,74 @@ export const keptOriginalDiagrams = (spine: Pick<Spine, "custom_sections">): Kep
 export const keptOriginalKinds = (spine: Pick<Spine, "custom_sections">): Set<string> =>
   new Set(keptOriginalDiagrams(spine).map((k) => originalKey(k.diagram.kind, k.diagram.owner_id)))
 
-/** Hình gốc không còn khớp dữ liệu hiện tại (dữ liệu đổi mà hình vẫn là ảnh của người dùng). */
-export const isOriginalStale = (spine: Spine, diagram: OriginalDiagram): boolean => originalDiagramHash(spine, diagram.kind, diagram.owner_id ?? null) !== diagram.source_hash
+/** Hình gốc không còn khớp dữ liệu hiện tại (dữ liệu đổi mà hình vẫn là ảnh của người dùng). Có `members` ⇒ chỉ xét chỗ này. */
+export const isOriginalStale = (spine: Spine, diagram: OriginalDiagram): boolean =>
+  originalDiagramHash(spine, diagram.kind, diagram.owner_id ?? null, scopeOf(diagram)) !== diagram.source_hash
+
+// ─── FLF-511: chỗ hình gốc ────────────────────────────────────────────
+
+/** Chú thích khớp hình phân cấp tác nhân (cho khối cũ chưa có `role`). */
+export const ACTOR_HIERARCHY_CAPTION = /actor hierarchy|phân cấp (tác nhân|actor)/i
+
+/** Một chỗ hình gốc trong tài liệu (hình use case hoặc hình phân cấp tác nhân). */
+export interface OriginalSlot {
+  /** Khoá chỗ `<custom_id>:<thứ tự>` — dùng làm `Diagram.owner_id` của hình vẽ thay chỗ này (`owner_kind = original_slot`). */
+  key: string
+  customId: string
+  /** Thứ tự (từ 0) của khối ảnh có `diagram` trong mục riêng đó — không đổi khi CR bỏ chú thích. */
+  ordinal: number
+  /** Vị trí khối trong `custom_sections[].blocks`. */
+  blockIndex: number
+  kind: OriginalDiagramKind
+  role: OriginalDiagramRole
+  caption: string
+  /** `null` ⇒ khối import trước FLF-511, không biết hình chứa phần tử nào. */
+  members: string[] | null
+  /** Ảnh gốc còn trong khối (`image_ref`); `null` ⇒ khối chỉ còn là chỗ đặt hình vẽ lại. */
+  imageRef: string | null
+}
+
+export const OWNER_KIND_ORIGINAL_SLOT = "original_slot"
+
+/** Khoá chỗ: `<custom_id>:<thứ tự>`. */
+export const slotKey = (customId: string, ordinal: number): string => `${customId}:${ordinal}`
+
+/** Chú thích của khối: `diagram.caption` nếu có, không thì đoạn ngắn ngay sau khối ảnh (cách file đặt chú thích). */
+const captionOfBlock = (blocks: readonly CustomBlock[], index: number): string => {
+  const own = blocks[index].diagram?.caption?.trim()
+  if (own) return own
+  const next = blocks[index + 1]
+  return next && next.kind === "paragraph" && next.text.trim().length > 0 && next.text.trim().length <= 200 ? next.text.trim() : ""
+}
+
+/**
+ * Mọi chỗ hình gốc loại `usecase` (kể cả khối đã bị CR bỏ ảnh và chỉ còn là chỗ đặt hình), theo thứ tự xuất hiện trong
+ * `custom_sections`. Hàm thuần — renderer, render tài liệu và CR dùng chung.
+ */
+export const originalSlots = (spine: Pick<Spine, "custom_sections">, kind: OriginalDiagramKind = "usecase"): OriginalSlot[] =>
+  spine.custom_sections.flatMap((c) => {
+    let ordinal = -1
+    return c.blocks.flatMap((b, blockIndex): OriginalSlot[] => {
+      if (b.kind !== "image" || !b.diagram) return []
+      ordinal += 1
+      if (b.diagram.kind !== kind) return []
+      const caption = captionOfBlock(c.blocks, blockIndex)
+      const role: OriginalDiagramRole = b.diagram.role ?? (ACTOR_HIERARCHY_CAPTION.test(caption) ? "actor_hierarchy" : "usecase")
+      return [
+        {
+          key: slotKey(c.id, ordinal),
+          customId: c.id,
+          ordinal,
+          blockIndex,
+          kind,
+          role,
+          caption,
+          members: b.diagram.members && b.diagram.members.length > 0 ? [...b.diagram.members] : null,
+          imageRef: b.image_ref ?? null
+        }
+      ]
+    })
+  })
 
 /** Caption chỉ loại sơ đồ (FLF-361) — thứ tự quan trọng: "Use Cases — Screen flow" vẫn là use case. */
 const KIND_CAPTION: readonly (readonly [OriginalDiagramKind, RegExp])[] = [

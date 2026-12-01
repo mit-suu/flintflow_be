@@ -387,7 +387,15 @@ export const customBlockSchema = z.strictObject({
   image_ref: z.string().min(1).nullable(),
   /** Sơ đồ gốc của người dùng (mode 1 v3 §4.13) — Spine cũ không có. */
   diagram: z
-    .strictObject({ kind: z.enum(["context", "usecase", "screen_flow", "erd", "sequence", "activity", "deployment"]), owner_id: id.nullable().optional(), source_hash: z.string().min(1) })
+    .strictObject({
+      kind: z.enum(["context", "usecase", "screen_flow", "erd", "sequence", "activity", "deployment"]),
+      owner_id: id.nullable().optional(),
+      source_hash: z.string().min(1),
+      /** FLF-511 (§4.13a): phần tử hình thể hiện, vai trò, chú thích nguyên văn — đều optional, khối cũ không có. */
+      members: z.array(id).optional(),
+      role: z.enum(["usecase", "actor_hierarchy"]).optional(),
+      caption: z.string().optional()
+    })
     .nullable()
     .optional()
 })
