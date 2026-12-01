@@ -83,6 +83,20 @@ Keyed names change in one place, but prose does not follow (Phases §2.3 limit).
 - Each `project.goals[]` entry must be served by at least one function or NFR.
 - Flag `fixed:1` with the uncovered goal quoted.
 
+## `feature_no_goal` (S-9.3)
+
+- A function none of `project.goals[]` needs, directly or as a step a goal-serving function needs (login, settings and
+  admin plumbing usually do serve one). In doubt ⇒ no flag.
+- `section_id` = the function's section (`function:FN07`), `target_id` = its id, `quote` = its name as in Content.
+- Message: which goals you checked it against, then `Đề xuất: bớt chức năng "…" khỏi bản này, hoặc ghi rõ nó phục vụ mục
+  tiêu nào.` Removing is the user's decision and goes through the content-deletion gate.
+
+## `domain_gap` (S-9.3)
+
+- Only from the *Domain checklist*: an item `X ⇒ Y` where X is in Content and Y is not (e.g. Place order present,
+  Cancel order missing). Never from general knowledge of the domain; no checklist ⇒ never raise it.
+- `section_id` `fixed:1`, `quote` = the Content text that shows X. Say why Y is usually needed, from the checklist.
+
 ## Three-Lens Review (B-2.3) - not this skill
 
 Skeptic / Opportunity / Contextual are FlintFlow's own Brief lenses and live in `content/product-brief`.
