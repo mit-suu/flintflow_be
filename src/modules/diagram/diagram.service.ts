@@ -32,7 +32,9 @@ import { svgToPng } from "../../shared/diagram/svg-to-png.js"
 import { ApiError } from "../../shared/utils/api-error.js"
 import { CONTENT_TYPES, gridFsDiagramStore, type DiagramFileFormat, type DiagramFileStore, type StoredDiagramFile } from "./diagram-file.store.js"
 import { allTargets, renderKind, targetOfDiagram, type DiagramKind, type RenderTarget, type RenderedDiagramPart } from "./renderers/index.js"
+import { OWNER_KIND_ORIGINAL_SLOT } from "../spine/original-diagram.js"
 import { svgTitleOf } from "./renderers/common.js"
+import { ACTOR_HIERARCHY_SECTION } from "./renderers/usecase.renderer.js"
 import { aiScreenLayout, noAiLayout, type DrawLayout } from "./screen-layout.ai.js"
 import { screenLayoutParts, type LoadOriginal } from "./screen-layout-parts.js"
 import { loadScreenOriginal } from "./screen-originals.js"
@@ -158,8 +160,11 @@ const nextIdFactory = (diagrams: Diagram[]): (() => string) => {
   return () => `D${String(++n).padStart(2, "0")}`
 }
 
-/** Kind có nhiều chủ trong một target: `class` (feature), `state_machine` (entity), `sequence` (function). */
-const MULTI_OWNER_KINDS: ReadonlySet<DiagramKind> = new Set<DiagramKind>(["class", "state_machine", "sequence", "activity"])
+/**
+ * Kind có nhiều chủ trong một target: `class` (feature), `state_machine` (entity), `sequence` (function), `activity` (use case)
+ * và `usecase` (FLF-511: chỗ hình gốc `original_slot`, hoặc không chủ như cũ — vẫn MỘT target, không phải target theo chủ).
+ */
+const MULTI_OWNER_KINDS: ReadonlySet<DiagramKind> = new Set<DiagramKind>(["class", "state_machine", "sequence", "activity", "usecase"])
 
 /** Hình của kind nhiều chủ đều thuộc target của kind đó. */
 const sameTarget = (d: Diagram, t: RenderTarget): boolean => d.kind === t.kind && (MULTI_OWNER_KINDS.has(t.kind) || (d.owner_id ?? null) === (t.owner_id ?? null))
@@ -189,9 +194,19 @@ const assignIds = (existing: Diagram[], count: number, nextId: () => string): st
 const assignPartIds = (kind: DiagramKind, existing: Diagram[], parts: readonly { owner_id: string | null }[], nextId: () => string): string[] => {
   if (!MULTI_OWNER_KINDS.has(kind)) return assignIds(existing, parts.length, nextId)
   const ids: string[] = new Array<string>(parts.length)
+  // FLF-511: lượt có phần theo chỗ hình gốc ⇒ hình use case cũ không chủ nhường id cho các chỗ mới theo thứ tự id, để baseline
+  // đã ký (tham chiếu theo id) không mất hình. Hình phân cấp không chủ (không có chỗ phân cấp trong file) vẫn giữ id của nó.
+  const slotMode = kind === "usecase" && parts.some((p) => p.owner_id !== null)
+  const isHierarchy = (d: Diagram): boolean => d.section === ACTOR_HIERARCHY_SECTION
+  const legacy = slotMode ? existing.filter((d) => (d.owner_id ?? null) === null && !isHierarchy(d)).map((d) => d.id) : []
   for (const owner of new Set(parts.map((p) => p.owner_id))) {
     const at = parts.flatMap((p, i) => (p.owner_id === owner ? [i] : []))
-    const given = assignIds(existing.filter((d) => (d.owner_id ?? null) === owner), at.length, nextId)
+    const own = existing.filter((d) => (d.owner_id ?? null) === owner && (!slotMode || owner !== null || isHierarchy(d)))
+    if (own.length === 0 && owner !== null && legacy.length > 0) {
+      at.forEach((partIndex) => (ids[partIndex] = legacy.shift() ?? nextId()))
+      continue
+    }
+    const given = assignIds(own, at.length, nextId)
     at.forEach((partIndex, k) => (ids[partIndex] = given[k]))
   }
   return ids
@@ -255,7 +270,16 @@ const loadSpine = async (projectId: string): Promise<SpineRecord> => {
  * sinh ra, nên so `source` làm hình sửa được bị render lại (và tăng version) ở mọi lần gọi.
  */
 const unchanged = (previous: Diagram | undefined, part: RenderedDiagramPart, force: boolean): previous is Diagram =>
-  !force && previous !== undefined && previous.render_status === "ok" && previous.source_hash === part.source_hash
+  !force && previous !== undefined && previous.render_status === "ok" && previous.source_hash === part.source_hash && sameSlotShape(previous, part)
+
+/**
+ * FLF-511: hash hình use case tính theo cả loại (không theo `members` của chỗ), nên cùng hash chưa chắc cùng hình — đổi
+ * `members` / chú thích / chỗ của hình gốc vẫn ra hash cũ. Hình thuộc (hoặc vừa thuộc) một chỗ hình gốc ⇒ so thêm chủ, mục
+ * và nguồn SVG; hình không chủ (đường cũ) giữ nguyên cách so chỉ bằng hash.
+ */
+const sameSlotShape = (previous: Diagram, part: RenderedDiagramPart): boolean =>
+  (previous.owner_kind !== OWNER_KIND_ORIGINAL_SLOT && part.owner_kind !== OWNER_KIND_ORIGINAL_SLOT) ||
+  (previous.owner_kind === part.owner_kind && (previous.owner_id ?? null) === (part.owner_id ?? null) && previous.section === part.section && (part.format !== "svg" || previous.source === part.source))
 
 /** Tiêu đề hình: `<title>` của SVG hoặc dòng `title` của `.puml`; không có ⇒ null. */
 const diagramTitle = (d: Diagram): string | null =>
