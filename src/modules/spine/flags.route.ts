@@ -151,6 +151,62 @@ router.post("/:projectId/flags/:flagId/keep", authMiddleware, flagsController.ke
 
 /**
  * @swagger
+ * /api/v1/projects/{projectId}/flags/{flagId}/keep-guidance:
+ *   post:
+ *     summary: Cờ Cần xem của đoạn nghi chữ hướng dẫn của mẫu - Giữ nguyên (đoạn là nội dung), không cần lý do, đóng cờ
+ *     tags: [Spine]
+ *     security:
+ *       - BearerAuth: []
+ *     parameters:
+ *       - { in: path, name: projectId, required: true, schema: { type: string } }
+ *       - { in: path, name: flagId, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "Flag đã đóng (gọi lại trên cờ đã đóng trả cờ hiện tại)" }
+ *       400: { description: "FLAG_NOT_GUIDANCE (cờ không phải đoạn nghi chữ hướng dẫn)" }
+ *       404: { description: FLAG_NOT_FOUND }
+ */
+router.post("/:projectId/flags/:flagId/keep-guidance", authMiddleware, requireRole("lead", "analyst"), flagsController.keepGuidance)
+
+/**
+ * @swagger
+ * /api/v1/projects/{projectId}/flags/{flagId}/remove-guidance:
+ *   post:
+ *     summary: Cờ Cần xem của đoạn nghi chữ hướng dẫn của mẫu - Xoá đoạn này (xoá thật khỏi bản làm việc, file Word, file version mới)
+ *     description: Trước baseline ghi thẳng vào nội dung làm việc. Sau baseline là thay đổi hệ thống - một version số phụ kế tiếp, không change request, không dòng Record of Changes. Gọi lại trả kết quả cũ (một version).
+ *     tags: [Spine]
+ *     security:
+ *       - BearerAuth: []
+ *     parameters:
+ *       - { in: path, name: projectId, required: true, schema: { type: string } }
+ *       - { in: path, name: flagId, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "{ flag, version, record_id } - flag đã đóng; version là số version thay đổi hệ thống hoặc null khi chưa có baseline; record_id dùng cho POST /guidance-removals/{recordId}/revert (nút Hoàn tác), có cả khi gọi lại" }
+ *       400: { description: "FLAG_NOT_GUIDANCE (cờ không phải đoạn nghi chữ hướng dẫn)" }
+ *       404: { description: FLAG_NOT_FOUND }
+ *       409: { description: "GUIDANCE_NOT_REMOVABLE (đoạn trong bảng / là nguồn của phần tử đã đọc / cờ đã xử lý) · DRAFT_LOCKED (chờ Lead duyệt) · TEMPLATE_MIGRATION_APPLYING" }
+ */
+router.post("/:projectId/flags/:flagId/remove-guidance", authMiddleware, requireRole("lead", "analyst"), flagsController.removeGuidance)
+
+/**
+ * @swagger
+ * /api/v1/projects/{projectId}/guidance-removals/{recordId}/revert:
+ *   post:
+ *     summary: Hoàn tác một lần Xoá đoạn chữ hướng dẫn - đoạn trở lại đúng chỗ, cờ mở lại; sau baseline là một thay đổi hệ thống nữa
+ *     tags: [Spine]
+ *     security:
+ *       - BearerAuth: []
+ *     parameters:
+ *       - { in: path, name: projectId, required: true, schema: { type: string } }
+ *       - { in: path, name: recordId, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "{ version } - số version của thay đổi hệ thống hoặc null khi chưa có baseline; gọi lại trên lần đã hoàn tác trả kết quả cũ" }
+ *       404: { description: GUIDANCE_REMOVAL_NOT_FOUND }
+ *       409: { description: "GUIDANCE_REMOVAL_STALE (mẫu đã đổi sau lần xoá) · DRAFT_LOCKED · TEMPLATE_MIGRATION_APPLYING" }
+ */
+router.post("/:projectId/guidance-removals/:recordId/revert", authMiddleware, requireRole("lead", "analyst"), flagsController.revertGuidanceRemoval)
+
+/**
+ * @swagger
  * /api/v1/projects/{projectId}/progress:
  *   get:
  *     summary: Điểm sẵn sàng, tiến độ theo step và status tính của từng section
