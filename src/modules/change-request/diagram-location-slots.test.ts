@@ -2,14 +2,22 @@
  * FLF-511: hình gốc theo từng chỗ — C-3 (vị trí), C-4 (kết luận, hình đích, chỗ mới), "Giữ" hình cũ / mới. Hàm thuần.
  * Spec mục 9, ca 2, 3, 4, 6, 7, 8.
  */
-import { describe, expect, it } from "vitest"
+import { afterAll, describe, expect, it } from "vitest"
 import { originalDiagramHash, originalDiagramOf, originalSlots } from "../spine/original-diagram.js"
 import type { CustomBlock, CustomSection, Spine } from "../spine/spine.types.js"
 import type { IChangeLocation } from "./change-location.model.js"
 import { keptOriginalAckOps, narrowDiagramCandidates, redrawDecision, refreshDiagramLocations, spineAfterAllLocations, spineAfterCr } from "./diagram-location.js"
 import { diagramSlotsText, planDiagramSlots, sanitizeTargets } from "./diagram-plan.js"
+import { diagramCapacity } from "./diagram-target.js"
 import { addUc, newUseCase, slotBlocks, slotted } from "./diagram-slots.fixture.js"
 import { originalDiagramLocations } from "./spine-location.js"
+
+// Hạ ngưỡng "đầy" xuống 6 use case (mặc định 30) để dựng được ca hình đầy / hình mới từ fixture nhỏ. Đặt ở mức module vì
+// nhiều ca tính kết quả ngay lúc khai báo `describe`, trước mọi `beforeEach`.
+diagramCapacity.max = 6
+afterAll(() => {
+  diagramCapacity.max = 30
+})
 
 const edit = (path: string, ops: unknown[]) => ({ path, conclusion: "edit", found_by: ["spine_link"], proposal: { old_text: "", new_text: null, comment_text: null, spine_ops: ops } }) as unknown as IChangeLocation
 const diag = (path: string, extra: object = {}) => ({ path, conclusion: null, found_by: ["diagram"], proposal: null, ...extra }) as unknown as IChangeLocation
