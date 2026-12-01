@@ -34,6 +34,8 @@ import { ChangeLocation, type IChangeLocation } from "./change-location.model.js
 import { answersText, crHeader, crQuery, glossaryText, missingInfoText, relevantMaterialsText, truncate } from "./cr-context.js"
 import { addedElements, elementValue, isArrayPath, isSectionTarget, opElement, snapshotOf, valueText } from "./spine-location.js"
 import { isDiagramLocation, refreshDiagramLocations } from "./diagram-location.js"
+import { diagramSlotsText } from "./diagram-plan.js"
+import type { DiagramTarget } from "./diagram-target.js"
 import { reassignDuplicateIds } from "./new-ids.js"
 import { approvedBatch, proposeUseCaseBatch } from "./add-use-case.service.js"
 import { elementText } from "./location-display.js"
@@ -395,6 +397,9 @@ export const runPropose = async (cr: IChangeRequest, userId: string): Promise<vo
 
   // Vị trí sơ đồ gốc (§4.13) không qua AI — kết luận sau khi các vị trí khác có đề xuất (`refreshDiagramLocations`)
   const todo = locations.filter((l) => needsProposal(l) && !isDiagramLocation(l))
+  // FLF-511: cách chia hình của file không rõ ⇒ AI chọn hình đích cho phần tử mới (code kiểm lại); còn lại code tự chọn
+  const diagramSlots = locations.some(isDiagramLocation) ? diagramSlotsText(spine) : ""
+  const aiDiagramTargets: DiagramTarget[] = []
   const byOwner = new Map<string, IChangeLocation[]>()
   for (const l of todo) {
     const key = ownerKeyOf(spine, l)
@@ -418,7 +423,8 @@ export const runPropose = async (cr: IChangeRequest, userId: string): Promise<vo
           locations: batch.map(promptOf).join("\n"),
           element_schemas: elementSchemasText(batch),
           glossary: glossaryText(spine),
-          document_language: documentLanguage
+          document_language: documentLanguage,
+          ...(diagramSlots ? { diagram_slots: diagramSlots } : {})
         })
         if (!result.ok) {
           if (result.reason !== "credits" && batch.length > 1) {
@@ -439,13 +445,14 @@ export const runPropose = async (cr: IChangeRequest, userId: string): Promise<vo
           applyProposal(loc, spine, out)
           await loc.save()
         }
+        aiDiagramTargets.push(...(result.data.diagram_targets ?? []).map((t) => ({ element_id: t.element_id, target: t.target, reason: t.reason })))
         batch = batch.filter((l) => !matched.has(l))
       }
       if (batch.length) console.warn(`[C-4] ${cr.cr_id}: model bỏ sót ${batch.map((l) => l.location_id).join(", ")} sau ${PROPOSE_ATTEMPTS} lượt - chờ sửa tay`)
     }
   }
   await fixDuplicateIds(spine, locations, String(cr.projectId))
-  await refreshDiagramLocations(spine, locations)
+  await refreshDiagramLocations(spine, locations, aiDiagramTargets)
   await regroup(cr)
 }
 

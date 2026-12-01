@@ -312,7 +312,7 @@ export const locationDiagramPreview = mode1Handler(async (req, res) => {
   const { cr } = await loadCr(req)
   const locId = parseInput(locationIdSchema, req.params.locId)
   const query = parseInput(diagramPreviewQuerySchema, req.query)
-  const preview = await diagramPreview(cr, locId, query.kind as OriginalDiagramKind, query.owner ?? null, { part: query.part, variant: query.variant })
+  const preview = await diagramPreview(cr, locId, query.kind as OriginalDiagramKind, query.owner ?? null, { part: query.part, variant: query.variant, slot: query.slot })
   res.setHeader("Content-Type", preview.mime)
   res.setHeader("Cache-Control", "private, no-store")
   res.setHeader("X-Diagram-Parts", String(preview.parts))

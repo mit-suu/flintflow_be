@@ -822,12 +822,19 @@ export const functionDiagramBlocks = (spine: Spine, ownerId: string, kind: "sequ
  * QLHS 11/11 (bug #16): hình FlintFlow vẽ lại thay một ảnh sơ đồ gốc — in đúng chỗ ảnh cũ (CR giữ chỗ đặt hình thay vì
  * xoá ảnh), không chạy về mục mặc định của loại sơ đồ.
  */
-export const generatedDiagramBlocks = (spine: Spine, kind: OriginalDiagramKind, ownerId: string | null | undefined, ctx: SectionRenderContext): Block[] => {
+export const generatedDiagramBlocks = (
+  spine: Spine,
+  kind: OriginalDiagramKind,
+  ownerId: string | null | undefined,
+  ctx: SectionRenderContext,
+  /** FLF-511: chỉ in hình thoả bộ lọc (theo id / chủ chỗ hình gốc); có ⇒ thay luật mặc định (loại hình phân cấp khỏi use case). */
+  filter?: (d: Spine["diagrams"][number]) => boolean
+): Block[] => {
   if (kind === "sequence" || kind === "activity") return ownerId ? functionDiagramBlocks(spine, ownerId, kind, ctx) : []
   if (kind === "deployment") return deploymentBlocks(spine, ctx)
   const labels = diagramLabelsFor(ctx.language)
   const caption = kind === "context" ? "Figure - System Context Diagram" : kind === "usecase" ? "Use Case Diagram" : kind === "screen_flow" ? labels.screensFlowTitle() : labels.erdTitle
-  return diagramImages(spine, kind, undefined, ctx, caption, svgCaption, (d) => kind !== "usecase" || d.section !== ACTOR_HIERARCHY_SECTION)
+  return diagramImages(spine, kind, undefined, ctx, caption, svgCaption, filter ?? ((d) => kind !== "usecase" || d.section !== ACTOR_HIERARCHY_SECTION))
 }
 
 /**

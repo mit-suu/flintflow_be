@@ -1215,3 +1215,83 @@ describe("renameHeadingRefs — đổi mẫu đánh số lại heading", () => {
     expect(para.runs).toEqual([{ text: "3.2.2 Khám phá sản phẩm" }])
   })
 })
+
+describe("FLF-511 — mỗi hình use case / phân cấp in đúng chỗ, đúng một lần", () => {
+  type CBlock = Spine["custom_sections"][number]["blocks"][number]
+  const slot = (diagram: NonNullable<CBlock["diagram"]>): CBlock => ({ kind: "image", text: "", rows: null, image_ref: null, diagram })
+  const cap = (text: string): CBlock => ({ kind: "paragraph", text, rows: null, image_ref: null })
+  const dg = (id: string, section: string, owner_id: string | null = null): Spine["diagrams"][number] => ({
+    id,
+    kind: "usecase",
+    format: "svg",
+    source: `<svg xmlns="http://www.w3.org/2000/svg"><title>FF ${id}</title></svg>`,
+    section,
+    owner_kind: owner_id ? "original_slot" : null,
+    owner_id,
+    render_status: "ok",
+    source_hash: "h",
+    rendered_at: null
+  })
+  const build = (blocks03: CBlock[], blocks04: CBlock[], diagrams: Spine["diagrams"]) => {
+    const s: Spine = {
+      ...createEmptySpine({ name: "FAP" }),
+      custom_sections: [
+        { id: "CS03", heading: "2.1 Actors", level: 1, source: "import", blocks: blocks03 },
+        { id: "CS04", heading: "2.2.1 Use Case Diagram", level: 1, source: "import", blocks: blocks04 }
+      ],
+      diagrams
+    }
+    const layout: TemplateLayout = { language: "en", layout: [entry(0, "2.1 Actors", 1, "custom:CS03"), entry(1, "2.2.1 Use Case Diagram", 1, "custom:CS04")] }
+    const { sections } = buildLayoutSections(s, layout, [], { diagramPng: (id) => `ref:${id}` })
+    const of = (id: string): Block[] => sections.find((x) => x.id === id)?.blocks ?? []
+    return { sections, cs03: of("custom:CS03"), cs04: of("custom:CS04") }
+  }
+  const imgs = (blocks: Block[]): string[] => blocks.flatMap((b) => (b.type === "image" ? [String(b.png)] : []))
+  const paras = (blocks: Block[]): string[] => blocks.flatMap((b) => (b.type === "paragraph" ? [b.runs.map((r) => r.text).join("")] : []))
+  const allImages = (sections: RenderedSection[]): string[] => sections.flatMap((x) => imgs(x.blocks))
+
+  it("(a) khối có members: mỗi hình đúng chỗ của nó, đúng một lần, không in hình của chỗ khác", () => {
+    const { sections, cs03, cs04 } = build(
+      [slot({ kind: "usecase", source_hash: "x", members: ["A10"], role: "actor_hierarchy" }), cap("Actor Hierarchy")],
+      [slot({ kind: "usecase", source_hash: "x", members: ["UC1"], role: "usecase" }), cap("Use Cases - A"), slot({ kind: "usecase", source_hash: "x", members: ["UC2"], role: "usecase" }), cap("Use Cases - B")],
+      // thứ tự trong diagrams[] cố tình đảo: in theo chỗ, không theo thứ tự mảng
+      [dg("D3", "fixed:2.2.1", "CS04:1"), dg("D1", "fixed:2.1", "CS03:0"), dg("D2", "fixed:2.2.1", "CS04:0")]
+    )
+    expect(imgs(cs03)).toEqual(["ref:D1"])
+    expect(imgs(cs04)).toEqual(["ref:D2", "ref:D3"])
+    expect(allImages(sections).sort()).toEqual(["ref:D1", "ref:D2", "ref:D3"])
+    expect(paras(cs03)).toEqual(["Actor Hierarchy"])
+    expect(paras(cs04)).toEqual(["Use Cases - A", "Use Cases - B"])
+  })
+
+  it("(b) khối cũ không members: hình phân cấp ở chỗ Actor Hierarchy, hình use case in một lần, chỗ hết hình không còn chú thích mồ côi", () => {
+    const { sections, cs03, cs04 } = build(
+      [slot({ kind: "usecase", source_hash: "x" }), cap("Actor Hierarchy")],
+      [slot({ kind: "usecase", source_hash: "x" }), cap("Use Cases - A"), slot({ kind: "usecase", source_hash: "x" }), cap("Use Cases - B"), slot({ kind: "usecase", source_hash: "x" }), cap("Use Cases - C")],
+      [dg("D02", "fixed:2.2.1"), dg("D02-2", "fixed:2.2.1"), dg("D02-4", "fixed:2.1")]
+    )
+    expect(imgs(cs03)).toEqual(["ref:D02-4"])
+    expect(paras(cs03)).toEqual(["Actor Hierarchy"])
+    // chỗ use case đầu nhận mọi hình use case chưa in; hai chỗ sau hết hình ⇒ bỏ cả chú thích
+    expect(imgs(cs04)).toEqual(["ref:D02", "ref:D02-2"])
+    expect(paras(cs04)).toEqual(["Use Cases - A"])
+    expect(allImages(sections).sort()).toEqual(["ref:D02", "ref:D02-2", "ref:D02-4"])
+  })
+
+  it("(b) khối cũ không thấy hình phân cấp thì không lấy hình use case thay; chỗ phân cấp trống bỏ chú thích", () => {
+    const { cs03, cs04 } = build([slot({ kind: "usecase", source_hash: "x" }), cap("Actor Hierarchy")], [slot({ kind: "usecase", source_hash: "x" }), cap("Use Cases - A")], [dg("D02", "fixed:2.2.1")])
+    expect(imgs(cs03)).toEqual([])
+    expect(paras(cs03)).toEqual([])
+    expect(imgs(cs04)).toEqual(["ref:D02"])
+  })
+
+  it("(c) hình orphan in ngay sau chỗ use case cuối cùng (sau chú thích của chỗ), đúng một lần", () => {
+    const { sections, cs04 } = build(
+      [slot({ kind: "usecase", source_hash: "x", members: ["A10"], role: "actor_hierarchy" }), cap("Actor Hierarchy")],
+      [slot({ kind: "usecase", source_hash: "x", members: ["UC1"], role: "usecase" }), cap("Use Cases - A"), slot({ kind: "usecase", source_hash: "x", members: ["UC2"], role: "usecase" }), cap("Use Cases - B")],
+      [dg("D1", "fixed:2.1", "CS03:0"), dg("D2", "fixed:2.2.1", "CS04:0"), dg("D3", "fixed:2.2.1", "CS04:1"), dg("D9", "fixed:2.2.1", "orphan")]
+    )
+    expect(cs04.map((b) => (b.type === "image" ? b.png : b.type === "paragraph" ? b.runs[0].text : b.type))).toEqual(["ref:D2", "Use Cases - A", "ref:D3", "Use Cases - B", "ref:D9"])
+    expect(allImages(sections).filter((p) => p === "ref:D9")).toHaveLength(1)
+  })
+})

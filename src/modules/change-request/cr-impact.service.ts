@@ -99,7 +99,7 @@ ${cr.description}`) !== null
 ${cr.description}`) : null
   const removal = removedCode ? removeElementLocations(spine, removedCode) : []
   let located: FoundLocation[] = approved
-    ? withOriginalDiagrams(spine, cr.targets.entity_paths, approvedBatchLocations(spine, approved))
+    ? withOriginalDiagrams(spine, cr.targets.entity_paths, approvedBatchLocations(spine, approved), approved.after)
     : removal.length
     ? withOriginalDiagrams(spine, removal.map((r) => r.path), removal)
     : renamesSystem
