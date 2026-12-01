@@ -18,7 +18,7 @@ vi.mock("../spine/spine.repository.js", () => ({
 }))
 vi.mock("./change-location.model.js", () => ({ ChangeLocation: { find: async () => store.locations } }))
 
-const { diagramPreview } = await import("./diagram-preview.service.js")
+const { diagramPreview, findPreviewBlock, partsOfSlot } = await import("./diagram-preview.service.js")
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const FULL: Spine = spineSchema.parse(JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../fixtures/spine-fixture-19-screens.json"), "utf8")))
@@ -101,5 +101,52 @@ describe("diagramPreview", () => {
   it("máy chủ vẽ hình lỗi ⇒ 422 DIAGRAM_PREVIEW_FAILED", async () => {
     const broken = { ...deps, check: async () => Promise.reject(new Error("down")), renderSvgPng: async () => Promise.reject(new Error("resvg")) }
     await expect(diagramPreview(cr, "L1", "usecase", null, { part: 0 }, broken as never)).rejects.toMatchObject({ code: "DIAGRAM_PREVIEW_FAILED", statusCode: 422 })
+  })
+})
+
+describe("FLF-511: chọn khối và phần theo slot (hàm thuần)", () => {
+  // Hai chỗ trong một mục riêng; khối thứ hai nằm sau một khối ảnh khác loại nên thứ tự chỗ khác vị trí khối
+  const s = structuredClone(FULL)
+  const block = (members: string[], ref: string | null) => ({
+    kind: "image" as const,
+    text: "",
+    rows: null,
+    image_ref: ref,
+    diagram: { kind: "usecase" as const, source_hash: "h", members, role: "usecase" as const }
+  })
+  s.custom_sections.push({
+    id: "CS20",
+    heading: "",
+    level: 3,
+    blocks: [
+      block(["UC01"], "word/media/a.png"),
+      { kind: "paragraph", text: "Use Cases - B", rows: null, image_ref: null },
+      block(["UC02"], null)
+    ],
+    source: "import"
+  })
+  const custom = s.custom_sections[s.custom_sections.length - 1]
+
+  it("có slot ⇒ đúng khối của chỗ đó (kể cả khối chỉ còn giữ chỗ)", () => {
+    expect(findPreviewBlock(s, custom, "usecase", null, "CS20:0")?.image_ref).toBe("word/media/a.png")
+    expect(findPreviewBlock(s, custom, "usecase", null, "CS20:1")?.image_ref).toBeNull()
+    expect(findPreviewBlock(s, custom, "usecase", null, "CS20:7")).toBeUndefined()
+    expect(findPreviewBlock(s, custom, "erd", null, "CS20:0")).toBeUndefined()
+  })
+
+  it("không slot ⇒ khối đầu tiên còn ảnh gốc khớp (loại, chủ) như cũ", () => {
+    expect(findPreviewBlock(s, custom, "usecase", null)?.image_ref).toBe("word/media/a.png")
+  })
+
+  it("partsOfSlot: chỉ phần của chỗ đó theo thứ tự; không slot ⇒ mọi phần", () => {
+    const parts = [
+      { owner_kind: "original_slot", owner_id: "CS20:0", n: 1 },
+      { owner_kind: "original_slot", owner_id: "CS20:1", n: 2 },
+      { owner_kind: "original_slot", owner_id: "CS20:1", n: 3 },
+      { owner_kind: null, owner_id: null, n: 4 }
+    ]
+    expect(partsOfSlot(parts, "CS20:1").map((p) => p.n)).toEqual([2, 3])
+    expect(partsOfSlot(parts, "CS20:9")).toEqual([])
+    expect(partsOfSlot(parts).length).toBe(4)
   })
 })
