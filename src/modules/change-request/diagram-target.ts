@@ -13,6 +13,12 @@ import type { Actor, Spine, UseCase } from "../spine/spine.types.js"
 /** Cách file chia hình use case. `unknown` ⇒ cần điểm chung hoặc AI chọn. */
 export type FileGrouping = "feature" | "actor" | "overview" | "unknown"
 
+/**
+ * Số use case tối đa mỗi hình trước khi coi là "đầy" (mặc định 30 = trần hình của dự án import, P10). Không nhỏ hơn số use case
+ * của hình lớn nhất đã có trong file. Là đối tượng để test hạ ngưỡng xuống nhỏ mà không cần dựng 30 use case.
+ */
+export const diagramCapacity = { max: 30 }
+
 /** Khoá hình đích mới: `new:<khoá nhóm>`. Phần tử mới cùng nhóm dùng chung một khoá. */
 export const NEW_TARGET_PREFIX = "new:"
 
@@ -78,56 +84,91 @@ const ucLabel = (uc: UseCase): string => `${uc.id} (${uc.name})`
 const featureName = (spine: Pick<Spine, "features">, id: string): string => spine.features.find((f) => f.id === id)?.name ?? id
 const actorName = (spine: Pick<Spine, "actors">, id: string): string => spine.actors.find((a) => a.id === id)?.name ?? id
 
-/** Khoá nhóm của use case: tính năng, rồi tác nhân chính (cách chia theo tác nhân thì ngược lại), không có ⇒ `misc`. */
+/**
+ * Khoá nhóm của hình MỚI cho use case: file chia theo tác nhân ⇒ tác nhân chính; còn lại ⇒ tính năng, không có tính năng ⇒ `misc`.
+ * Không tách theo tác nhân khi file không chia theo tác nhân: các use case mới cùng một CR chưa biết tính năng gộp chung MỘT hình
+ * (trước đây 3 use case của 3 tác nhân ra 3 hình).
+ */
 export const groupKeyOf = (uc: UseCase, spine: Spine, grouping: FileGrouping): string => {
   const feature = featureOfUseCase(uc, spine)
   const actor = primaryActorOf(uc, spine)
-  return (grouping === "actor" ? (actor ?? feature) : (feature ?? actor)) ?? MISC_GROUP
+  return (grouping === "actor" ? (actor ?? feature) : feature) ?? MISC_GROUP
 }
 
-/** Điểm chung của use case với một chỗ: tác nhân dùng chung + quan hệ include / extend với use case trong chỗ. */
+// ─── so tên (FLF-511): file không cho biết use case thuộc tính năng nào ⇒ so chữ trong tên với tên các use case của từng hình ───
+
+/** Từ nối / từ chung không mang nghĩa nhóm (tiếng Anh + Việt) và từ của chính chú thích kiểu "Use Cases - …". */
+const STOP_WORDS = new Set(["the", "and", "for", "from", "with", "after", "before", "use", "case", "cases", "diagram", "của", "cho", "các", "một", "và", "khi", "sau", "trước"])
+
+const stem = (w: string): string => (w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w)
+
+/** Các từ có nghĩa của một tên (chữ thường, bỏ từ ≤ 2 ký tự và từ chung, "grades" ≡ "grade"). */
+export const nameTokens = (name: string): string[] =>
+  [...new Set(name.toLowerCase().normalize("NFC").split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2 && !STOP_WORDS.has(w)).map(stem))]
+
+/** Phần tên của chú thích dạng "<tiền tố> - <tên>" (không có dấu ngăn ⇒ cả chú thích). */
+const captionName = (slot: OriginalSlot): string => {
+  const caption = slot.caption.trim()
+  return SEPARATED.exec(caption)?.[3]?.trim() ?? caption
+}
+
+/** Số từ có nghĩa dùng chung giữa tên use case và (tên các use case của hình + chú thích của hình). */
+const nameScore = (uc: UseCase, slot: OriginalSlot, byId: Map<string, UseCase>): number => {
+  const own = new Set(nameTokens(uc.name))
+  if (own.size === 0) return 0
+  const slotTokens = new Set([...membersOf(slot, byId).flatMap((m) => nameTokens(m.name)), ...nameTokens(captionName(slot))])
+  return [...own].filter((t) => slotTokens.has(t)).length
+}
+
+/**
+ * Điểm chung của use case với một chỗ: tác nhân dùng chung + quan hệ include / extend với use case trong chỗ + từ chung trong
+ * tên (trọng số 3, vì tác nhân thường xuất hiện ở nhiều hình cùng lúc nên hay hoà).
+ */
 const affinity = (uc: UseCase, slot: OriginalSlot, byId: Map<string, UseCase>): number => {
   const members = membersOf(slot, byId)
   const actors = new Set(members.flatMap((m) => m.actor_ids))
   const related = new Set([...uc.includes, ...uc.extends])
   const shared = uc.actor_ids.filter((a) => actors.has(a)).length
   const links = members.filter((m) => related.has(m.id) || m.includes.includes(uc.id) || m.extends.includes(uc.id)).length
-  return shared + links
+  return shared + links + 3 * nameScore(uc, slot, byId)
 }
 
 /**
  * Hình đích cho từng phần tử mới. Cách chia `unknown` mà không chọn được theo điểm chung (hoà / không có điểm chung) ⇒ giá trị
- * `null` (để AI chọn trong lượt `cr-propose`). Ngưỡng "đầy" = số `members` của hình lớn nhất trong file (cách chia
+ * `null` (để AI chọn trong lượt `cr-propose`). Ngưỡng "đầy" = `diagramCapacity.max` use case mỗi hình (cách chia
  * `overview` — file chỉ một hình — không có ngưỡng). `spine` là dữ liệu SAU CR.
  */
 export const chooseTargets = (
   elements: readonly NewDiagramElement[],
   slots: readonly OriginalSlot[],
   grouping: FileGrouping,
-  spine: Spine
+  spine: Spine,
+  /** FLF-511: có (kể cả rỗng) ⇒ không trả `null`: dùng gợi ý của AI nếu có, không thì hình trùng tên, không thì hình mới. */
+  hints?: ReadonlyMap<string, DiagramTarget>
 ): Map<string, DiagramTarget | null> => {
   const out = new Map<string, DiagramTarget | null>()
   const byId = ucById(spine)
   const ucSlots = useCaseSlots(slots)
   const hierSlots = hierarchySlots(slots)
-  const maxOf = (list: readonly OriginalSlot[]): number => list.reduce((m, s) => Math.max(m, s.members?.length ?? 0), 0)
-  // "Hình đầy" = số `members` của hình lớn nhất trong file (cả hai loại hình, spec Q1)
-  const fileMax = maxOf([...ucSlots, ...hierSlots])
+  // Số phần tử tính vào "đầy": hình use case chỉ đếm USE CASE (không đếm tác nhân vẽ kèm), hình phân cấp đếm tác nhân
+  const countOf = (s: OriginalSlot): number => (s.members ?? []).filter((id) => s.role === "actor_hierarchy" || byId.has(id)).length
+  // "Hình đầy": đạt `diagramCapacity.max` use case, hoặc bằng hình lớn nhất file đã có nếu file có hình lớn hơn ngưỡng
+  const capacity = Math.max(diagramCapacity.max, ...[...ucSlots, ...hierSlots].map(countOf))
   /** Số phần tử hiện có của mỗi chỗ, tăng dần khi gán thêm. */
-  const size = new Map(slots.map((s) => [s.key, s.members?.length ?? 0]))
+  const size = new Map(slots.map((s) => [s.key, countOf(s)]))
   /** Hình mới: số phần tử đã gán theo khoá gốc, để tách tiếp khi hình mới cũng đầy. */
   const fresh = new Map<string, { index: number; count: number }>()
 
   const isFull = (slot: OriginalSlot): boolean => {
     if (grouping === "overview" && slot.role === "usecase") return false
-    return fileMax > 0 && (size.get(slot.key) ?? 0) >= fileMax
+    return (size.get(slot.key) ?? 0) >= capacity
   }
   const toSlot = (element: string, slot: OriginalSlot, reason: string): DiagramTarget => {
     size.set(slot.key, (size.get(slot.key) ?? 0) + 1)
     return { element_id: element, target: slot.key, reason }
   }
   const toNew = (element: string, base: string, role: "usecase" | "actor_hierarchy", reason: string): DiagramTarget => {
-    const cap = grouping === "overview" && role === "usecase" ? 0 : fileMax
+    const cap = grouping === "overview" && role === "usecase" ? 0 : capacity
     const state = fresh.get(`${role}|${base}`) ?? { index: 0, count: 0 }
     if (cap > 0 && state.count >= cap) {
       state.index += 1
@@ -159,7 +200,26 @@ export const chooseTargets = (
       continue
     }
     const group = groupKeyOf(uc, spine, grouping)
-    const newBecause = (why: string) => toNew(el.id, group, "usecase", `${ucLabel(uc)} ${why}`)
+    /**
+     * Trước khi tạo hình mới: file đã có hình tên đúng tính năng / tác nhân của use case (vd chú thích "Use Cases - Dashboard"
+     * cho tính năng Dashboard, "… - Academic Management Office" cho tác nhân đó) thì dùng lại hình đó, không tạo hình trùng tên.
+     */
+    const namedSlot = (): OriginalSlot | undefined => {
+      const feature = featureOfUseCase(uc, spine)
+      const actor = primaryActorOf(uc, spine)
+      const names = [feature ? featureName(spine, feature) : null, actor ? actorName(spine, actor) : null].filter((n): n is string => !!n)
+      for (const name of names) {
+        const key = nameTokens(name).join(" ")
+        const found = roomy(ucSlots.filter((s) => key && nameTokens(captionName(s)).join(" ") === key))
+        if (found) return found
+      }
+      return undefined
+    }
+    const newBecause = (why: string): DiagramTarget => {
+      const named = namedSlot()
+      if (named) return toSlot(el.id, named, `${ucLabel(uc)} trùng tên với hình ${slotLabel(named)} của file nên thêm vào hình đó`)
+      return toNew(el.id, group, "usecase", `${ucLabel(uc)} ${why}`)
+    }
     const fit = (candidates: readonly OriginalSlot[], match: string, absent: string): DiagramTarget => {
       const slot = roomy(candidates)
       if (slot) return toSlot(el.id, slot, `${ucLabel(uc)} ${match} ${slotLabel(slot)}`)
@@ -188,7 +248,13 @@ export const chooseTargets = (
     } else {
       // `unknown`, hoặc use case không có tính năng / tác nhân chính để theo cách chia của file: theo điểm chung
       const found = byAffinity()
-      out.set(el.id, found !== undefined ? found : grouping === "unknown" ? null : newBecause("chưa có hình phù hợp theo cách chia của file nên thêm hình mới"))
+      if (found !== undefined) out.set(el.id, found)
+      else if (grouping === "unknown" && !hints) out.set(el.id, null)
+      else {
+        const hint = hints?.get(el.id)
+        const hinted = hint && (isNewTarget(hint.target) || ucSlots.some((s) => s.key === hint.target)) ? hint : undefined
+        out.set(el.id, hinted ?? newBecause("chưa có hình phù hợp theo cách chia của file nên thêm hình mới"))
+      }
     }
   }
   return out

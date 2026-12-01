@@ -1,9 +1,10 @@
 /** FLF-511: hệ thống chọn hình đích theo cách chia của file (hàm thuần). */
-import { describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { originalSlots } from "../spine/original-diagram.js"
 import type { Spine } from "../spine/spine.types.js"
 import { newUseCase, slotBlocks, slotted } from "./diagram-slots.fixture.js"
-import { captionLike, chooseTargets, fileGrouping, isNewTarget } from "./diagram-target.js"
+import { planDiagramSlots } from "./diagram-plan.js"
+import { captionLike, chooseTargets, diagramCapacity, fileGrouping, isNewTarget, nameTokens } from "./diagram-target.js"
 
 const withUc = (s: Spine, ...ucs: Spine["use_cases"]): Spine => ({ ...s, use_cases: [...s.use_cases, ...ucs] })
 const ucs = (...ids: string[]) => ids.map((id) => ({ id, entity: "use_cases" as const }))
@@ -41,6 +42,14 @@ describe("fileGrouping", () => {
 })
 
 describe("chooseTargets", () => {
+  // Hạ ngưỡng "đầy" xuống 6 use case (mặc định 30) để dựng được ca hình đầy từ fixture nhỏ
+  beforeEach(() => {
+    diagramCapacity.max = 6
+  })
+  afterEach(() => {
+    diagramCapacity.max = 30
+  })
+
   it("feature: use case cùng tính năng ⇒ chỗ của tính năng đó, lý do tiếng Việt có mã use case", () => {
     const s = withUc(slotted(), newUseCase("UC90", "FN014"))
     const t = targetsOf(s, ucs("UC90")).get("UC90")!
@@ -49,7 +58,7 @@ describe("chooseTargets", () => {
     expect(t.reason).toContain("cùng tính năng")
   })
 
-  it("ngưỡng đầy = hình lớn nhất của file: hình Verification (6) đầy ⇒ new:<tính năng>, nhiều use case cùng nhóm chung một khoá", () => {
+  it("hình đạt ngưỡng đầy (6 use case): hình Verification đầy ⇒ new:<tính năng>, nhiều use case cùng nhóm chung một khoá", () => {
     const s = withUc(slotted(), newUseCase("UC90", "FN038"), newUseCase("UC91", "FN039"), newUseCase("UC92", "FN014"))
     const m = targetsOf(s, ucs("UC90", "UC91", "UC92"))
     expect(m.get("UC90")!.target).toBe("new:F4")
@@ -130,5 +139,124 @@ describe("captionLike", () => {
     const s = slotted()
     s.custom_sections[1].blocks = slotBlocks(s, ["UC01"], "")
     expect(captionLike(originalSlots(s).filter((x) => x.role === "usecase"), "Exam")).toBe("")
+  })
+})
+
+/** Hai hình chia kiểu lạ (mỗi hình lẫn nhiều tính năng) ⇒ file không cho biết cách chia: `unknown`. */
+const mixed = (extraSlots: { members: string[]; caption: string }[] = []): Spine => {
+  const s = slotted()
+  s.custom_sections = [
+    {
+      id: "CS10",
+      heading: "",
+      level: 3,
+      source: "import",
+      blocks: [
+        ...slotBlocks(s, ["UC11", "UC13", "UC05"], "Use Cases - Review"),
+        ...slotBlocks(s, ["UC01", "UC17"], "Use Cases - Account"),
+        // hình có nhiều use case nhất (7, không có tác nhân A03), khác hai hình trên
+        ...slotBlocks(s, ["UC03", "UC04", "UC06", "UC07", "UC10", "UC24", "UC08"], "Use Cases - Other"),
+        ...extraSlots.flatMap((x) => slotBlocks(s, x.members, x.caption))
+      ]
+    }
+  ]
+  return s
+}
+const uc = (id: string, name: string, actors: string[]) => newUseCase(id, "", { name, actor_ids: actors, function_ids: [] })
+
+describe("FLF-511: file không cho biết use case thuộc tính năng nào", () => {
+  it("tên giống các use case của một hình ⇒ chèn vào hình đó (tên có chữ chung, tác nhân hoà không còn làm thua)", () => {
+    const base = mixed()
+    const slots = originalSlots(base)
+    expect(fileGrouping(slots, base)).toBe("unknown")
+    // "Request Change" + "Verify Document" của hình Review chung chữ "request", "document" với use case mới
+    const s = withUc(base, uc("UC90", "Request Document Verification", ["A01"]))
+    const t = chooseTargets(ucs("UC90"), slots, "unknown", s, new Map()).get("UC90")!
+    expect(t.target).toBe("CS10:0")
+  })
+
+  it("nhóm từ khoá: số nhiều ≡ số ít, bỏ từ chung và từ ngắn", () => {
+    expect(nameTokens("Re-enter Final Exam Grades After Review")).toEqual(["enter", "final", "exam", "grade", "review"])
+    expect(nameTokens("Use Cases - Grade")).toEqual(["grade"])
+  })
+
+  it("không chung gì với hình nào mà file đã có hình tên đúng tác nhân ⇒ dùng lại hình đó, không tạo hình trùng tên", () => {
+    const base = mixed([{ members: ["UC06"], caption: "Use Cases - Administrator" }])
+    const slots = originalSlots(base)
+    const s = withUc(base, uc("UC91", "Zebra Quokka Walrus", ["A03"]))
+    const t = chooseTargets(ucs("UC91"), slots, "unknown", s, new Map()).get("UC91")!
+    expect(t.target).toBe("CS10:3")
+    expect(t.reason).toContain("trùng tên")
+  })
+
+  it("không có hình phù hợp ⇒ mọi use case mới của cùng CR gộp chung MỘT hình mới, dù khác tác nhân; tên hình lấy từ chữ chung", () => {
+    const before = mixed()
+    const after = withUc(
+      before,
+      uc("UC92", "Send Parking Ticket", ["A01"]),
+      uc("UC93", "Cancel Parking Ticket", ["A03"]),
+      uc("UC94", "Approve Parking Ticket Refund", ["A09"])
+    )
+    const plan = planDiagramSlots(before, after)
+    expect(plan.newSlots).toHaveLength(1)
+    expect(plan.newSlots[0].members.sort()).toEqual(["UC92", "UC93", "UC94"])
+    expect(plan.newSlots[0].caption).toBe("Use Cases - Parking Ticket")
+    expect(new Set(plan.targets.map((t) => t.target)).size).toBe(1)
+  })
+
+  it("gợi ý của AI được dùng khi code không chọn được; gợi ý sai ⇒ bỏ", () => {
+    const base = mixed()
+    const slots = originalSlots(base)
+    const s = withUc(base, uc("UC95", "Zebra Quokka Walrus", ["A03"]))
+    const hint = new Map([["UC95", { element_id: "UC95", target: "CS10:1", reason: "AI chọn" }]])
+    expect(chooseTargets(ucs("UC95"), slots, "unknown", s, hint).get("UC95")!.target).toBe("CS10:1")
+    const bad = new Map([["UC95", { element_id: "UC95", target: "CS99:9", reason: "sai" }]])
+    expect(isNewTarget(chooseTargets(ucs("UC95"), slots, "unknown", s, bad).get("UC95")!.target)).toBe(true)
+  })
+
+  it("ca thật: 3 use case phúc khảo điểm (3 tác nhân) vào hình Grades có sẵn, không ra 3 hình", () => {
+    const base = slotted()
+    base.custom_sections = [
+      {
+        id: "CS10",
+        heading: "",
+        level: 3,
+        source: "import",
+        blocks: [
+          ...slotBlocks(base, ["UC01", "UC17"], "Use Cases - Account"),
+          // hình Grades: lẫn tính năng nên file không chia rõ theo tính năng
+          ...slotBlocks(base, ["UC13", "UC16", "UC05"], "Use Cases - Grades"),
+          // hình khác trong file; Grades (3 + 3 = 6 use case) vẫn dưới ngưỡng mặc định 30
+          ...slotBlocks(base, ["UC03", "UC04", "UC06", "UC07", "UC10", "UC24", "UC08"], "Use Cases - Other")
+        ]
+      }
+    ]
+    base.use_cases.find((u) => u.id === "UC13")!.name = "Review Grade Records"
+    base.use_cases.find((u) => u.id === "UC16")!.name = "Export Grade Sheet"
+    const after = withUc(base, uc("UC96", "Request Grade Review", ["A02"]), uc("UC97", "Re-enter Final Exam Grade After Review", ["A01"]), uc("UC98", "Approve Grade Review", ["A03"]))
+    const plan = planDiagramSlots(base, after)
+    expect(plan.newSlots).toEqual([])
+    expect(plan.targets.map((t) => t.target)).toEqual(["CS10:1", "CS10:1", "CS10:1"])
+  })
+})
+
+describe("FLF-511: ngưỡng đầy mặc định 30 use case, chỉ đếm use case", () => {
+  it("use case cùng tính năng vào hình có sẵn (6 use case + tác nhân), không tạo hình mới", () => {
+    const s = withUc(slotted(), newUseCase("UC90", "FN038"), newUseCase("UC91", "FN039"), newUseCase("UC92", "FN014"))
+    const m = targetsOf(s, ucs("UC90", "UC91", "UC92"))
+    // FN038 / FN039 thuộc tính năng F4 (Verification, đã có 6 use case): vào chính hình đó
+    expect(m.get("UC90")!.target).toBe("CS10:3")
+    expect(m.get("UC91")!.target).toBe("CS10:3")
+    expect(m.get("UC92")!.target).toBe("CS10:0")
+  })
+
+  it("hình đạt 30 use case ⇒ use case thứ 31 sang hình mới", () => {
+    const s = slotted()
+    const many = Array.from({ length: 30 }, (_, i) => `UCX${String(i).padStart(2, "0")}`)
+    s.use_cases.push(...many.map((id) => newUseCase(id, "FN014")))
+    // Hai hình (một hình đã 30 use case) ⇒ không phải "hình duy nhất của file", hình đầy nên sang hình mới
+    s.custom_sections[1].blocks = [...slotBlocks(s, many, "Use Cases - Authentication"), ...slotBlocks(s, ["UC05"], "Use Cases - Dashboard")]
+    const after = withUc(s, newUseCase("UC99", "FN014"))
+    expect(targetsOf(after, ucs("UC99")).get("UC99")!.target).toBe("new:F1")
   })
 })

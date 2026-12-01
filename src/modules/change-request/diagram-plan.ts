@@ -15,6 +15,7 @@ import {
   fileGrouping,
   groupKeyOf,
   isNewTarget,
+  nameTokens,
   type DiagramTarget,
   type FileGrouping,
   type NewDiagramElement
@@ -66,11 +67,21 @@ export const sanitizeTargets = (raw: readonly DiagramTarget[] | undefined, slots
 
 const idsOf = (spine: Pick<Spine, "use_cases" | "actors">): Set<string> => new Set([...spine.use_cases.map((u) => u.id), ...spine.actors.map((a) => a.id)])
 
-/** Tên nhóm hiển thị trên chú thích hình mới: tên tính năng / tác nhân, còn lại tên phần tử đầu của nhóm. */
-const groupName = (after: Spine, base: string, firstElement: string): string =>
-  after.features.find((f) => f.id === base)?.name ??
-  after.actors.find((a) => a.id === base)?.name ??
-  (base === HIERARCHY_GROUP ? "Actor Hierarchy" : (after.use_cases.find((u) => u.id === firstElement)?.name ?? base))
+/**
+ * Tên nhóm hiển thị trên chú thích hình mới: tên tính năng / tác nhân; nhóm chưa biết tính năng (`misc`) lấy các từ chung của
+ * tên các use case trong nhóm (vd "Request Grade Review" + "Approve Grade Review" ⇒ "Grade Review"), không có từ chung thì
+ * tên use case đầu của nhóm.
+ */
+const groupName = (after: Spine, base: string, members: readonly string[]): string => {
+  const named = after.features.find((f) => f.id === base)?.name ?? after.actors.find((a) => a.id === base)?.name
+  if (named) return named
+  if (base === HIERARCHY_GROUP) return "Actor Hierarchy"
+  const names = members.flatMap((m) => after.use_cases.find((u) => u.id === m)?.name ?? [])
+  if (!names.length) return base
+  const common = names.map(nameTokens).reduce((acc, tokens) => acc.filter((t) => tokens.includes(t)))
+  const words = names[0].split(/[^\p{L}\p{N}]+/u).filter((w) => common.includes(nameTokens(w)[0] ?? ""))
+  return words.length ? words.map((w) => w[0].toUpperCase() + w.slice(1)).join(" ") : names[0]
+}
 
 export const planDiagramSlots = (before: Spine, after: Spine, hints: readonly DiagramTarget[] = []): DiagramPlan => {
   const slots = originalSlots(before, "usecase")
@@ -90,8 +101,8 @@ export const planDiagramSlots = (before: Spine, after: Spine, hints: readonly Di
   const membersAfter = new Map<string, string[]>(withMembers.map((s) => [s.key, s.members!.filter((m) => alive.has(m))]))
   const assigned = new Map<string, string[]>()
   const grouping = fileGrouping(slots, after)
-  const chosen = chooseTargets(elements, slots, grouping, after)
   const given = sanitizeTargets(hints, slots, elements)
+  const chosen = chooseTargets(elements, slots, grouping, after, given)
 
   const targets: DiagramTarget[] = []
   const groups = new Map<string, { role: "usecase" | "actor_hierarchy"; members: string[] }>()
@@ -123,7 +134,7 @@ export const planDiagramSlots = (before: Spine, after: Spine, hints: readonly Di
     const sameRole = slots.filter((s) => s.role === g.role)
     const host = sameRole[sameRole.length - 1] ?? null
     const base = target.slice(NEW_TARGET_PREFIX.length).replace(/~\d+$/, "")
-    const caption = captionLike(sameRole, groupName(after, base, g.members[0]))
+    const caption = captionLike(sameRole, groupName(after, base, g.members))
     newSlots.push({ target, role: g.role, members: g.members, caption, host })
     if (!host) g.members.forEach((m) => unplaced.add(m))
   }
