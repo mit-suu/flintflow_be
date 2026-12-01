@@ -7,9 +7,10 @@
 import { describe, expect, it } from "vitest"
 import { planTransaction } from "../spine/op-engine.js"
 import { createEmptySpine } from "../spine/spine.repository.js"
+import type { Spine } from "../spine/spine.types.js"
 import { collectEntities, realSectionId, resolveProvisional } from "./extracted-entities.js"
 import type { ExtractedField } from "./extraction-draft.model.js"
-import { contentFindingsHome, needsReviewFindings, titleContentFindings } from "./finalize.service.js"
+import { contentFindingsHome, diagramExtras, needsReviewFindings, titleContentFindings } from "./finalize.service.js"
 import { needsConfirm } from "./import.constants.js"
 import { buildImportOps } from "./spine-builder.js"
 
@@ -324,5 +325,39 @@ describe("FLF-444 contentFindingsHome - cờ của mục đọc theo nội dung 
   it("mục thường, hoặc không có target_id, hoặc target không phải đường dẫn ⇒ giữ nguyên", () => {
     const keep = [finding("fixed:2.1", "functions[id=FR-01].name"), finding("content:@B0002", null), finding("content:@B0003", "!!không phải đường dẫn")]
     expect(contentFindingsHome(spine, keep).map((f) => f.section_id)).toEqual(["fixed:2.1", "content:@B0002", "content:@B0003"])
+  })
+})
+
+describe("FLF-511 diagramExtras - members / role / caption của khối ảnh gốc", () => {
+  const spine = {
+    ...createEmptySpine({ name: "FAP" }),
+    actors: [
+      { id: "A01", name: "User", kind: "human", description: "" },
+      { id: "A02", name: "Student", kind: "human", description: "", parent_id: "A01" },
+      { id: "A03", name: "Lecturer", kind: "human", description: "" }
+    ],
+    use_cases: [{ id: "UC01", name: "Log in", actor_ids: ["A02"], description: "", includes: [], extends: [], function_ids: [] }]
+  } as unknown as Spine
+
+  it("ảnh use case ⇒ members đủ, role usecase, caption nguyên văn", () => {
+    expect(diagramExtras(spine, "usecase", ["UC01", "A02"], "Hình 3: Use case Student")).toEqual({ members: ["UC01", "A02"], role: "usecase", caption: "Hình 3: Use case Student" })
+  })
+
+  it("ảnh chỉ gồm tác nhân, có tác nhân cha nằm trong danh sách ⇒ actor_hierarchy", () => {
+    expect(diagramExtras(spine, "usecase", ["A01", "A02"], "(none)")).toEqual({ members: ["A01", "A02"], role: "actor_hierarchy" })
+  })
+
+  it("tác nhân có cha nhưng cha không nằm trong ảnh ⇒ usecase", () => {
+    expect(diagramExtras(spine, "usecase", ["A02", "A03"], null).role).toBe("usecase")
+  })
+
+  it("mã không có trong Spine bị lọc; lọc xong rỗng ⇒ không ghi members (hành vi cũ), vẫn giữ caption", () => {
+    expect(diagramExtras(spine, "usecase", ["UC99", "UC01"], "Hình 1").members).toEqual(["UC01"])
+    expect(diagramExtras(spine, "usecase", ["UC99"], "Hình 1")).toEqual({ caption: "Hình 1" })
+    expect(diagramExtras(spine, "usecase", [], "(none)")).toEqual({})
+  })
+
+  it("loại khác usecase ⇒ không có members", () => {
+    expect(diagramExtras(spine, "erd", ["UC01"], "Hình 2")).toEqual({ caption: "Hình 2" })
   })
 })

@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { planTransaction } from "../spine/op-engine.js"
-import { originalDiagramHash } from "../spine/original-diagram.js"
+import { originalDiagramHash, originalDiagramValue } from "../spine/original-diagram.js"
 import { createEmptySpine } from "../spine/spine.repository.js"
 import type { Flag, Spine } from "../spine/spine.types.js"
 import type { EntityItem } from "./extracted-entities.js"
@@ -106,5 +106,16 @@ describe("FLF-360 touchedPath - path cho dấu đoạn FLF-366", () => {
     expect(touchedPath({ op: "add", path: "actors[]", value: { id: "A03", name: "Guest" } })).toBe("actors[id=A03]")
     expect(touchedPath({ op: "add", path: "screens[id=S1].flow_to[]", value: { to: "S2" } })).toBe("screens[id=S1].flow_to[]")
     expect(touchedPath({ op: "set", path: "use_cases[id=UC01].actor_ids", value: ["A01"] })).toBe("use_cases[id=UC01].actor_ids")
+  })
+})
+
+describe("FLF-511 imageRereadOps - members / role / caption", () => {
+  it("ảnh use case đọc lại ghi members (chỉ mã có trong Spine sau lô), role, caption; hash theo phạm vi members", () => {
+    const s = spine()
+    const read = { status: "read" as const, kind: "usecase" as const, items: [], usageId: "u1", members: ["UC01", "A01", "UC99"] }
+    const ops = imageRereadOps(s, read, { block_id: "B0010", image_ref: "word/media/image1.png", caption: "Hình 3: Use case Lecturer" }, "2026-11-06T10:00:00.000Z")
+    const d = apply(s, ops).custom_sections[0].blocks[0].diagram
+    expect(d).toMatchObject({ kind: "usecase", members: ["UC01", "A01"], role: "usecase", caption: "Hình 3: Use case Lecturer" })
+    expect(d?.source_hash).toBe(originalDiagramValue(s, "usecase", null, { members: ["UC01", "A01"], role: "usecase" }).source_hash)
   })
 })
