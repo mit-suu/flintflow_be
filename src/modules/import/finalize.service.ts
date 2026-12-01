@@ -30,7 +30,7 @@ import { assemble } from "../render/assemble.service.js"
 import { snapshotBaseline } from "../pipeline/s9/baseline.service.js"
 import { Baseline } from "../spine/baseline.model.js"
 import { applyTransaction, planTransaction } from "../spine/op-engine.js"
-import { OWNER_DIAGRAM_KINDS, inferDiagramKind, isOriginalDiagramKind, originalDiagramValue, ownerOfSection } from "../spine/original-diagram.js"
+import { OWNER_DIAGRAM_KINDS, inferDiagramKind, isOriginalDiagramKind, originalDiagramValue, ownerOfSection, type DiagramExtras } from "../spine/original-diagram.js"
 import { rehashSegments, segmentKeyOfPath } from "../spine/segment-hash.js"
 import * as spineRepository from "../spine/spine.repository.js"
 import type { Op } from "../spine/op.types.js"
@@ -104,6 +104,23 @@ const loadSpine = async (projectId: string) => {
   const record = await spineRepository.get(projectId)
   if (!record) throw new ApiError(404, "Không tìm thấy dữ liệu tài liệu của dự án.", spineRepository.SPINE_NOT_FOUND)
   return record
+}
+
+/**
+ * FLF-511: phần ghi thêm lên khối ảnh gốc — `members` (chỉ giữ mã CÓ trong Spine cuối; rỗng ⇒ hành vi cũ, không ghi gì),
+ * `role` (`actor_hierarchy` khi chỉ gồm tác nhân và có tác nhân cha nằm trong chính danh sách) và `caption` nguyên văn.
+ */
+export const diagramExtras = (spine: Spine, kind: OriginalDiagramKind, members: readonly string[], caption: string | null | undefined): DiagramExtras => {
+  const text = caption && caption !== "(none)" ? caption.trim() : ""
+  if (kind !== "usecase") return text ? { caption: text } : {}
+  const actorIds = new Set(spine.actors.map((a) => a.id))
+  const useCaseIds = new Set(spine.use_cases.map((u) => u.id))
+  const kept = [...new Set(members)].filter((id) => actorIds.has(id) || useCaseIds.has(id))
+  if (!kept.length) return text ? { caption: text } : {}
+  const inKept = new Set(kept)
+  const onlyActors = kept.every((id) => actorIds.has(id))
+  const hierarchy = onlyActors && spine.actors.some((a) => inKept.has(a.id) && !!a.parent_id && inKept.has(a.parent_id))
+  return { members: kept, role: hierarchy ? "actor_hierarchy" : "usecase", ...(text ? { caption: text } : {}) }
 }
 
 /** Điều kiện finalize (trạng thái, `base_version`, profile) — lỗi 4xx trả ngay cho client, trước khi chạy nền. */
@@ -255,7 +272,9 @@ export const finalizeImport = async (projectId: string, userId: string, body: Fi
   // render ẩn PlantUML cùng loại, và CR chạm dữ liệu đó sau này đề xuất vẽ lại bằng PlantUML.
   const imageRead = new Map(
     drafts.flatMap((d) =>
-      (d.diagram_images ?? []).filter((i) => isOriginalDiagramKind(i.kind)).map((i) => [i.block_id, { kind: i.kind as OriginalDiagramKind, owner: i.owner_id ?? null }] as const)
+      (d.diagram_images ?? [])
+        .filter((i) => isOriginalDiagramKind(i.kind))
+        .map((i) => [i.block_id, { kind: i.kind as OriginalDiagramKind, owner: i.owner_id ?? null, members: i.members ?? [] }] as const)
     )
   )
   // FLF-361: ảnh gửi đọc mà chưa đọc được (EMF / AI quá tải) ⇒ suy loại theo caption / mục để vẫn ẩn PlantUML cùng loại
@@ -270,7 +289,9 @@ export const finalizeImport = async (projectId: string, userId: string, body: Fi
     const kind = readAs?.kind ?? inferred
     // FLF-390: sơ đồ gắn function (sequence / activity) cần chủ — đọc được ⇒ function nhận dữ liệu, chưa đọc ⇒ function của mục
     const owner = kind && OWNER_DIAGRAM_KINDS.has(kind) ? (readAs?.owner ?? ownerOfSection(b.section_id)) : null
-    if (kind && (!OWNER_DIAGRAM_KINDS.has(kind) || owner)) b.diagram = originalDiagramValue(imported, kind, owner)
+    // FLF-511: khối ảnh đọc được mang danh sách phần tử của CHÍNH ảnh đó + vai + chú thích; ảnh chưa đọc (suy loại) giữ như cũ
+    const extras = readAs ? diagramExtras(imported, readAs.kind, readAs.members, captionOf(b, layoutBlocks.filter((x) => x.section_id === b.section_id))) : {}
+    if (kind && (!OWNER_DIAGRAM_KINDS.has(kind) || owner)) b.diagram = originalDiagramValue(imported, kind, owner, extras)
   }
   const project = await Project.findById(projectId).lean()
   const intentRaw = (project as { template_intent?: string | null } | null)?.template_intent ?? null
