@@ -958,7 +958,7 @@ export interface DiagramReadContext {
  * không đọc lại), `credits` (hết credit — dừng).
  */
 export type DiagramRead =
-  | { status: "read"; kind: DiagramImageKind | "other"; items: EntityItem[]; usageId: string; owner_id?: string | null }
+  | { status: "read"; kind: DiagramImageKind | "other"; items: EntityItem[]; usageId: string; owner_id?: string | null; members?: string[] }
   | { status: "unsupported" | "unavailable" | "failed" }
   | { status: "credits"; failure: MeteredFailure }
 
@@ -1025,7 +1025,7 @@ export const diagramItems = (
   data: ImportExtractDiagramOutput,
   blockId: string,
   ctx: Pick<DiagramReadContext, "section_id" | "heading" | "known" | "items" | "alloc" | "sectionFunction">
-): { kind: DiagramImageKind | "other"; items: EntityItem[]; owner_id?: string } => {
+): { kind: DiagramImageKind | "other"; items: EntityItem[]; owner_id?: string; members?: string[] } => {
   const { section_id, heading, known, items, alloc } = ctx
   const sectionFunction = ctx.sectionFunction?.entity === "functions" ? ctx.sectionFunction : null
   const all = [...known, ...items]
@@ -1054,7 +1054,13 @@ export const diagramItems = (
   const owner = ownerEntity ? (read.find((it) => it.entity === ownerEntity)?.id ?? (ownerEntity === "functions" ? sectionFunction?.id : null) ?? null) : null
   const kind = !read.length || (ownerEntity && !owner) ? "other" : data.diagram_kind
   // Phần tử ảnh trùng phần tử đã có (chữ, bảng, ảnh trước) ⇒ chỉ giữ phần mới để bước 1.9 chỉ hỏi phần ảnh thêm vào (FLF-252)
-  return { kind, items: onlyNewFromVision(read, all), ...(owner && kind !== "other" ? { owner_id: owner } : {}) }
+  // FLF-511: danh sách use case + tác nhân ảnh thể hiện, lấy TRƯỚC khi bỏ phần tử đã có (ảnh use case của dự án có bảng use
+  // case sẵn ⇒ `items` rỗng nhưng ảnh vẫn thể hiện đủ các use case đó). Mã đã là mã cuối (allocator thật lúc ghép section)
+  const members =
+    kind === "usecase"
+      ? [...new Set(read.filter((it) => (it.entity === "use_cases" || it.entity === "actors") && it.id !== null).map((it) => it.id as string))]
+      : []
+  return { kind, items: onlyNewFromVision(read, all), ...(owner && kind !== "other" ? { owner_id: owner } : {}), ...(members.length ? { members } : {}) }
 }
 
 export const readDiagramImage = async (img: BlockLite, ctx: DiagramReadContext): Promise<DiagramRead> => {
@@ -1208,7 +1214,7 @@ const applyRawStep = (state: SectionState, step: SectionAiStep, raw: RawAiStep, 
     }
     const r = diagramItems(raw.data!, raw.block_id, { section_id: sc.section_id, heading: sc.heading, known, items: state.items, alloc: ids, sectionFunction: sc.sectionFunction })
     state.usageId = raw.usage_id ?? state.usageId
-    state.diagramImages.push({ block_id: raw.block_id, kind: r.kind, ...(r.owner_id ? { owner_id: r.owner_id } : {}) })
+    state.diagramImages.push({ block_id: raw.block_id, kind: r.kind, ...(r.owner_id ? { owner_id: r.owner_id } : {}), ...(r.members?.length ? { members: r.members } : {}) })
     state.items.push(...r.items)
     return
   }
@@ -1693,7 +1699,7 @@ export const rereadContextOf = (
 /** Gộp kết quả đọc lại một ảnh vào draft: loại ảnh thật; đọc được ⇒ phần tử mới vào field như lần đọc đầu. */
 export const applyRereadToDraft = (draft: IExtractionDraft & mongoose.Document, block_id: string, r: Exclude<DiagramRead, { status: "credits" }>, ctx: DiagramReadContext): void => {
   draft.diagram_images = (draft.diagram_images ?? []).map((i) =>
-    i.block_id === block_id ? { block_id, kind: r.status === "read" ? r.kind : r.status, ...(r.status === "read" && r.owner_id ? { owner_id: r.owner_id } : {}) } : i
+    i.block_id === block_id ? { block_id, kind: r.status === "read" ? r.kind : r.status, ...(r.status === "read" && r.owner_id ? { owner_id: r.owner_id } : {}), ...(r.status === "read" && r.members?.length ? { members: r.members } : {}) } : i
   )
   draft.markModified("diagram_images")
   if (r.status !== "read") return

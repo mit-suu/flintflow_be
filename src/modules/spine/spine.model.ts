@@ -441,7 +441,18 @@ const customBlockSchema = new Schema(
     image_ref: { type: String, default: null },
     // Sơ đồ gốc của người dùng (mode 1 v3 §4.13); ảnh thường không có field này
     diagram: {
-      type: new Schema({ kind: { type: String, enum: ["context", "usecase", "screen_flow", "erd", "sequence", "activity", "deployment"], required: true }, owner_id: { type: String, default: undefined }, source_hash: { type: String, required: true } }, opts),
+      type: new Schema(
+        {
+          kind: { type: String, enum: ["context", "usecase", "screen_flow", "erd", "sequence", "activity", "deployment"], required: true },
+          owner_id: { type: String, default: undefined },
+          source_hash: { type: String, required: true },
+          // FLF-511 (§4.13a): phần tử hình thể hiện, vai trò và chú thích nguyên văn — thiếu ở đây thì Mongoose bỏ khi lưu
+          members: { type: [String], default: undefined },
+          role: { type: String, enum: ["usecase", "actor_hierarchy"], default: undefined },
+          caption: { type: String, default: undefined }
+        },
+        opts
+      ),
       default: undefined
     }
   },

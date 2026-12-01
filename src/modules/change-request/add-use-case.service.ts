@@ -283,7 +283,7 @@ const attachBatch = async (
     byPath.set(b.path, created)
   }
   // FLF-375: lô chạm thêm mảng (màn, actor…) mà C-3 chưa thấy ⇒ sơ đồ gốc thể hiện dữ liệu đó cũng là vị trí "vẽ lại"
-  for (const d of originalDiagramLocations(spine, cr.targets.entity_paths, [...byPath.keys()].map((path) => ({ path })))) {
+  for (const d of originalDiagramLocations(spine, cr.targets.entity_paths, [...byPath.keys()].map((path) => ({ path })), batch.after)) {
     if (byPath.has(d.path)) continue
     byPath.set(d.path, await ChangeLocation.create({ projectId: cr.projectId, cr_id: cr.cr_id, location_id: formatLocationId(++next), ...d, vector_score: null }))
   }

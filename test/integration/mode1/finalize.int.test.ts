@@ -46,7 +46,7 @@ import { Project } from "../../../src/modules/project/project.model.js"
 import { projectCode } from "../../../src/modules/project/project-code.js"
 import * as spineRepository from "../../../src/modules/spine/spine.repository.js"
 import { applyTransaction } from "../../../src/modules/spine/op-engine.js"
-import { originalDiagramHash } from "../../../src/modules/spine/original-diagram.js"
+import { originalDiagramHash, scopeOf } from "../../../src/modules/spine/original-diagram.js"
 import { assemble, getDocument } from "../../../src/modules/render/assemble.service.js"
 import { downloadVersion, toVersionDto } from "../../../src/modules/doc-version/versions.service.js"
 import { SRS_FIXTURE_TEXT } from "../../../src/modules/import/testing/srs-fixture.js"
@@ -526,7 +526,8 @@ describe("ảnh - giữ ảnh gốc (T3) + đọc ảnh diagram (mode 1 v3 phase
     const run = await runExtraction(projectId, userId, importId)
     expect(run.doc.status).toBe("baselining")
     const draft = (await ExtractionDraft.findOne({ import_id: importId, section_id: "fixed:2.2.1" }).lean())!
-    expect(draft.diagram_images).toEqual([{ block_id: expect.stringMatching(/^B\d+$/), kind: "usecase" }])
+    // FLF-511: ảnh còn ghi danh sách phần tử của chính nó (`members`) để khối ảnh gốc biết mình thể hiện gì
+    expect(draft.diagram_images).toEqual([{ block_id: expect.stringMatching(/^B\d+$/), kind: "usecase", members: expect.arrayContaining(["UC-02"]) }])
     const guest = draft.fields.filter((f) => f.origin === "vision")
     expect(guest.length).toBeGreaterThan(0)
     for (const f of guest) expect(f.confidence).toBeLessThanOrEqual(0.7)
@@ -623,7 +624,15 @@ describe("ảnh - giữ ảnh gốc (T3) + đọc ảnh diagram (mode 1 v3 phase
     expect([...(spine.use_cases.find((u) => u.id === "UC-02")?.actor_ids ?? [])].sort()).toEqual([guest.id, learner.id].sort())
     // Hình của người dùng giữ nguyên, đánh dấu loại + hash dữ liệu lúc import (đúng dữ liệu vừa đọc từ ảnh)
     const images = spine.custom_sections.flatMap((c) => c.blocks).filter((b) => b.kind === "image")
-    expect(images).toEqual([expect.objectContaining({ image_ref: "word/media/image1.png", diagram: { kind: "usecase", source_hash: originalDiagramHash(spine, "usecase") } })])
+    // FLF-511: khối ảnh mang thêm danh sách phần tử, vai và chú thích; hash chỉ tính trên phần tử của chính hình đó
+    expect(images).toEqual([
+      expect.objectContaining({
+        image_ref: "word/media/image1.png",
+        diagram: expect.objectContaining({ kind: "usecase", role: "usecase", caption: "Figure 1 USECASE-IMG", members: expect.arrayContaining(["UC-02"]) })
+      })
+    ])
+    const imageDiagram = images[0].diagram!
+    expect(imageDiagram.source_hash).toBe(originalDiagramHash(spine, "usecase", null, scopeOf(imageDiagram)))
     expect(spine.flags.filter((f) => f.rule_id === "import_image_unread" || f.rule_id === "original_diagram_stale")).toEqual([])
     const v = (await DocVersion.findOne({ projectId, version: "0.1" }).lean())!
     const rendered = await DocxPackage.load(await docFileStore().load(v.file_ref))
