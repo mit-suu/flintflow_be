@@ -226,6 +226,15 @@ describe("tiện ích check", () => {
     expect(JSON.parse(semanticProjection(spine)).goals).toBeUndefined()
   })
 
+  it("FLF-509: cờ mục tiêu thiếu KPI trỏ section lạ ⇒ về mục Tổng quan; luật khác vẫn về fixed:I", () => {
+    const spine = createEmptySpine()
+    const ops = findingOps(spine, [
+      { rule: "goal_no_kpi", section_id: "1.1 Business Goals", message: "Mục tiêu \"G1\" chưa có số đo.", block_ids: ["B0001"] },
+      { rule: "ambiguity", section_id: "nope", message: "x", block_ids: ["B0002"] }
+    ], IMPORT_SEMANTIC_RULE)
+    expect(ops.map((o) => (o.value as Flag).section_id)).toEqual(["fixed:1", "fixed:I"])
+  })
+
   it("FLF-509: skill 1.9 chỉ có hai lens mục tiêu / KPI khi goal_analyses bật", async () => {
     const { template } = await getPromptTemplate(ActionType.IMPORT_SEMANTIC_CHECK)
     const vars = { section_ids: "fixed:1", projection: "{}", blocks: "", glossary: "[]" }

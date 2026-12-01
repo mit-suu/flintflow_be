@@ -277,7 +277,9 @@ export const findingOps = (spine: Spine, findings: readonly Finding[], rule: str
   const ops: Op[] = []
   for (const f of findings) {
     const parent = isContentSlot(f.section_id) ? (slotParents(f.section_id).find((p) => sections.has(p)) ?? slotHome(f.section_id, sections)) : undefined
-    const section = sections.has(f.section_id) ? f.section_id : (parent ?? "fixed:I")
+    // FLF-509: cờ mục tiêu thiếu KPI mà model trỏ section lạ ⇒ về mục Tổng quan (nơi in mục tiêu), không về "Mục khác"
+    const fallback = f.rule === "goal_no_kpi" && sections.has("fixed:1") ? "fixed:1" : "fixed:I"
+    const section = sections.has(f.section_id) ? f.section_id : (parent ?? fallback)
     // Không in mã luật thô (`[ambiguity]`) cho người đọc — luật AI biết tên thì thành nhãn tiếng Việt đứng đầu
     const label = aiFindingLabel(f.rule)
     const text = humanizeText(f.message)
