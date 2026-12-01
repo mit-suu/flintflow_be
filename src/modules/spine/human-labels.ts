@@ -378,6 +378,9 @@ export const RULE_LABELS: Readonly<Record<string, string>> = {
   import_title_content_mismatch: "Tiêu đề và nội dung khác nhau",
   accepted_as_is: "Chấp nhận nguyên trạng",
   goal_not_covered: "Mục tiêu chưa được đáp ứng",
+  feature_no_goal: "Tính năng không phục vụ mục tiêu nào",
+  goal_no_kpi: "Mục tiêu chưa có chỉ số đo",
+  domain_gap: "Thiếu chức năng thường có của domain",
   cr_consistency: "Chưa nhất quán sau khi sửa",
   cr_old_value_left: "Còn giá trị cũ sau khi sửa",
   old_value_left: "Còn giá trị cũ trong phần tử",
@@ -406,6 +409,8 @@ export const AI_FINDING_LABELS: Readonly<Record<string, string>> = {
   semantic_duplicate: "Trùng ý",
   term_drift: "Thuật ngữ không thống nhất",
   missing_acceptance: "Thiếu kết quả kiểm chứng được",
+  feature_no_goal: "Tính năng không phục vụ mục tiêu nào",
+  goal_no_kpi: "Mục tiêu chưa có chỉ số đo",
   contradiction: "Mâu thuẫn",
   dangling_reference: "Còn nhắc tới phần đã đổi",
   incomplete_edit: "Sửa chưa đủ"

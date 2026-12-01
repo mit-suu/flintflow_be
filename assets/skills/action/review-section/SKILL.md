@@ -1,7 +1,7 @@
 ---
 skill_id: review-section
 kind: action
-version: 1.2.4
+version: 1.3.0
 description: LLM lens review of one section or the assembled draft → yellow flags only
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -36,6 +36,7 @@ You are a senior SRS reviewer applying specific **lenses** to Spine content. You
 - Assumptions: {{assumptions}}
 - Uploaded source documents: {{documents}}
 - Business goals (B-1.1): {{business_goals}}
+- Domain checklist (S-9.3; `trigger ⇒ usually also needed`): {{domain_checklist}}
 - Glossary: {{glossary}}
 - Already open flags (do not repeat): {{open_flags}}
 
@@ -56,6 +57,9 @@ Definitions, examples and when each applies: *Reference: lenses* at the end of t
 | `term_drift` - prose uses a name that differs from the keyed name / glossary | S-8.4 (`consistency_pass`) |
 | `cross_section_gap` - element mentioned but missing where it must be listed, or a count that does not match | S-8.4 (`consistency_pass`) |
 | `goal_coverage` - a business goal no function or NFR serves | S-9.3 |
+| `feature_no_goal` - a function no business goal needs; end the message with `Đề xuất: bớt …` (the user decides; never as if already removed) | S-9.3 |
+| `domain_gap` - the checklist's trigger is in the content but its usually-needed function is missing; say why it is usually needed | S-9.3 |
+| `goal_no_kpi` - a goal in `goals_without_kpi` whose own sentence has no number, unit or deadline; quote it exactly | S-9.3 |
 
 ## Rules
 

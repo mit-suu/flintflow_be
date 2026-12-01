@@ -47,6 +47,7 @@ const raw = (over: Partial<RawRequirement>): RawRequirement => ({
   speaker: null,
   sides: [],
   inference: null,
+  feedback: null,
   question: null,
   suggested_answers: [],
   ...over
@@ -419,5 +420,34 @@ describe("FLF-449 Code tra SRS cho từng đoạn trước lượt AI (thay 8000
   it("vector lỗi ⇒ coi như không có, vẫn trả nhắc tên + từ khoá", async () => {
     const hits = await lookupParagraphs(spine, ["BR-01 cần đổi: Kế toán trưởng duyệt hoàn tiền"], { vector: async () => Promise.reject(new Error("atlas down")) })
     expect(hits.get(0)?.get("business_rules[id=BR-01]")?.has("mention")).toBe(true)
+  })
+})
+
+describe("FLF-509 tài liệu Phản hồi", () => {
+  const spine = { use_cases: [], project: { goals: [] } } as unknown as Spine
+  const paragraphs = ["UAT: khách vẫn gọi hỏi tình trạng đơn mỗi ngày."]
+  const fb = (verdict: "wrong" | "missing" | "goal_unmet", kpi: string | null) => raw({ source: { para_id: "D1-P01", quote: "" }, feedback: { verdict, kpi } })
+
+  it("tài liệu Phản hồi ⇒ giữ kết luận; KPI chỉ nhận đúng một KPI của SRS (bỏ hoa thường, dấu), lạ ⇒ null", () => {
+    const kpis = ["Support calls about order status drop 50% within 3 months"]
+    const [a] = normalizeItems(out([fb("goal_unmet", "support calls about ORDER status drop 50% within 3 months")]), 1, paragraphs, spine, { feedback: { kpis } })
+    expect(a.feedback).toEqual({ verdict: "goal_unmet", kpi: kpis[0] })
+    const [b] = normalizeItems(out([fb("missing", "made-up KPI")]), 1, paragraphs, spine, { feedback: { kpis } })
+    expect(b.feedback).toEqual({ verdict: "missing", kpi: null })
+  })
+
+  it("tài liệu tham khảo thường ⇒ không có kết luận dù model trả; kết luận lạ ⇒ null, không làm hỏng lô", () => {
+    const [c] = normalizeItems(out([fb("wrong", null)]), 1, paragraphs, spine)
+    expect(c.feedback).toBeNull()
+    const parsed = extractRequirementsSchema.parse({ requirements: [{ ...raw({}), feedback: { verdict: "bogus", kpi: null } }] })
+    expect(parsed.requirements[0].feedback).toBeNull()
+  })
+
+  it("skill rút yêu cầu chỉ có khối Phản hồi khi tài liệu là loại Phản hồi", async () => {
+    const { getPromptTemplate, interpolatePrompt } = await import("../../shared/ai/prompt-registry.service.js")
+    const { ActionType } = await import("../../shared/ai/ai-action.types.js")
+    const { template } = await getPromptTemplate(ActionType.EXTRACT_REQUIREMENTS)
+    expect(interpolatePrompt(template, { feedback: true, kpis: "- K1" })).toContain('"verdict": "wrong" | "missing" | "goal_unmet"')
+    expect(interpolatePrompt(template, { feedback: false, kpis: "- K1" })).not.toContain("This document is feedback")
   })
 })

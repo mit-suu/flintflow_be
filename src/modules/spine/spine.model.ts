@@ -21,12 +21,23 @@ const releaseScopeSchema = new Schema(
   opts
 )
 
+// FLF-509: KPI theo mục tiêu; Spine cũ không có field
+const goalKpiSchema = new Schema(
+  {
+    goal: { type: String, required: true },
+    statement: { type: String, required: true },
+    source: { type: String, enum: ["user", "ai"], required: true }
+  },
+  opts
+)
+
 const projectSchema = new Schema(
   {
     name: { type: String, default: "" },
     system_name: nullableString,
     vision: nullableString,
     goals: { type: [String], default: [] },
+    goal_kpis: { type: [goalKpiSchema], default: undefined },
     // `type` là tên field thật, không phải khai báo kiểu của Mongoose
     type: nullableString,
     domain: nullableString,

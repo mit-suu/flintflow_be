@@ -28,6 +28,9 @@ import {
   type CheckBlock
 } from "./check.service.js"
 import { IMPORT_SEMANTIC_RULE, MODE1_RULE_PROFILE } from "./mode1-rule-profile.js"
+import { getPromptTemplate, interpolatePrompt } from "../../shared/ai/prompt-registry.service.js"
+import { ActionType } from "../../shared/ai/ai-action.types.js"
+import { aiFindingLabel } from "../spine/human-labels.js"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const FULL: Spine = spineSchema.parse(JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../fixtures/spine-fixture-19-screens.json"), "utf8")))
@@ -214,6 +217,37 @@ describe("tiện ích check", () => {
     expect(proj.length).toBeLessThanOrEqual(12_000 + "\n…(truncated)".length)
     const small = semanticProjection(createEmptySpine())
     expect(Object.keys(JSON.parse(small))).toEqual(["actors", "use_cases", "functions", "nfrs", "business_rules"])
+  })
+
+  it("FLF-509: có mục tiêu ⇒ phép chiếu mang `goals` (bỏ mục rỗng) ở mọi lô, kể cả lô không có function nào", () => {
+    const empty = createEmptySpine()
+    const spine = { ...empty, project: { ...empty.project, goals: ["Giảm tải CS", "  "] } }
+    expect(JSON.parse(semanticProjection(spine, () => false, true)).goals).toEqual(["Giảm tải CS"])
+    expect(JSON.parse(semanticProjection(spine)).goals).toBeUndefined()
+  })
+
+  it("FLF-509: cờ mục tiêu thiếu KPI trỏ section lạ ⇒ về mục Tổng quan; luật khác vẫn về fixed:I", () => {
+    const spine = createEmptySpine()
+    const ops = findingOps(spine, [
+      { rule: "goal_no_kpi", section_id: "1.1 Business Goals", message: "Mục tiêu \"G1\" chưa có số đo.", block_ids: ["B0001"] },
+      { rule: "ambiguity", section_id: "nope", message: "x", block_ids: ["B0002"] }
+    ], IMPORT_SEMANTIC_RULE)
+    expect(ops.map((o) => (o.value as Flag).section_id)).toEqual(["fixed:1", "fixed:I"])
+  })
+
+  it("FLF-509: skill 1.9 chỉ có hai lens mục tiêu / KPI khi goal_analyses bật", async () => {
+    const { template } = await getPromptTemplate(ActionType.IMPORT_SEMANTIC_CHECK)
+    const vars = { section_ids: "fixed:1", projection: "{}", blocks: "", glossary: "[]" }
+    const on = interpolatePrompt(template, { ...vars, goal_analyses: true })
+    const off = interpolatePrompt(template, { ...vars, goal_analyses: false })
+    for (const rule of ["feature_no_goal", "goal_no_kpi"]) {
+      expect(on).toContain(`\`${rule}\``)
+      expect(off).not.toContain(rule)
+    }
+    expect(on).not.toContain("{{")
+    expect(off).not.toContain("{{")
+    expect(aiFindingLabel("feature_no_goal")).not.toBe("")
+    expect(aiFindingLabel("goal_no_kpi")).not.toBe("")
   })
 })
 
