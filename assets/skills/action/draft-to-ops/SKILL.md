@@ -31,7 +31,7 @@ You convert the conversation for one step into **a single transaction of operati
 - Addendum for this step: {{addendum}}
 - User answers for this step: {{answers}}
 - Revision request (only for `revision`): {{revision_request}}
-- Content guidance for this step: {{content_guidance}}
+- Content guidance for this step: {{content_guidance}} - a line that instructs the author (`[Describe …]`, `<<Sample …>>`, "Enter the …") is template guidance, never content: never copy it into a value, and when the current text you rewrite still carries such a stray paragraph, drop it from what you write.
 - Previous attempt errors (retry only): {{validation_errors}}
 - Previous attempt ops that the errors refer to (retry only, `op_index` points into this list): {{previous_ops}}. Patch mode: {{patch_mode}} — when `true`, these ops are KEPT and applied first: return ONLY the ops that fix the errors (add the missing relation, reword the description, remove a non-stored entity); never repeat one.
 

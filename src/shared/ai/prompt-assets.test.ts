@@ -250,6 +250,24 @@ describe("FLF-449 N3: skill hành động nạp reference khai ở prompt_refere
     expect((await getPromptTemplate(ActionType.DISCOVERY_STEP)).template).toBe(template)
   })
 
+  it("import-review-existing: nghi sai nghiệp vụ theo luật (c) chung - 2-4 phương án, khuyến nghị chỉ khi chắc", async () => {
+    const { template } = await getPromptTemplate(ActionType.IMPORT_REVIEW_EXISTING)
+    expect(template).toMatch(/2 to 4\s+options/)
+    expect(template).toMatch(/only\s+when sure/)
+    expect(template).toMatch(/common industry habit alone is not a basis/)
+    expect(template).not.toMatch(/always\s+come with one recommendation/)
+    expect(template).not.toMatch(/exception to rule \(c\)/)
+    // Chữ hướng dẫn của mẫu còn sót trong nội dung ⇒ phát hiện riêng, người dùng chọn xoá / giữ
+    expect(template).toContain("`guidance_leftover`")
+    expect(template).toContain("Đề xuất: xoá đoạn này")
+  })
+
+  it("draft-to-ops: chữ hướng dẫn của mẫu không bao giờ thành nội dung; đoạn hướng dẫn lạc trong chữ đang viết lại thì bỏ", async () => {
+    const { template } = await getPromptTemplate(ActionType.DRAFT)
+    expect(template).toContain("is template guidance, never content")
+    expect(template).toContain("drop it from what you write")
+  })
+
   it("reference nạp vào prompt không còn chữ nội bộ cũ (đường dẫn code trong chữ, 'Mình đề xuất', FPT)", () => {
     for (const [skillId, name] of [["elicit-loop", "when-to-offer-choices"], ["review-section", "lenses"]] as const) {
       const text = getSkill(skillId, { references: [name] }).references[name]

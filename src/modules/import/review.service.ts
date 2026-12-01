@@ -22,10 +22,12 @@ import { Usage } from "../spine/usage.model.js"
 import { ApiError } from "../../shared/utils/api-error.js"
 import { IMPORTED_DOC_VERSIONS } from "../doc-version/versioning.js"
 import { DocBlock } from "./doc-block.model.js"
-import { type CheckBlock, findingOps, parallelBatches, runLimited, semanticBatches, semanticProjection, stripRecord } from "./check.service.js"
+import { type CheckBlock, type Finding, findingOpsInOrder, parallelBatches, runLimited, semanticBatches, semanticProjection, stripRecord } from "./check.service.js"
 import { userStopRequested } from "./extract.service.js"
 import { enterFlow2, type Flow2Result } from "./flow2.service.js"
 import type { IImportedDocument } from "./imported-document.model.js"
+import { USER_KEPT_GUIDANCE } from "./import.constants.js"
+import { GUIDANCE_TARGET_PREFIX, IMPORT_NEEDS_REVIEW_RULE } from "./mode1-rule-profile.js"
 import { withMeteredAi } from "./metered-ai.js"
 import type { TargetStructure } from "./target-structure.js"
 
@@ -124,10 +126,48 @@ const loadSpine = async (projectId: string): Promise<Spine> => {
   return stripRecord(record)
 }
 
+/** Lens AI rà: đoạn là chữ hướng dẫn của mẫu còn sót trong nội dung (BF §3.1.1) ⇒ cờ Cần xem có Xoá đoạn này / Giữ nguyên. */
+const GUIDANCE_LEFTOVER = "guidance_leftover"
+
+/**
+ * Phát hiện `guidance_leftover` trỏ đúng một đoạn (đoạn văn / gạch đầu dòng) ⇒ cờ Cần xem của đoạn nghi hướng dẫn (`guidance:<block>`),
+ * cùng hai hành động như cờ dựng lúc import. Đoạn người dùng đã Giữ nguyên hoặc đã có cờ mở thì bỏ; còn lại (khối không phải đoạn văn) giữ là phát hiện thường.
+ */
+const splitGuidanceFindings = async (projectId: string, spine: Spine, findings: FindingsOutput["findings"]): Promise<{ guidance: Finding[]; rest: FindingsOutput["findings"] }> => {
+  const candidates = findings.filter((f) => f.rule === GUIDANCE_LEFTOVER && f.block_ids.length === 1)
+  if (!candidates.length) return { guidance: [], rest: findings }
+  const blocks = await DocBlock.find({ projectId, doc_version: { $in: IMPORTED_DOC_VERSIONS }, block_id: { $in: candidates.map((f) => f.block_ids[0]) } })
+    .select("block_id kind guidance_by")
+    .lean()
+  // Đoạn người dùng đã Giữ nguyên: bỏ hẳn phát hiện (không thành cờ nào, kể cả cờ import_review "xoá đoạn này")
+  const kept = new Set(blocks.filter((b) => b.guidance_by?.includes(USER_KEPT_GUIDANCE)).map((b) => b.block_id))
+  const eligible = new Set(blocks.filter((b) => (b.kind === "paragraph" || b.kind === "list_item") && !kept.has(b.block_id)).map((b) => b.block_id))
+  const flagged = new Set(spine.flags.filter((f) => f.resolved_at === null && f.target_id?.startsWith(GUIDANCE_TARGET_PREFIX)).map((f) => f.target_id))
+  const guidance: Finding[] = []
+  const rest: FindingsOutput["findings"] = []
+  for (const f of findings) {
+    const blockId = f.rule === GUIDANCE_LEFTOVER && f.block_ids.length === 1 ? f.block_ids[0] : null
+    if (blockId && kept.has(blockId)) continue
+    if (!blockId || !eligible.has(blockId)) {
+      rest.push(f)
+      continue
+    }
+    const target = `${GUIDANCE_TARGET_PREFIX}${blockId}`
+    if (flagged.has(target)) continue
+    flagged.add(target)
+    guidance.push({ ...f, rule: "needs_review", target_id: target })
+  }
+  return { guidance, rest }
+}
+
 const applyReviewFindings = async (projectId: string, findings: FindingsOutput["findings"], reason: string): Promise<void> => {
   if (!findings.length) return
   const spine = await loadSpine(projectId)
-  const ops = findingOps(spine, findings, REVIEW_RULE)
+  const { guidance, rest } = await splitGuidanceFindings(projectId, spine, findings)
+  const ops = findingOpsInOrder(spine, [
+    { findings: rest, rule: REVIEW_RULE },
+    { findings: guidance, rule: IMPORT_NEEDS_REVIEW_RULE }
+  ])
   if (ops.length) await applyTransaction(projectId, { base_version: spine.spine_version, ops, by: "import", reason, step_id: null })
 }
 

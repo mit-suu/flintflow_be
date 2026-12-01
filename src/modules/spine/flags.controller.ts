@@ -5,6 +5,9 @@
  * POST /projects/:projectId/flags/recompute         chạy lại deterministic check
  * POST /projects/:projectId/flags/:flagId/waive     waive cờ vàng (lý do ≥ 20 ký tự) — cờ đỏ ⇒ FLAG_NOT_WAIVABLE (FLF-329)
  * POST /projects/:projectId/flags/:flagId/keep      giữ nguyên + lý do (FLF-329): ghi lý do, cờ vẫn mở
+ * POST /projects/:projectId/flags/:flagId/keep-guidance   cờ đoạn nghi chữ hướng dẫn: Giữ nguyên (không lý do, đóng cờ)
+ * POST /projects/:projectId/flags/:flagId/remove-guidance   cờ đoạn nghi chữ hướng dẫn: Xoá đoạn này (xoá thật + thay đổi hệ thống sau baseline)
+ * POST /projects/:projectId/guidance-removals/:recordId/revert   hoàn tác một lần Xoá đoạn này
  * GET  /projects/:projectId/progress                readiness + tiến độ step + status từng section
  * Hợp đồng: docs/api/pipeline-contract.md.
  */
@@ -27,6 +30,8 @@ import { ApiError } from "../../shared/utils/api-error.js"
 import { validationError } from "../../shared/utils/validation-message.js"
 import { assertNotMode1 } from "../import/mode1-guard.js"
 import { flow2SectionProgress } from "../import/section-progress.js"
+import * as guidanceDecision from "../import/guidance-decision.service.js"
+import * as guidanceRemoval from "../import/guidance-removal.service.js"
 import { isViewer } from "../../shared/auth/viewer-read-scope.middleware.js"
 import { viewerSpine, VIEWER_NO_STABLE_VERSION } from "../../shared/auth/viewer-spine.js"
 import { viewerProgress } from "../render/viewer-projection.js"
@@ -100,6 +105,27 @@ export const keepFlag = catchAsync(async (req: Request, res: Response) => {
   const body = parse(keepRequestSchema, req.body)
   const flag = await flagsService.keep(projectId, req.params.flagId as string, body.reason, userId)
   return sendSuccess(res, 200, flag)
+})
+
+/** Cờ Cần xem của đoạn nghi chữ hướng dẫn (BF §3.1.1): Giữ nguyên = đoạn là nội dung, không hỏi lý do, đóng cờ. */
+export const keepGuidance = catchAsync(async (req: Request, res: Response) => {
+  const { projectId, userId } = await context(req)
+  const flag = await guidanceDecision.keepGuidance(projectId, req.params.flagId as string, userId)
+  return sendSuccess(res, 200, flag)
+})
+
+/** Cờ Cần xem của đoạn nghi chữ hướng dẫn: Xoá đoạn này = xoá thật khỏi tài liệu; sau baseline là thay đổi hệ thống (một version, không change request). */
+export const removeGuidance = catchAsync(async (req: Request, res: Response) => {
+  const { projectId, userId } = await context(req)
+  const result = await guidanceRemoval.removeGuidance(projectId, req.params.flagId as string, userId)
+  return sendSuccess(res, 200, result)
+})
+
+/** Hoàn tác một lần Xoá đoạn này: đoạn trở lại đúng chỗ, cờ mở lại; sau baseline là một thay đổi hệ thống nữa. */
+export const revertGuidanceRemoval = catchAsync(async (req: Request, res: Response) => {
+  const { projectId, userId } = await context(req)
+  const result = await guidanceRemoval.revertGuidanceRemoval(projectId, req.params.recordId as string, userId)
+  return sendSuccess(res, 200, result)
 })
 
 export const getProgress = catchAsync(async (req: Request, res: Response) => {
