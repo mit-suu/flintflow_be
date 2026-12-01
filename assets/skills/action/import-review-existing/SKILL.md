@@ -39,16 +39,19 @@ sections, broken references) are decided by code rules: you never decide or re-j
 | `fr_nfr_conflict` | A function contradicts an NFR or business rule (e.g. 5 s timeout vs 2 s response time) |
 | `semantic_duplicate` | Two elements say the same thing with different ids or names |
 | `term_drift` | One concept has several names (Learner / Student / User) or a glossary term is used differently |
+| `guidance_leftover` | A paragraph is template guidance left in the content: it instructs the author (`[Describe …]`, `<<Sample …>>`, "Enter the …") instead of stating a requirement. One finding per paragraph, `block_ids` = exactly that block; the user chooses to delete it or keep it, so `message` names the paragraph and ends with `Đề xuất: xoá đoạn này` |
 | `business_logic_suspicion` | A rule or flow looks wrong against how the business actually works (e.g. an approval step that skips a role it should not) - see the special rule below |
 
 ## `business_logic_suspicion`
 
 You cannot know which answer is correct - do not fix it silently; the user chooses. The `message` must contain, in
-this exact order: the suspicion in one sentence (quote the phrase), then `Phương án A:` with its pros/cons and
-risk/assumption, then `Phương án B:` with its pros/cons and risk/assumption, then `Khuyến nghị:` naming exactly one of
-A or B with the reason. This lens is the exception to rule (c) of the shared quality block below: two options always
-come with one recommendation (never "up to you"); when unsure, recommend the safer option and state the assumption it
-rests on. Keep each part short; this is the only lens that writes two options into one finding.
+this exact order: the suspicion in one sentence (quote the phrase and say what it rests on), then 2 to 4 options
+labelled `Phương án A:`, `Phương án B:` (add `Phương án C:` / `Phương án D:` only for a genuinely different way), each
+saying what changes and its consequence: pros/cons and risk/assumption, enough to compare. Only one sensible way ⇒ no
+options: write the fix after `Đề xuất:` with its reason. Add `Khuyến nghị:` naming one option with its reason only
+when sure, per rule (c) of the shared quality block below: the reason points to the documents, the Brief, the SRS
+content, the user's words or a settled decision; common industry habit alone is not a basis. Not sure ⇒ no
+`Khuyến nghị:`, the options stand side by side. Keep each part short.
 
 ## Rules
 
@@ -56,8 +59,8 @@ rests on. Keep each part short; this is the only lens that writes two options in
 2. `section_id` = the registry id shown next to the block; `block_ids` = the blocks that show the problem.
 3. `message` is in the document's language: quote the phrase, name the element, then end with `Đề xuất:` followed by
    the concrete fix as one instruction the user can accept as is (what to write in place of what). Keep the label
-   `Đề xuất:` exactly. One or two sentences before it (longer only for `business_logic_suspicion`, per the format
-   above, which has no `Đề xuất:`: its `Phương án A:` / `Phương án B:` / `Khuyến nghị:` labels are also kept exactly).
+   `Đề xuất:` exactly. One or two sentences before it (longer only for `business_logic_suspicion` with options, per the
+   format above: its `Phương án A:` … `Phương án D:` / `Khuyến nghị:` labels are also kept exactly).
 4. Be specific or stay silent. At most 30 findings, most important first. No finding is a valid answer.
    You see one batch of the document: judge only what these blocks and this projection show.
 5. For EACH entry of `red_flags` write exactly one finding (rule `red_flag_fix`) with `target_id` = that entry's `ref`,

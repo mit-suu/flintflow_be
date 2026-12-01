@@ -14,7 +14,6 @@ import {
   extractRequestSchema,
   documentLanguageRequestSchema,
   dropTextRequestSchema,
-  fieldsPatchRequestSchema,
   finalizeRequestSchema,
   continueFlow2RequestSchema,
   gapReportQuerySchema,
@@ -173,13 +172,6 @@ export const documentLanguage = mode1Handler(async (req, res) => {
   return sendSuccess(res, 200, { import: importService.toImportDto(doc) })
 })
 
-export const patchFields = mode1Handler(async (req, res) => {
-  const auth = await authorizeMode1(req)
-  const body = parseInput(fieldsPatchRequestSchema, req.body)
-  const doc = await extractService.patchFields(auth.projectId, body)
-  return sendSuccess(res, 200, { import: importService.toImportDto(doc) })
-})
-
 /**
  * 1.10–1.12 chạy nền (`finalize-jobs.ts`): kiểm điều kiện rồi trả ngay import `baselining` (đang chạy thì trạng thái hiện
  * tại). `baseline`/`flags` = `null` — kết quả đọc ở `GET /import` (`gap_review`) + gap report khi job xong.
@@ -261,9 +253,9 @@ export const reviewStop = mode1Handler(async (req, res) => {
 })
 
 /**
- * Tiếp tục bước đang dừng: `extracting` ⇒ I-4 từ cursor; `fields_review` (FLF-462, bước 1.6) ⇒ báo lỗi nếu còn gì cần
- * xác nhận (xem `PATCH /import/fields`), hết việc cần xác nhận mới sang `baselining`; `baselining` (job finalize lỗi /
- * mất) ⇒ chạy lại finalize từ mốc; `checking` ⇒ 1.11–1.12. Đều chạy nền, trả ngay.
+ * Tiếp tục bước đang dừng: `extracting` ⇒ I-4 từ cursor; `fields_review` (chỉ còn ở bản ghi cũ) ⇒ áp phân loại chữ hướng
+ * dẫn của AI rồi đi tiếp như `baselining`; `baselining` (job finalize lỗi / mất) ⇒ chạy lại finalize từ mốc; `checking` ⇒
+ * 1.11–1.12. Đều chạy nền, trả ngay.
  */
 export const resume = mode1Handler(async (req, res) => {
   const auth = await authorizeMode1(req)

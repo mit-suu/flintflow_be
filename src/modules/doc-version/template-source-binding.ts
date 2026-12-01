@@ -23,7 +23,7 @@ export const FIXED_TEMPLATE_RENDERER_REVISION = "fixed-template-v4"
 export type TemplateSourceBinding = Pick<ITemplateProfile,
   "heading_map" | "table_map" | "layout" | "template_family" | "language" |
   "legacy_record_of_changes" | "non_screen_table" | "function_originals" | "section_slices"
-> & Partial<Pick<ITemplateProfile, "section_segments" | "print_suppressed">> & {
+> & Partial<Pick<ITemplateProfile, "section_segments" | "print_suppressed" | "removed_blocks">> & {
   source_file_ref: string
   source_sha256: string
   /**
@@ -81,7 +81,9 @@ const captureBinding = async (projectId: string): Promise<TemplateSourceBinding 
     function_originals: profile.function_originals ?? [], section_slices: profile.section_slices ?? [],
     // Bug #1: đoạn nguyên văn (FLF-366) chốt cùng version — thiếu thì bản in version dựng lại cả mục từ Spine (mất cột "Mã"…)
     section_segments: profile.section_segments ?? [],
-    print_suppressed: profile.print_suppressed ?? []
+    print_suppressed: profile.print_suppressed ?? [],
+    // Đoạn hướng dẫn đã xoá: file nền ở trên đã bỏ chúng; chốt để bản in lại của version giữ mục nguyên vẹn so với mốc
+    removed_blocks: (profile.removed_blocks ?? []).filter((r) => r.active)
   })) as TemplateSourceBinding
 }
 
