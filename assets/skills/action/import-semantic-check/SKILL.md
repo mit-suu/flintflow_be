@@ -1,7 +1,7 @@
 ---
 skill_id: import-semantic-check
 kind: action
-version: 1.2.0
+version: 1.3.0
 description: Mode 1 node 1.11 - semantic review of an imported SRS → yellow findings only
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -30,6 +30,9 @@ repeat them.
 - Extracted content (keyed projection): {{projection}}
 - Source blocks (`[B0001] (section) text`): {{blocks}}
 - Glossary: {{glossary}}
+{{#if goal_analyses}}
+- The document has a goals section: its goals are in the projection under `goals`.
+{{/if}}
 
 ## Lenses
 
@@ -40,6 +43,10 @@ repeat them.
 | `semantic_duplicate` | Two elements say the same thing with different ids or names |
 | `term_drift` | One concept has several names (Learner / Student / User) or a glossary term is used differently |
 | `missing_acceptance` | A function or use case has no observable outcome that a tester could check |
+{{#if goal_analyses}}
+| `feature_no_goal` | A function in the projection serves none of the project `goals` - neither directly nor as a step another goal-serving function needs (login, settings and admin plumbing usually do serve one) |
+| `goal_no_kpi` | A project goal states no measurable target: no number, no unit, no deadline ("improve customer service", "faster checkout") |
+{{/if}}
 
 ## Rules
 
@@ -51,6 +58,20 @@ repeat them.
    You see one batch of the document: judge only what these blocks and this projection show. Problems that span
    sections are reviewed separately.
 5. User-facing text never quotes internal ids: no section ids (`fixed:2.2.1`, `feature:@B0012`), element paths (`actors[id=A02].name`), block ids (`B0012`) or location ids (`L001`). Name a section by its heading and an element by its name or document code (`UC-01` is fine).
+
+{{#if goal_analyses}}
+6. **Goal lenses** - the projection's `goals` are the document's own stated goals; judge only against them, never against
+   goals you imagine for this kind of product.
+   - `feature_no_goal`: judge only the functions in this batch's projection. Raise it only when no goal plausibly needs
+     the function; when in doubt, stay silent. Quote the function name and say which goals you checked it against. End the
+     message with one proposal, for example `Đề xuất: bớt chức năng "Xuất báo cáo PDF" khỏi bản này, hoặc ghi rõ nó phục
+     vụ mục tiêu nào.` Removing is the user's call: never write as if it is already removed.
+   - `goal_no_kpi`: raise it only when the goal's own sentence is in the Source blocks of this batch (so each goal is
+     judged once), with `block_ids` pointing at it. Quote the goal. End the message with one proposal of 1-2 measurable KPIs
+     built from what the document says, for example `Đề xuất: thêm chỉ số đo, vd "số cuộc gọi hỏi tình trạng đơn giảm 50%
+     sau 3 tháng".` The target value is your proposal for the user to confirm; never state a current or baseline figure the document
+     does not give.
+{{/if}}
 
 <!-- ba-quality:shared:start -->
 **Analysis quality** - applies to every finding, gap, proposed change, recommendation and reason you write (not to the plain answer options of a question):

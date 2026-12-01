@@ -406,6 +406,8 @@ export const AI_FINDING_LABELS: Readonly<Record<string, string>> = {
   semantic_duplicate: "Trùng ý",
   term_drift: "Thuật ngữ không thống nhất",
   missing_acceptance: "Thiếu kết quả kiểm chứng được",
+  feature_no_goal: "Tính năng không phục vụ mục tiêu nào",
+  goal_no_kpi: "Mục tiêu chưa có chỉ số đo",
   contradiction: "Mâu thuẫn",
   dangling_reference: "Còn nhắc tới phần đã đổi",
   incomplete_edit: "Sửa chưa đủ"
