@@ -9,6 +9,10 @@
  * Actor đã kế thừa một actor khác cùng nối use case (Customer kế thừa Guest) không tính là actor thứ hai. Actor đã có cha
  * trong file vẫn giữ cạnh cũ và thêm cạnh → `User` chỉ trên hình. Trả **bản sao** Spine chỉ để vẽ. Spine đã có actor tên
  * "User" ⇒ dùng chính actor đó.
+ *
+ * FLF-511: `User` nghĩa là MỌI vai trò con. Chỉ gộp khi các actor của use case **bao phủ hết** các vai trò mà `User` đại diện
+ * (như đăng nhập dùng chung). Use case chỉ do MỘT SỐ vai trò làm (vd Export Grade Sheet: Lecturer + Academic Office, còn
+ * Student không) thì nối riêng từng actor — gộp thành `User` sẽ ngầm nói cả Student cũng làm được.
  */
 
 import type { Actor, Spine } from "../../spine/spine.types.js"
@@ -52,10 +56,17 @@ export const withDrawnUser = (spine: Spine): Spine => {
   // ⇒ chỉ tính actor "gốc" trong use case. Còn ≥ 2 actor người không liên quan nhau ⇒ use case nối `User`, CHÍNH các actor
   // đó kế thừa `User` (không đẩy tổ tiên của chúng lên — Guest không đăng nhập thì không thành con của User).
   const children = new Set<string>()
+  // Các vai trò mà `User` đại diện: con trực tiếp của User có sẵn trong file; chưa có User (hoặc chưa có con) ⇒ mọi actor người
+  const everyone = spine.actors.filter((a) => a.kind === "human" && a.id !== userId).map((a) => a.id)
+  const direct = existing ? spine.actors.filter((a) => a.kind === "human" && a.parent_id === userId).map((a) => a.id) : []
+  const universe = direct.length ? direct : everyone
+  /** Use case có đủ mọi vai trò của `User` (trực tiếp, qua tổ tiên đã nối, hoặc qua con của nó đã nối)? */
+  const coversAll = (humans: string[]): boolean =>
+    universe.every((u) => humans.includes(u) || ancestorsOf(u).some((a) => humans.includes(a)) || humans.some((h) => ancestorsOf(h).includes(u)))
   const useCases = spine.use_cases.map((uc) => {
     const humans = uc.actor_ids.filter((id) => human(id) && id !== userId)
     const roots = humans.filter((id) => !ancestorsOf(id).some((a) => humans.includes(a)))
-    if (roots.length < 2) return uc
+    if (roots.length < 2 || !coversAll(humans)) return uc
     roots.forEach((id) => children.add(id))
     return { ...uc, actor_ids: [userId, ...uc.actor_ids.filter((id) => !humans.includes(id) && id !== userId)] }
   })
