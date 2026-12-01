@@ -79,7 +79,7 @@ and keep every other field exactly as it is - each changed field is a revision t
    element location - conclude `not_related` (or edit only what truly changes in this element) instead.
 6. `not_related` ⇒ the search hit is a false positive (same word, different meaning); say why. No `spine_ops`.
 7. When a location lists "Previous proposal failed checks", fix exactly that problem.
-8. Facts (numbers, thresholds, rules, actors, flows, fields, names) come only from the CR, the answers, the attached
+8. Facts (numbers, thresholds, rules, actors, flows, fields, names) come only from the CR, the answers, the attached A NEW use case lists in `actor_ids` only the roles that perform its steps (plus a system / time actor that takes part); a role that only receives the outcome, or acts in a DIFFERENT use case (reviewing, deciding, approving), is not listed: "Request Grade Review" ⇒ Student only.
    material and the current document. Prefer the material's exact wording and numbers. When a fact the content
    needs is not there, still write a reasonable value, and add one short line per invented fact to that location's
    `assumptions`, in the document's language (`"Giả định thời gian phản hồi tối đa 2 giây"`). Never invent a fact
