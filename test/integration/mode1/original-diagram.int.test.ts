@@ -17,7 +17,7 @@ import { DocVersion } from "../../../src/modules/doc-version/doc-version.model.j
 import { buildPlaceholderPng } from "../../../src/modules/render/diagram-placeholder.js"
 import { clearImportMediaCache } from "../../../src/modules/render/import-media.js"
 import * as spineRepository from "../../../src/modules/spine/spine.repository.js"
-import { originalDiagramHash } from "../../../src/modules/spine/original-diagram.js"
+import { originalDiagramHash, scopeOf } from "../../../src/modules/spine/original-diagram.js"
 import { stripRecord } from "../../../src/modules/import/check.service.js"
 
 const PNG = buildPlaceholderPng(12, 7, 0x40)
@@ -128,7 +128,8 @@ describe("§4.13 sơ đồ gốc của người dùng", () => {
     expect(spine.use_cases.find((u) => u.id === "UC-02")?.name).toBe(NEW_NAME)
     // Lựa chọn giữ được ghi nhận: hash của khối ảnh theo dữ liệu sau CR ⇒ cờ "Hình gốc lệch dữ liệu" chỉ bật lại khi dữ liệu đổi tiếp
     const kept = spine.custom_sections.flatMap((s) => s.blocks).find((b) => b.kind === "image" && b.image_ref && b.diagram)
-    expect(kept?.diagram?.source_hash).toBe(originalDiagramHash(stripRecord(spine), "usecase"))
+    // FLF-511: hình có danh sách phần tử ⇒ hash theo đúng phần tử của hình đó (dữ liệu sau CR)
+    expect(kept?.diagram?.source_hash).toBe(originalDiagramHash(stripRecord(spine), "usecase", null, scopeOf(kept!.diagram!)))
     expect(spine.flags.filter((f) => f.rule_id === "original_diagram_stale" && !f.resolved_at)).toEqual([])
     expect((await mediaOf(projectId, "0.2")).some((m) => m.equals(PNG))).toBe(true)
   })
