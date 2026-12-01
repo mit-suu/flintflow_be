@@ -6,9 +6,8 @@
  *   3. Phần chữ còn lại ⇒ `IMPORT_EXTRACT_FIELDS` (chỉ text block, G6) qua `withMeteredAi`. FLF-392: tối đa
  *      `IMPORT_EXTRACT_CONCURRENCY` section gọi AI song song (chỉ lưu output thô); cấp mã / ghép tên / lọc chạy ở bước ghép,
  *      tuần tự theo thứ tự tài liệu ⇒ kết quả như chạy tuần tự.
- *   4. Lưu `ExtractionDraft` rồi xét bước 1.6 (FLF-462): còn phần tử / đoạn lớp 4 độ tin thấp, hoặc mục tên đúng nội dung
- *      sai chưa xác nhận ⇒ dừng ở `fields_review` (UC-22 `patchFields`); không có gì cần xác nhận ⇒ sang `baselining`
- *      thẳng như FLF-343. Job nền nối tiếp finalize (`extract-jobs.ts`).
+ *   4. Lưu `ExtractionDraft`, áp đoạn AI chắc là chữ hướng dẫn (`applyGuidanceVerdicts`) rồi sang `baselining` - không có
+ *      bước xác nhận (BF §3.1), chỗ chưa chắc thành cờ Cần xem ở finalize. Job nền nối tiếp finalize (`extract-jobs.ts`).
  * Hết credit / AI lỗi sau retry ⇒ `paused`, giữ `extract_cursor`; chạy tiếp bỏ qua section đã `done`.
  * Chưa ghi Spine: finalize áp mọi field trong một transaction.
  * Độ tin của item AI (FLF-343) = điểm AI kết hợp tín hiệu của code (`combineAiConfidence`) — điểm AI không bao giờ là tín hiệu duy nhất.
@@ -16,6 +15,7 @@
 
 import { createHash } from "node:crypto"
 import type mongoose from "mongoose"
+import type { HydratedDocument } from "mongoose"
 import { ActionType } from "../../shared/ai/ai-action.types.js"
 import { getActionCost, getOrCreateWallet, resolveWalletOrg } from "../../shared/ai/credit-reservation.service.js"
 import type { DiagramImageKind, ImportExtractDiagramOutput, ImportExtractOutput } from "../../shared/ai/response-parser.js"
@@ -58,8 +58,8 @@ import {
   type ProvisionalEntity
 } from "./extracted-entities.js"
 import { ExtractionDraft, type ExtractedField, type ExtractionProgress, type IExtractionDraft, type RawAiStep } from "./extraction-draft.model.js"
-import { FIELD_CONFIDENCE_THRESHOLD, UNMAPPED_SECTION, VISION_CONFIDENCE_CAP, needsConfirm, needsConfirmGuidance, type FieldOrigin, type MentionEntity } from "./import.constants.js"
-import type { FieldsPatchRequest, GetImportResponse } from "./import.dto.js"
+import { FIELD_CONFIDENCE_THRESHOLD, UNMAPPED_SECTION, VISION_CONFIDENCE_CAP, USER_KEPT_GUIDANCE, needsConfirmGuidance, type FieldOrigin, type MentionEntity } from "./import.constants.js"
+import type { GetImportResponse } from "./import.dto.js"
 import { Project } from "../project/project.model.js"
 import { assertImportStatus, extractionSummary, requireImport, skeletonTranslationEstimate, transitionImport } from "./import.service.js"
 import { ImportedDocument, type IImportedDocument } from "./imported-document.model.js"
@@ -70,7 +70,7 @@ import { runOrdered, type PoolRead, type PoolStop } from "./ordered-pool.js"
 import { delay } from "../../shared/ai/retry.service.js"
 import { env } from "../../config/env.js"
 import { Mode1Error } from "./mode1.errors.js"
-import { capitalize, pathLabel, sectionLabel } from "../spine/human-labels.js"
+import { capitalize, sectionLabel } from "../spine/human-labels.js"
 import { isRealText } from "../../shared/utils/instruction-text.js"
 import { PROVISIONAL_SECTION } from "./section-catalog.js"
 import { TABLE_ENTITIES, hasRequiredFields } from "./table-header-dictionary.js"
@@ -797,18 +797,6 @@ const provisionalItems = (sectionId: string, provisional: Map<string, Provisiona
   if (p.entity === "functions") value.feature_id = p.feature_id
   return [{ entity: p.entity, id: p.id, value, confidence: p.confidence, field_confidence: {}, source_block_ids: [p.block_id], origin: "deterministic" }]
 }
-
-/**
- * FLF-462 (bước 1.6): còn phần tử I-4 độ tin thấp, đoạn lớp 4 chữ hướng dẫn độ tin thấp, hoặc mục tên đúng nội dung sai
- * chưa xác nhận ⇒ dừng ở `fields_review`. Độ tin thấp của I-3 (mapping) không tính ở đây (`autoConfirmMapping`, không dừng).
- */
-export const needsReview = (drafts: Pick<IExtractionDraft, "fields" | "guidance_blocks" | "content_mismatch">[]): boolean =>
-  drafts.some(
-    (d) =>
-      d.fields.some((f) => !f.confirmed && needsConfirm(f)) ||
-      (d.guidance_blocks ?? []).some((g) => !g.confirmed && needsConfirmGuidance(g)) ||
-      !!(d.content_mismatch && !d.content_mismatch.confirmed)
-  )
 
 // ─── kế hoạch lượt AI (chung cho lượt chạy và ước tính credit) ───
 
@@ -1657,10 +1645,9 @@ const extractSections = async (projectId: string, userId: string, importId: stri
 
   doc.extract_cursor = null
   await doc.save()
-  // FLF-462 (đảo FLF-343 ở phần I-4): còn phần tử / đoạn lớp 4 độ tin thấp, hoặc mục tên đúng nội dung sai chưa xác nhận ⇒
-  // dừng ở bước 1.6 (`fields_review`, UC-22 `patchFields`); không có gì cần xác nhận ⇒ đi thẳng I-5 như FLF-343.
-  const finalDrafts = await ExtractionDraft.find({ import_id: doc._id })
-  await transitionImport(doc, needsReview(finalDrafts) ? "fields_review" : "baselining")
+  // BF §3.1: không còn bước xác nhận - đoạn AI chắc là hướng dẫn áp ngay, chỗ chưa chắc thành cờ Cần xem ở finalize; đi thẳng I-5
+  await applyGuidanceVerdicts(projectId, await ExtractionDraft.find({ import_id: doc._id }))
+  await transitionImport(doc, "baselining")
   return summary()
 }
 
@@ -1851,12 +1838,6 @@ export const creditEstimateFor = async (
 
 // ─── 1.6 / 1.9 xác nhận chữ hướng dẫn và chỗ độ tin thấp (UC-22, FLF-462 bật lại) ─────────
 
-/**
- * UC-22, nút 1.6/1.9: xác nhận phần tử I-4 độ tin thấp (`fields`), đoạn lớp 4 chữ hướng dẫn AI phân loại (`guidance`), và
- * mục tên đúng nội dung sai do FLF-444 đánh dấu (`content_mismatch`, chỉ cần xem qua - không đổi phân loại). Đoạn được
- * xác nhận là hướng dẫn (`is_guidance: true`) chuyển sang lớp chắc chắn ngay trên block đã lưu, để I-5 không còn tính là
- * nội dung thật (có thể biến mục "có" thành "thiếu"). Hết việc cần xác nhận ⇒ sang `baselining` như FLF-343.
- */
 /** Id khối `table` chứa ô vừa xác nhận là hướng dẫn và không còn ô nào là nội dung thật (mọi ô không rỗng đều là chữ hướng dẫn). */
 const tablesWithoutContent = async (projectId: string, confirmed: readonly string[]): Promise<string[]> => {
   const scope = { projectId, doc_version: { $in: IMPORTED_DOC_VERSIONS } }
@@ -1876,77 +1857,57 @@ const tablesWithoutContent = async (projectId: string, confirmed: readonly strin
     .map((t) => t.block_id)
 }
 
-export const patchFields = async (projectId: string, body: FieldsPatchRequest): Promise<IImportedDocument> => {
-  const doc = await requireImport(projectId, body.import_id)
-  assertImportStatus(doc, ["fields_review"], "baselining")
-  const drafts = await ExtractionDraft.find({ import_id: doc._id })
-  for (const f of body.fields) {
-    const draft = drafts.find((d) => d.section_id === f.section_id)
-    const idx = draft?.fields.findIndex((x) => x.path === f.path) ?? -1
-    if (!draft || idx < 0) {
-      throw new Mode1Error("IMPORT_INVALID_STATE", `Không có dữ liệu "${pathLabel(f.path)}" ở mục đã chọn`, { status: doc.status, to: "baselining", allowed: [] })
-    }
-    if (!f.confirmed) draft.fields.splice(idx, 1)
-    else {
-      draft.fields[idx].confirmed = true
-      if (f.edited_value !== undefined) draft.fields[idx].edited_value = f.edited_value
-    }
-    draft.markModified("fields")
-  }
-  // FLF-462: đoạn được xác nhận là hướng dẫn ⇒ lớp chắc chắn (I-5 so sau bước này không còn tính là nội dung thật)
-  const confirmedGuidance: string[] = []
-  for (const g of body.guidance) {
-    const draft = drafts.find((d) => d.section_id === g.section_id)
-    const entry = draft?.guidance_blocks.find((x) => x.block_id === g.block_id)
-    if (!draft || !entry) {
-      throw new Mode1Error("IMPORT_INVALID_STATE", `Không có đoạn lớp 4 "${g.block_id}" ở mục đã chọn`, { status: doc.status, to: "baselining", allowed: [] })
-    }
-    entry.is_guidance = g.is_guidance
-    entry.confirmed = true
-    if (g.is_guidance) confirmedGuidance.push(g.block_id)
-    draft.markModified("guidance_blocks")
-  }
-  for (const m of body.content_mismatch) {
-    const draft = drafts.find((d) => d.section_id === m.section_id)
-    if (!draft?.content_mismatch) {
-      throw new Mode1Error("IMPORT_INVALID_STATE", "Mục đã chọn không có cảnh báo tên và nội dung khác nhau", { status: doc.status, to: "baselining", allowed: [] })
-    }
-    draft.content_mismatch.confirmed = true
-    draft.markModified("content_mismatch")
-  }
-  if (body.confirm_all) {
-    for (const d of drafts) {
-      for (const f of d.fields) f.confirmed = true
-      for (const g of d.guidance_blocks) {
-        // Một quy tắc cho cả hai đường: chỉ đoạn đã đưa ra cho người xem (độ tin thấp) mới lên lớp 3 khi "Xác nhận tất cả";
-        // đoạn AI chấm độ tin cao (không dừng, người chưa thấy) giữ lớp 4 (BF §3.1.1: điểm AI không là tín hiệu duy nhất)
-        const shown = !g.confirmed && needsConfirmGuidance(g)
+/**
+ * BF §3.1.1 (bỏ bước xác nhận): đoạn lớp 4 mà AI kết luận **chắc** là chữ hướng dẫn (`is_guidance` với độ tin đủ ngưỡng)
+ * ⇒ áp ngay sau I-4: block lên lớp chắc chắn (I-5 không tính là nội dung, mục chỉ còn đoạn đó = thiếu), field chỉ trích từ
+ * đoạn đó bị bỏ. Chữ không bị xoá khỏi file. Đoạn AI không chắc giữ là nội dung, thành cờ *Cần xem* ở finalize.
+ * Gọi lại nhiều lần vẫn đúng (đoạn đã áp mang `confirmed`). Trả id các đoạn vừa áp.
+ */
+export const applyGuidanceVerdicts = async (projectId: string, drafts: HydratedDocument<IExtractionDraft>[]): Promise<string[]> => {
+  // Đoạn người dùng đã chọn Giữ nguyên (đọc lại mục sau khi quyết) ⇒ là nội dung, không áp lại phân loại của AI
+  const pendingIds = drafts.flatMap((d) => (d.guidance_blocks ?? []).filter((g) => !g.confirmed).map((g) => g.block_id))
+  const kept = new Set(
+    pendingIds.length
+      ? (await DocBlock.find({ projectId, doc_version: { $in: IMPORTED_DOC_VERSIONS }, block_id: { $in: pendingIds }, guidance_by: USER_KEPT_GUIDANCE }).select("block_id").lean()).map((b) => b.block_id)
+      : []
+  )
+  const certain: string[] = []
+  for (const d of drafts) {
+    for (const g of d.guidance_blocks ?? []) {
+      if (g.confirmed) continue
+      if (kept.has(g.block_id)) {
         g.confirmed = true
-        if (shown && g.is_guidance && !confirmedGuidance.includes(g.block_id)) confirmedGuidance.push(g.block_id)
+        g.is_guidance = false
+        d.markModified("guidance_blocks")
+        continue
       }
-      if (d.content_mismatch) d.content_mismatch.confirmed = true
-      d.markModified("fields")
+      if (!g.is_guidance || needsConfirmGuidance(g)) continue
+      g.confirmed = true
+      certain.push(g.block_id)
       d.markModified("guidance_blocks")
-      d.markModified("content_mismatch")
     }
   }
-  // FLF-462: field chỉ có nguồn từ đoạn đã xác nhận là hướng dẫn thì bỏ (AI vẫn trích nội dung ở lớp 4, prompt luật 10) ⇒ mục không
-  // còn dữ liệu thật, I-5 tính "thiếu"; field còn nguồn từ khối khác thì giữ
-  if (confirmedGuidance.length) {
-    const guidanceIds = new Set(confirmedGuidance)
-    // Lô AI gửi cả bảng (nguồn field là id khối `table`, không phải id ô): bảng mà mọi ô có chữ đều là chữ hướng dẫn (lớp 1–3 hoặc
-    // vừa xác nhận) thì không còn nội dung thật ⇒ id bảng tính như đã xác nhận; còn ô nội dung thật ⇒ giữ field (không chắc thì là nội dung)
-    for (const id of await tablesWithoutContent(projectId, confirmedGuidance)) guidanceIds.add(id)
-    for (const d of drafts) {
-      const kept = d.fields.filter((f) => !(f.source_block_ids.length > 0 && f.source_block_ids.every((id) => guidanceIds.has(id))))
-      if (kept.length !== d.fields.length) {
-        d.fields = kept as typeof d.fields
-        d.markModified("fields")
-      }
+  if (!certain.length) {
+    if (kept.size) await Promise.all(drafts.map((d) => d.save()))
+    return []
+  }
+  // Field chỉ có nguồn từ đoạn chắc là hướng dẫn thì bỏ (AI vẫn trích nội dung ở lớp 4, prompt luật 10) ⇒ mục không còn dữ
+  // liệu thật, I-5 tính "thiếu"; field còn nguồn từ khối khác thì giữ
+  const guidanceIds = new Set(certain)
+  // Lô AI gửi cả bảng (nguồn field là id khối `table`, không phải id ô): bảng mà mọi ô có chữ đều là chữ hướng dẫn thì không
+  // còn nội dung thật ⇒ id bảng tính như đoạn hướng dẫn; còn ô nội dung thật ⇒ giữ field (không chắc thì là nội dung)
+  for (const id of await tablesWithoutContent(projectId, certain)) guidanceIds.add(id)
+  for (const d of drafts) {
+    const kept = d.fields.filter((f) => !(f.source_block_ids.length > 0 && f.source_block_ids.every((id) => guidanceIds.has(id))))
+    if (kept.length !== d.fields.length) {
+      d.fields = kept as typeof d.fields
+      d.markModified("fields")
     }
   }
   await Promise.all(drafts.map((d) => d.save()))
-  if (confirmedGuidance.length) await DocBlock.updateMany({ projectId, doc_version: { $in: IMPORTED_DOC_VERSIONS }, block_id: { $in: confirmedGuidance } }, { $set: { guidance_layer: 3 } })
-  if (!needsReview(drafts)) await transitionImport(doc, "baselining")
-  return doc
+  await DocBlock.updateMany(
+    { projectId, doc_version: { $in: IMPORTED_DOC_VERSIONS }, block_id: { $in: certain } },
+    { $set: { guidance_layer: 3 }, $addToSet: { guidance_by: "ai" } }
+  )
+  return certain
 }

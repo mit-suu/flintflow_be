@@ -17,6 +17,7 @@ import { orderedSteps } from "../pipeline/step-registry.js"
 import { SOURCE_COLLECTIONS, entityPathOf } from "../project/requirement-source.service.js"
 import { listSections, ownerStepOf, sectionsOfPath } from "./section-registry.js"
 import type { Flag, Spine } from "./spine.types.js"
+import { GUIDANCE_TARGET_PREFIX } from "../import/mode1-rule-profile.js"
 
 const KIND_ORDER: Readonly<Record<PendingKind, number>> = {
   assumption: 0,
@@ -163,7 +164,9 @@ export const buildPendingQueue = (spine: Spine, options: PendingQueueOptions = {
 
   const yellow = new Map<string, Flag[]>()
   const red = new Map<string, Flag[]>()
-  const groupKeyOf = (flag: Flag): string => normalizeTarget(flag.target_id, idIndex) ?? `${flag.rule_id}@${flag.section_id}`
+  // Cờ đoạn nghi chữ hướng dẫn của mẫu (`guidance:<block>`, BF §3.1.1): mỗi đoạn một việc riêng - quyết Xoá / Giữ từng đoạn
+  const groupKeyOf = (flag: Flag): string =>
+    flag.target_id?.startsWith(GUIDANCE_TARGET_PREFIX) ? flag.target_id : (normalizeTarget(flag.target_id, idIndex) ?? `${flag.rule_id}@${flag.section_id}`)
   const addTo = (map: Map<string, Flag[]>, flag: Flag): void => {
     const key = groupKeyOf(flag)
     const bucket = map.get(key)

@@ -9,25 +9,15 @@ import { seedFixture } from "../setup.js"
 import { createMode1Project } from "./mode1.js"
 import { makeSrsDocx, type SrsFixtureOptions } from "../../src/modules/import/testing/srs-fixture.js"
 import { acceptLatest, requireImport, uploadImport } from "../../src/modules/import/import.service.js"
-import { patchFields, runExtraction as runExtractionRaw, type ExtractionRun } from "../../src/modules/import/extract.service.js"
+import { runExtraction as runExtractionRaw, type ExtractionRun } from "../../src/modules/import/extract.service.js"
 import { finalizeImport } from "../../src/modules/import/finalize.service.js"
 import { runReview } from "../../src/modules/import/review.service.js"
 import { TemplateProfile } from "../../src/modules/import/template-profile.model.js"
 import type { IImportedDocument } from "../../src/modules/import/imported-document.model.js"
 import * as spineRepository from "../../src/modules/spine/spine.repository.js"
 
-/**
- * `runExtraction` cho test không quan tâm bước 1.6 (FLF-462): còn gì cần xác nhận (field / đoạn lớp 4 độ tin thấp, mục
- * tên đúng nội dung sai) thì xác nhận hết theo gợi ý của AI (`confirm_all`) ngay trong lượt gọi, để kết quả trả về như
- * trước FLF-462 (thẳng tới `baselining` khi I-4 không còn section nào dở). Test riêng cho bước 1.6 import trực tiếp
- * `runExtraction` từ `extract.service.js` để giữ nguyên trạng thái `fields_review`.
- */
-export const runExtraction = async (projectId: string, userId: string, importId: string): Promise<ExtractionRun> => {
-  const run = await runExtractionRaw(projectId, userId, importId)
-  if (run.doc.status !== "fields_review") return run
-  const doc = await patchFields(projectId, { import_id: importId, fields: [], guidance: [], content_mismatch: [], confirm_all: true })
-  return { ...run, doc }
-}
+/** `runExtraction` của service - import không còn dừng ở bước xác nhận (BF §3.1), giữ tên cho các test đang dùng. */
+export const runExtraction = (projectId: string, userId: string, importId: string): Promise<ExtractionRun> => runExtractionRaw(projectId, userId, importId)
 
 /**
  * Đặt `IMPORT_EXTRACT_CONCURRENCY` cho mọi test của file (FLF-392). Test khẳng định thứ tự lượt gọi / số dư ví theo bản

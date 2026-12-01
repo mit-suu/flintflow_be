@@ -95,6 +95,39 @@ export interface StepPlanItem {
   reason: string
 }
 
+/**
+ * Đoạn chữ hướng dẫn của mẫu mà người dùng chọn "Xoá đoạn này" ở cờ Cần xem (BF §3.1.1). File nền sau mỗi lần xoá/hoàn tác được dựng
+ * lại từ **file gốc** (`base_source_file_ref`, file nền trước lần xoá đầu tiên) bỏ mọi đoạn `active`, vì `block_id` của file gốc là số
+ * thứ tự theo lần tách — xoá một đoạn làm lệch id các đoạn sau nếu cộng dồn trên file đã sửa.
+ */
+export interface RemovedBlock {
+  /** Khoá bản ghi; cũng là `ref` của thay đổi hệ thống và hậu tố của `txn` Spine. */
+  id: string
+  block_id: string
+  /** Nơi giữ bản dữ liệu của đoạn: mục riêng của Spine, đoạn nguyên văn, nguyên văn chức năng; `docx` = chỉ có trong file. */
+  container: "custom" | "segment" | "function" | "docx"
+  /** `container = custom`: id mục riêng (`custom_sections[].id`). */
+  custom_id?: string
+  /** Mục (`SectionSegments.section_id` / `function_originals[].section_id`); `custom` ⇒ `custom:<id>`. */
+  section_id: string
+  /** `container = segment`: chỉ số của đoạn `spine` trong `parts`. */
+  part_index?: number
+  /** Vị trí trong danh sách **nguyên gốc** (chưa xoá đoạn nào) của nơi chứa — để hoàn tác đặt lại đúng chỗ khi nhiều đoạn bị xoá. */
+  index: number
+  /** Bản sao khối dữ liệu đã bỏ (`null` khi `container = docx`). */
+  block: CustomBlock | FunctionOriginalBlock | null
+  /** Trích đoạn ngắn để ghi tóm tắt thay đổi hệ thống. */
+  excerpt: string
+  base_source_file_ref: string
+  base_source_sha256: string
+  /** sha256 của file nền ngay sau lần ghi gần nhất của bản ghi này (xoá hoặc hoàn tác). */
+  source_sha256_after: string
+  active: boolean
+  created_at: Date
+  /** Lần ghi gần nhất (xoá / hoàn tác) — bản ghi mới nhất cho biết file nền hiện tại có phải do chức năng này dựng không. */
+  touched_at: Date
+}
+
 export interface ITemplateProfile extends Document {
   projectId: mongoose.Types.ObjectId
   source: "imported"
@@ -141,6 +174,8 @@ export interface ITemplateProfile extends Document {
    * file, lệch thì chỉ phần tử của đoạn dựng lại từ Spine. Project import trước FLF-366 không có ⇒ bản in như cũ.
    */
   section_segments: SectionSegments[]
+  /** Đoạn chữ hướng dẫn đã xoá khỏi tài liệu (kể cả đã hoàn tác: `active = false`). Bản in lấy file nền hiện tại, đã bỏ các đoạn `active`. */
+  removed_blocks?: RemovedBlock[]
   /** FLF-336 I-5: kết quả so cấu trúc đích lần finalize gần nhất (present / missing / out_of_scope + chế độ thật); null khi chưa so. */
   target_structure: TargetStructure | null
   /** FLF-378 (luồng C): hướng dẫn / ví dụ / ngữ cảnh của mẫu theo mục — chỉ dự án mới theo mẫu bắt buộc. */
@@ -299,6 +334,31 @@ const templateProfileSchema = new Schema<ITemplateProfile>(
     heading_renames: { type: [{ _id: false, from: { type: String, required: true }, to: { type: String, required: true } }], default: undefined },
     // FLF-366: đoạn nguyên văn theo mục (`SectionSegments` — khối gốc, phần tử, dấu) — chỉ để in lại
     section_segments: { type: Schema.Types.Mixed, default: [] },
+    removed_blocks: {
+      type: [
+        new Schema(
+          {
+            id: { type: String, required: true },
+            block_id: { type: String, required: true },
+            container: { type: String, enum: ["custom", "segment", "function", "docx"], required: true },
+            custom_id: { type: String, default: undefined },
+            section_id: { type: String, default: "" },
+            part_index: { type: Number, default: undefined },
+            index: { type: Number, default: 0, min: 0 },
+            block: { type: Schema.Types.Mixed, default: null },
+            excerpt: { type: String, default: "" },
+            base_source_file_ref: { type: String, required: true },
+            base_source_sha256: { type: String, required: true },
+            source_sha256_after: { type: String, required: true },
+            active: { type: Boolean, default: true },
+            created_at: { type: Date, default: Date.now },
+            touched_at: { type: Date, default: Date.now }
+          },
+          opts
+        )
+      ],
+      default: undefined
+    },
     section_slices: {
       type: [
         new Schema(
