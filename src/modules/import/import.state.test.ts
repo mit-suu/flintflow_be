@@ -21,10 +21,9 @@ const EXPECTED: [ImportStatus, ImportStatus][] = [
   ["parsing", "extracting"],
   ["parsing", "preflight_rejected"],
   ["mapping_review", "extracting"],
-  ["extracting", "fields_review"],
   ["extracting", "baselining"],
+  // Bản ghi cũ còn ở bước xác nhận (đã bỏ) ⇒ đi tiếp; FLF-460 đổi nhãn trước bản gốc ⇒ I-4 đọc lại mục đó
   ["fields_review", "baselining"],
-  // FLF-460: đổi nhãn sau import (trước bản gốc) ⇒ I-4 đọc lại mục đó
   ["fields_review", "extracting"],
   ["baselining", "checking"],
   // FLF-336: I-5 thấy thiếu mục ⇒ dừng; "Hoàn thiện" ⇒ chạy lại finalize

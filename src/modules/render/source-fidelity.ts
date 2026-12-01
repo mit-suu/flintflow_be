@@ -17,10 +17,11 @@
  */
 
 import { createHash } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 import { DocVersion } from "../doc-version/doc-version.model.js"
 import { IMPORTED_DOC_VERSIONS } from "../doc-version/versioning.js"
 import { TemplateMigration } from "../template-migration/template-migration.model.js"
-import { TemplateProfile } from "../import/template-profile.model.js"
+import { TemplateProfile, type RemovedBlock } from "../import/template-profile.model.js"
 import { isTemplateContent, isTemplateFile, type StructurePreview } from "../import/structure-preview.js"
 import { Project } from "../project/project.model.js"
 import { listSections } from "../spine/section-registry.js"
@@ -66,6 +67,26 @@ export interface FidelityAnchor {
   ref?: { kind: "migration"; id: string } | { kind: "flow2" } | null
 }
 
+/** Phần của một đoạn chữ hướng dẫn đã xoá mà bản in cần để giữ mục nguyên vẹn (xem `withoutRemovedBlocks`). */
+export type RemovedBlockRef = Pick<RemovedBlock, "container" | "custom_id" | "block" | "active">
+
+/**
+ * Hàm thuần: Spine mốc bỏ các đoạn hướng dẫn đã xoá khỏi mục riêng (`container = custom`). Người dùng xoá đoạn là thay đổi hệ thống chứ
+ * không sửa nội dung: file nền đã bỏ đoạn đó, nên mục phải vẫn "nguyên vẹn" so với mốc — nếu không, mục bị dựng lại từ Spine và mất
+ * phần định dạng nguyên văn. Khối của mốc tìm theo nội dung (khối đầu tiên giống hệt); không thấy ⇒ bỏ qua.
+ */
+export const withoutRemovedBlocks = (spine: Spine, removed: readonly RemovedBlockRef[] | null | undefined): Spine => {
+  const targets = (removed ?? []).filter((r) => r.active && r.container === "custom" && r.custom_id && r.block)
+  if (!targets.length) return spine
+  const sections = spine.custom_sections.map((c) => ({ ...c, blocks: [...c.blocks] }))
+  for (const r of targets) {
+    const section = sections.find((c) => c.id === r.custom_id)
+    const at = section ? section.blocks.findIndex((b) => isDeepStrictEqual(b, r.block)) : -1
+    if (section && at >= 0) section.blocks.splice(at, 1)
+  }
+  return { ...spine, custom_sections: sections }
+}
+
 interface ProjectFacts {
   start_kind?: string | null
   converted_from?: string | null
@@ -84,6 +105,8 @@ interface ProfileFacts {
   layout_confirmed_signature?: string | null
   /** Đã đổi mẫu: `source_file_ref` là file nền mới do FlintFlow dựng. */
   migrated_base_at?: Date | string | null
+  /** Đoạn hướng dẫn đã xoá (file nền hiện tại đã bỏ các đoạn `active`). */
+  removed_blocks?: readonly RemovedBlockRef[] | null
 }
 
 /** Hàm thuần: dự án có sẵn dùng file upload làm nền bản in. */
@@ -132,7 +155,7 @@ export const spineForLayoutCheck = async (projectId: string, profile: ProfileFac
 const loadFacts = async (projectId: string): Promise<[ProjectFacts | null, ProfileFacts | null]> => {
   const [project, profile] = await Promise.all([
     Project.findById(projectId, { start_kind: 1, converted_from: 1, template_intent: 1, mode: 1 }).lean(),
-    TemplateProfile.findOne({ projectId }, { source_file_ref: 1, target_structure: 1, structure_preview: 1, flow2_entry_at: 1, layout_confirmed_at: 1, layout_confirmed_signature: 1, migrated_base_at: 1 }).lean()
+    TemplateProfile.findOne({ projectId }, { source_file_ref: 1, target_structure: 1, structure_preview: 1, flow2_entry_at: 1, layout_confirmed_at: 1, layout_confirmed_signature: 1, migrated_base_at: 1, removed_blocks: 1 }).lean()
   ])
   return [project as ProjectFacts | null, profile as ProfileFacts | null]
 }
@@ -226,6 +249,8 @@ export interface SourceFidelityOptions {
   anchor?: FidelityAnchor | null
   /** Version đã lưu nhưng chưa có mốc: thời điểm tạo — để bỏ qua các lần đổi mẫu xảy ra sau đó. */
   versionCreatedAt?: Date
+  /** Đoạn hướng dẫn đã xoá chốt trong binding của version (bản in lại của version). Thiếu ⇒ không đoạn nào (version cũ). */
+  removed?: readonly RemovedBlockRef[] | null
 }
 
 /** Hàm thuần (tiêm `renderImported`) — tách riêng để test `importedSectionIds` không cần DB (FLF-468 lát A). */
@@ -234,7 +259,8 @@ export const fidelityFrom = async (
   renderImported: (spine: Spine) => Promise<RenderedDocument>,
   imported: Spine | null,
   anchorById: boolean,
-  rearrange: LayoutRearrange | null = null
+  rearrange: LayoutRearrange | null = null,
+  removed: readonly RemovedBlockRef[] | null = null
 ): Promise<SourceFidelity> => {
   const extra = rearrange ? { rearrange } : {}
   // Đang dựng chính bản 0.1 từ Spine vừa import ⇒ mọi mục nguyên vẹn, không mục nào có thể "đã xoá so với lúc import"
@@ -242,7 +268,7 @@ export const fidelityFrom = async (
     const ids = new Set(current.sections.map((s) => s.id))
     return { keepSource: ids, importedSectionIds: ids, ...extra }
   }
-  const importedDoc = await renderImported(imported)
+  const importedDoc = await renderImported(withoutRemovedBlocks(imported, removed))
   return { keepSource: pristineSectionIds(current, importedDoc, { anchorById }), importedSectionIds: new Set(importedDoc.sections.map((s) => s.id)), ...extra }
 }
 
@@ -263,11 +289,12 @@ export const sourceFidelityFor = async (
   const rearrange = rearrangeOf(project, profile, await spineForLayoutCheck(projectId, profile))
   if (opts.anchor) {
     if (!opts.anchor.source_based) return undefined
-    return fidelityFrom(current, renderImported, await anchorSpineOf(projectId, opts.anchor), opts.anchor.by_id, rearrange)
+    return fidelityFrom(current, renderImported, await anchorSpineOf(projectId, opts.anchor), opts.anchor.by_id, rearrange, opts.removed ?? null)
   }
   const legacy = !!opts.versionCreatedAt && (await migratedAfter(projectId, opts.versionCreatedAt))
   if (!sourceBasedFrom(project, legacy && profile ? { ...profile, migrated_base_at: null } : profile)) return undefined
   const migrated = legacy ? null : await migratedBaseOf(projectId)
   const imported = migrated?.spine ?? (await flow2EntrySpineOf(projectId)) ?? (await importedSpineOf(projectId))
-  return fidelityFrom(current, renderImported, imported, !!migrated, rearrange)
+  // Version cũ chưa có mốc (`versionCreatedAt`) có trước mọi lần xoá đoạn hướng dẫn gần đây ⇒ không áp; bản làm việc theo profile hiện tại
+  return fidelityFrom(current, renderImported, imported, !!migrated, rearrange, opts.versionCreatedAt ? null : (profile?.removed_blocks ?? null))
 }
