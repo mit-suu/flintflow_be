@@ -366,6 +366,39 @@ router.get("/:projectId/documents/:docId/text", authMiddleware, requireRole("lea
 
 /**
  * @swagger
+ * /api/v1/projects/{projectId}/documents/{docId}/kind:
+ *   patch:
+ *     summary: Đổi loại tài liệu đính kèm (tài liệu tham khảo / Phản hồi)
+ *     description: FLF-509 (BF §3.6) — tài liệu Phản hồi (UAT, ticket hỗ trợ, review) khi rút yêu cầu có thêm kết luận viết sai / còn thiếu / mục tiêu chưa đạt.
+ *     tags: [Projects]
+ *     security:
+ *       - BearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: projectId
+ *         required: true
+ *         schema: { type: string }
+ *       - in: path
+ *         name: docId
+ *         required: true
+ *         schema: { type: string }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               kind: { type: string, enum: [reference, feedback] }
+ *     responses:
+ *       200: { description: Đã đổi loại }
+ *       400: { description: DOCUMENT_KIND_INVALID }
+ *       404: { description: Không tìm thấy tài liệu }
+ */
+router.patch("/:projectId/documents/:docId/kind", authMiddleware, requireRole("lead", "analyst"), projectDocumentController.setDocumentKind)
+
+/**
+ * @swagger
  * /api/v1/projects/{projectId}/documents/{docId}/download:
  *   get:
  *     summary: Tải file gốc của tài liệu tham khảo (FLF-443)
