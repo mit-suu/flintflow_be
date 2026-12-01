@@ -27,7 +27,7 @@ import { ImportedDocument } from "../../../src/modules/import/imported-document.
 import { TemplateProfile } from "../../../src/modules/import/template-profile.model.js"
 import { DocVersion } from "../../../src/modules/doc-version/doc-version.model.js"
 import * as spineRepository from "../../../src/modules/spine/spine.repository.js"
-import { originalDiagramHash } from "../../../src/modules/spine/original-diagram.js"
+import { originalDiagramHash, scopeOf } from "../../../src/modules/spine/original-diagram.js"
 import { getDocument } from "../../../src/modules/render/assemble.service.js"
 import { buildPlaceholderPng } from "../../../src/modules/render/diagram-placeholder.js"
 import { clearImportMediaCache } from "../../../src/modules/render/import-media.js"
@@ -188,7 +188,14 @@ describe("FLF-360 - job nền đọc lại ảnh sau bản 0.1", () => {
     expect(spine.use_cases.find((u) => u.id === "UC-02")?.actor_ids).toContain(guest!.id)
     expect(spine.flags.filter((f) => f.rule_id === "import_image_unread" && f.resolved_at === null)).toEqual([])
     const image = spine.custom_sections.flatMap((c) => c.blocks).find((b) => b.kind === "image" && b.image_ref === "word/media/image1.png")!
-    expect(image.diagram).toEqual({ kind: "usecase", source_hash: originalDiagramHash(spine, "usecase") })
+    // FLF-511: đọc lại ảnh cũng ghi danh sách phần tử, vai và chú thích; hash theo phần tử của chính hình đó
+    expect(image.diagram).toEqual({
+      kind: "usecase",
+      role: "usecase",
+      caption: "Figure 1 USECASE-IMG",
+      members: expect.arrayContaining(["UC-02"]),
+      source_hash: originalDiagramHash(spine, "usecase", null, scopeOf(image.diagram!))
+    })
     expect((await draftOf(importId)).diagram_images.map((i) => i.kind)).toEqual(["usecase"])
     // Không version mới; lô ghi `by: import`
     expect(await DocVersion.countDocuments({ projectId })).toBe(versions)
