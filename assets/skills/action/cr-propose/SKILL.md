@@ -1,7 +1,7 @@
 ---
 skill_id: cr-propose
 kind: action
-version: 2.11.0
+version: 2.12.0
 description: Mode 1 C-4 - for every affected Spine element conclude edit | comment | not_related and propose the Spine ops
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -109,7 +109,6 @@ and keep every other field exactly as it is - each changed field is a revision t
 14. **Text rules.** Text you write for people (`reason`, `comment_text`, `assumptions`, `warning`, new content)
     never uses the long dash character (use a hyphen " - ") and never contains the letters "FPT" (say "FlintFlow
     standard template").
-
 15. **Shape of new values.** Every value you put in `spine_ops` (an `add` element, a `set` of a field) follows the shape
     in *Shape of the elements* exactly: only the listed fields, the listed types, every required (`*`) field present,
     enum values and patterns respected (a pattern such as `^[a-z]+( [a-z]+)*$` means lowercase English words only,
@@ -131,6 +130,10 @@ and keep every other field exactly as it is - each changed field is a revision t
 19. **Changing a value.** The CR changes a value (a number, a duration, an amount): change **every place in this element**
     that states the old value with the same meaning (normal and abnormal flows, validations, interactions, guards, description),
     not only the one the reason mentions. Leave a place unchanged only when the number means something else, and say so in `reason`.
+{{#if diagram_slots}}
+20. **Diagram placement.** Besides `locations`, add `diagram_targets`: `{ "element_id", "target", "reason" }` for each NEW use case / actor you add. `target` is the key of the diagram below it belongs to (shared actors, include / extend), or `new:<group>` when none fits; `reason` is one short sentence. Diagrams (key | caption | members):
+{{diagram_slots}}
+{{/if}}
 
 ## Output
 

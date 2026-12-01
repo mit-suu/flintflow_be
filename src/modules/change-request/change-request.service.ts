@@ -183,6 +183,8 @@ export const toDetail = async (cr: IChangeRequest): Promise<ChangeRequestDetail>
         warning: l.warning ? { text: l.warning.text, reason: l.warning.reason } : null,
         kept_intent: l.kept_intent ?? false,
         kept_violations: [...(l.kept_violations ?? [])],
+        diagram_targets: (l.diagram_targets ?? []).map((t) => ({ element_id: t.element_id, target: t.target, reason: t.reason ?? "" })),
+        diagram_slots: (l.diagram_slots ?? []).map((s) => ({ slot: s.slot, is_new: !!s.is_new })),
         // Đề xuất cũ lưu `new_text = null` (chạy khô từng hỏng) ⇒ tính lại chữ "sau" từ op để người dùng thấy sẽ đổi gì
         display: locationDisplay(
           spine,
