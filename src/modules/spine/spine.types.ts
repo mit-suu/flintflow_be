@@ -466,7 +466,18 @@ export interface OriginalDiagram {
   /** FLF-390: chủ của sơ đồ gắn một phần tử — id function (`sequence`), id use case (`activity`); loại khác không có. */
   owner_id?: string | null
   source_hash: string
+  /**
+   * FLF-511: id use case và actor mà hình này thể hiện (hình gốc là một **chỗ** riêng). Có ⇒ `source_hash` chỉ tính trên
+   * dữ liệu của các phần tử này; không có (hình import trước FLF-511) ⇒ hash theo cả loại như §4.13.
+   */
+  members?: string[]
+  /** FLF-511: hình use case thường hay hình phân cấp tác nhân (cả hai cùng `kind = usecase`). Không có ⇒ suy theo chú thích. */
+  role?: OriginalDiagramRole
+  /** FLF-511: chú thích gần ảnh, nguyên văn như trong file. */
+  caption?: string
 }
+
+export type OriginalDiagramRole = "usecase" | "actor_hierarchy"
 
 /**
  * Mục riêng của template người dùng (mode 1 v2, FLF-182): heading không khớp section FPT nào, hoặc phần văn xuôi
