@@ -1,7 +1,8 @@
 /**
  * Giữ index embedding (`spine_embeddings`) khớp Spine hiện tại của project: chỉ embed phần tử đổi `text_hash`, xoá dòng
  * của phần tử đã bị xoá, nâng `spine_version` cho dòng không đổi. Gọi sau finalize import (baseline v0) và sau khi C-7
- * ghi CR (`scheduleEmbeddingSync`); backfill bằng `src/scripts/migrate-spine-embeddings.ts`.
+ * ghi CR (`scheduleEmbeddingSync`), và ngay trước lượt rút yêu cầu từ tài liệu (`syncEmbeddingsForLookup`, cả trước
+ * baseline); backfill bằng `src/scripts/migrate-spine-embeddings.ts`.
  *
  * **Không bao giờ chặn hay làm hỏng luồng chính** — chạy nền (fire-and-forget), không await trong request:
  *   - embed vài trăm phần tử mất vài giây gọi mạng; finalize / duyệt CR đã dài, không cộng thêm độ trễ đó;
@@ -88,4 +89,32 @@ export const scheduleEmbeddingSync = (projectId: string): void => {
   enqueueJob(embeddingSyncJob, { projectId }, { key: syncKey(projectId), keepLastIfActive: true }).catch((err: unknown) =>
     console.warn(`[embedding] không đưa được lượt đồng bộ vào hàng đợi (project ${projectId}): ${err instanceof Error ? err.message : String(err)}`)
   )
+}
+
+/** Thời gian tối đa chờ index khớp Spine trước một lượt tra theo nghĩa (lần đầu embed vài trăm phần tử mất vài giây). */
+export const EMBEDDING_LOOKUP_WAIT_MS = 20_000
+
+/**
+ * Đưa index về khớp Spine hiện tại rồi mới tra theo nghĩa — dùng khi Spine có thể đã đổi mà chưa ai đồng bộ (trước baseline,
+ * step và chat ghi Spine không gọi `scheduleEmbeddingSync`). Đi qua cùng queue `embedding` nên vẫn một lượt mỗi project;
+ * chỉ embed phần tử đổi chữ nên lần sau gần như tức thì. Chờ tối đa `timeoutMs`; hết giờ / lỗi ⇒ trả về, người gọi tra trên
+ * index đang có (có thể rỗng ⇒ chỉ nhắc tên + từ khoá). Không bao giờ ném.
+ */
+export const syncEmbeddingsForLookup = async (projectId: string, timeoutMs = EMBEDDING_LOOKUP_WAIT_MS): Promise<void> => {
+  if (!embeddingAvailable()) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await enqueueJob(embeddingSyncJob, { projectId }, { key: syncKey(projectId), keepLastIfActive: true })
+    const timedOut = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), timeoutMs)
+      timer.unref?.()
+    })
+    if ((await Promise.race([pendingEmbeddingSync(projectId), timedOut])) === "timeout") {
+      console.warn(`[embedding] đồng bộ index chưa xong sau ${timeoutMs} ms (project ${projectId}) - tra trên index đang có`)
+    }
+  } catch (err) {
+    console.warn(`[embedding] không đồng bộ được index trước khi tra (project ${projectId}): ${err instanceof Error ? err.message : String(err)}`)
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
 }
