@@ -272,6 +272,8 @@ export const extractionItemSchema = z.object({
   sides: z.array(extractionSourcedDto.extend({ speaker: z.string().nullable() })),
   /** FLF-449: chỉ mục `inferred`. */
   inference: extractionInferenceSchema.nullable(),
+  /** FLF-509 (BF §3.6): chỉ với tài liệu Phản hồi — kết luận + KPI của SRS chưa đạt (đúng chữ, hoặc null). */
+  feedback: z.object({ verdict: z.enum(["wrong", "missing", "goal_unmet"]), kpi: z.string().nullable() }).nullable(),
   question: z.string().nullable(),
   suggested_answers: z.array(z.string()),
   include: z.boolean().nullable(),

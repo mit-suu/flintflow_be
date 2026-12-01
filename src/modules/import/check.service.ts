@@ -67,11 +67,14 @@ type ScopedArray = "use_cases" | "functions" | "nfrs" | "business_rules"
 export type ProjectionScope = (array: ScopedArray, id: string) => boolean
 
 /** Phép chiếu gọn của Spine cho model (không nạp toàn Spine — coding-rules §3.6). */
-export const semanticProjection = (spine: Spine, keep: ProjectionScope = () => true): string => {
+export const semanticProjection = (spine: Spine, keep: ProjectionScope = () => true, withGoals = false): string => {
   const pick = <T extends { id: string }>(array: ScopedArray, arr: T[], keys: (keyof T)[]) =>
     arr.filter((x) => keep(array, x.id)).map((x) => Object.fromEntries(keys.map((k) => [k, x[k]])))
+  // FLF-509: hai phân tích mục tiêu / KPI cần thấy mọi mục tiêu ở mọi lô (mục tiêu chỉ nằm trong lô của mục Tổng quan)
+  const goals = withGoals ? { goals: (spine.project.goals ?? []).filter((g) => g.trim()) } : {}
   return truncate(
     JSON.stringify({
+      ...goals,
       actors: spine.actors.map((a) => ({ id: a.id, name: a.name })),
       use_cases: pick("use_cases", spine.use_cases, ["id", "name", "actor_ids"]),
       functions: pick("functions", spine.functions, ["id", "name", "feature_id", "normal", "abnormal"]),
@@ -274,7 +277,9 @@ export const findingOps = (spine: Spine, findings: readonly Finding[], rule: str
   const ops: Op[] = []
   for (const f of findings) {
     const parent = isContentSlot(f.section_id) ? (slotParents(f.section_id).find((p) => sections.has(p)) ?? slotHome(f.section_id, sections)) : undefined
-    const section = sections.has(f.section_id) ? f.section_id : (parent ?? "fixed:I")
+    // FLF-509: cờ mục tiêu thiếu KPI mà model trỏ section lạ ⇒ về mục Tổng quan (nơi in mục tiêu), không về "Mục khác"
+    const fallback = f.rule === "goal_no_kpi" && sections.has("fixed:1") ? "fixed:1" : "fixed:I"
+    const section = sections.has(f.section_id) ? f.section_id : (parent ?? fallback)
     // Không in mã luật thô (`[ambiguity]`) cho người đọc — luật AI biết tên thì thành nhãn tiếng Việt đứng đầu
     const label = aiFindingLabel(f.rule)
     const text = humanizeText(f.message)
@@ -419,7 +424,7 @@ const runSemanticCheck = async (
     return withMeteredAi<FindingsOutput>({ projectId, userId, stepId: batch.step_id }, ActionType.IMPORT_SEMANTIC_CHECK, {
       section_ids: batch.section_ids.join(", "),
       // Không có anchor (dữ liệu trước FLF-171) ⇒ không biết phần tử thuộc lô nào: gửi đủ như trước, vẫn có trần ký tự
-      projection: semanticProjection(spine, anchors.length ? scope.scopeOf(batch) : undefined),
+      projection: semanticProjection(spine, anchors.length ? scope.scopeOf(batch) : undefined, hasGoals),
       blocks: batch.lines,
       glossary,
       // FLF-454: phân tích "tính năng không phục vụ mục tiêu" / "mục tiêu thiếu KPI" chỉ khi tài liệu có mục tiêu

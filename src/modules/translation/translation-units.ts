@@ -212,8 +212,16 @@ const unitOf = (ref: UnitRef, raw: unknown): TranslationUnit[] => {
   return value === null ? [] : [{ key: keyOf(ref), ref, value }]
 }
 
-const projectUnits = (project: unknown): TranslationUnit[] =>
-  PROJECT_UNIT_FIELDS.flatMap((field) => unitOf({ group: "project", id: null, field }, fieldValue(project, field)))
+/** FLF-509: câu KPI của mục tiêu dịch thành một đơn vị (mảng theo thứ tự `goal_kpis`); field mục tiêu nối lại lúc render. */
+export const GOAL_KPI_UNIT_FIELD = "goal_kpis.statement"
+
+const goalKpiStatements = (project: unknown): unknown =>
+  isRow(project) && Array.isArray(project.goal_kpis) ? project.goal_kpis.map((k) => (isRow(k) ? k.statement : undefined)) : undefined
+
+const projectUnits = (project: unknown): TranslationUnit[] => [
+  ...PROJECT_UNIT_FIELDS.flatMap((field) => unitOf({ group: "project", id: null, field }, fieldValue(project, field))),
+  ...unitOf({ group: "project", id: null, field: GOAL_KPI_UNIT_FIELD }, goalKpiStatements(project))
+]
 
 /** `id` chuỗi không rỗng của một phần tử; không có ⇒ `undefined`. */
 const idOf = (row: Row): string | undefined => (typeof row.id === "string" && row.id ? row.id : undefined)
