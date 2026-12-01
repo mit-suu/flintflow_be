@@ -11,12 +11,12 @@ import { renderKind } from "../diagram/renderers/index.js"
 import { stripRecord } from "../import/check.service.js"
 import { Mode1Error } from "../import/mode1.errors.js"
 import { loadImportImage } from "../render/import-media.js"
-import { originalDiagramOf } from "../spine/original-diagram.js"
+import { OWNER_KIND_ORIGINAL_SLOT, originalDiagramOf, originalSlots } from "../spine/original-diagram.js"
 import * as spineRepository from "../spine/spine.repository.js"
-import type { CustomSection, OriginalDiagramKind } from "../spine/spine.types.js"
+import type { CustomBlock, CustomSection, OriginalDiagramKind, Spine } from "../spine/spine.types.js"
 import { ChangeLocation } from "./change-location.model.js"
 import type { IChangeRequest } from "./change-request.model.js"
-import { isDiagramLocation, spineAfterCr } from "./diagram-location.js"
+import { isDiagramLocation, spineAfterAllLocations, spineAfterCr } from "./diagram-location.js"
 import { elementValue } from "./spine-location.js"
 
 export const DIAGRAM_PREVIEW_FAILED = "DIAGRAM_PREVIEW_FAILED"
@@ -35,6 +35,28 @@ export interface DiagramPreviewDeps extends DiagramServiceDeps {
   loadOriginalImage: (projectId: string, part: string) => Promise<LlmImage | null>
 }
 
+/**
+ * FLF-511: khối của MỘT chỗ theo khoá `slot` (`<custom_id>:<thứ tự>`) trong phần nối `custom`; không có `slot` ⇒ khối đầu tiên
+ * khớp (loại, chủ) giữ ảnh gốc như §4.13. Hàm thuần.
+ */
+export const findPreviewBlock = (spine: Pick<Spine, "custom_sections">, custom: CustomSection, kind: OriginalDiagramKind, ownerId: string | null, slot?: string): CustomBlock | undefined => {
+  if (slot) {
+    const found = originalSlots({ custom_sections: spine.custom_sections.filter((c) => c.id === custom.id) }, kind).find((s) => s.key === slot)
+    return found ? custom.blocks[found.blockIndex] : undefined
+  }
+  return custom.blocks.find((b) => {
+    const d = originalDiagramOf(b)
+    return !!d && d.kind === kind && (d.owner_id ?? null) === ownerId
+  })
+}
+
+/**
+ * FLF-511: phần của đúng chỗ `slot` trong kết quả renderer (phần mang `owner_kind = original_slot`, `owner_id = slot`, theo
+ * thứ tự của chỗ). Không có `slot` ⇒ mọi phần như cũ.
+ */
+export const partsOfSlot = <T extends { owner_kind?: string | null; owner_id?: string | null }>(rendered: readonly T[], slot?: string): T[] =>
+  slot ? rendered.filter((d) => d.owner_kind === OWNER_KIND_ORIGINAL_SLOT && d.owner_id === slot) : [...rendered]
+
 const previewDeps = (): DiagramPreviewDeps => ({ ...defaultDeps(), loadOriginalImage: loadImportImage })
 
 /**
@@ -46,7 +68,7 @@ export const diagramPreview = async (
   locationId: string,
   kind: OriginalDiagramKind,
   ownerId: string | null,
-  options: { part?: number; variant?: DiagramPreviewVariant } = {},
+  options: { part?: number; variant?: DiagramPreviewVariant; slot?: string } = {},
   deps: DiagramPreviewDeps = previewDeps()
 ): Promise<DiagramPreview> => {
   const projectId = String(cr.projectId)
@@ -56,19 +78,20 @@ export const diagramPreview = async (
   const locations = await ChangeLocation.find({ projectId: cr.projectId, cr_id: cr.cr_id })
   const loc = locations.find((l) => l.location_id === locationId)
   const custom = loc && isDiagramLocation(loc) ? (elementValue(spine, loc.path) as CustomSection | undefined) : undefined
-  const block = custom?.blocks.find((b) => {
-    const d = originalDiagramOf(b)
-    return !!d && d.kind === kind && (d.owner_id ?? null) === ownerId
-  })
-  if (!block) throw new Mode1Error("CR_LOCATION_NOT_FOUND", "Chỗ này không giữ hình gốc loại sơ đồ đó")
+  const block = custom ? findPreviewBlock(spine, custom, kind, ownerId, options.slot) : undefined
+  // Chỗ mới chèn (hoặc chỗ chỉ còn là giữ chỗ) chưa có trong Spine hiện tại: chỉ xem được hình sau CR
+  const slotInAfter = options.slot && options.variant !== "original" && custom ? originalSlots(spineAfterAllLocations(spine, locations), kind).some((s) => s.key === options.slot && s.customId === custom.id) : false
+  if (!block && !slotInAfter) throw new Mode1Error("CR_LOCATION_NOT_FOUND", "Chỗ này không giữ hình gốc loại sơ đồ đó")
 
   if (options.variant === "original") {
-    const image = block.image_ref ? await deps.loadOriginalImage(projectId, block.image_ref) : null
+    const image = block?.image_ref ? await deps.loadOriginalImage(projectId, block.image_ref) : null
     if (!image) throw new ApiError(404, "Không đọc được ảnh gốc của tài liệu", DIAGRAM_PREVIEW_FAILED)
     return { image: Buffer.from(image.data, "base64"), mime: image.mime === "image/jpeg" ? "image/jpeg" : "image/png", parts: 1 }
   }
 
-  const rendered = renderKind(spineAfterCr(spine, locations), kind, ownerId, await deps.renderContext(projectId))
+  // Có `slot`: áp cả đề xuất của vị trí sơ đồ (khối giữ chỗ / chỗ mới) rồi lấy đúng phần của chỗ đó
+  const after = options.slot ? spineAfterAllLocations(spine, locations) : spineAfterCr(spine, locations)
+  const rendered = partsOfSlot(renderKind(after, kind, ownerId, await deps.renderContext(projectId)), options.slot)
   const chosen = rendered[options.part ?? 0]
   if (!chosen) throw new ApiError(404, "Sơ đồ này không có dữ liệu để vẽ sau change request", DIAGRAM_PREVIEW_FAILED)
   const compiled = chosen.format === "svg" ? await compileSvg(chosen, deps) : await compileWithFix(kind, chosen.source, deps)
