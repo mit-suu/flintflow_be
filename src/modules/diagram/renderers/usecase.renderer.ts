@@ -28,6 +28,7 @@
 import { checkScene } from "../../../shared/diagram/svg-geometry.js"
 import type { Scene } from "../../../shared/diagram/svg-scene.js"
 import { actorParents, ancestorsOf } from "../../spine/actor-generalization.js"
+import { OWNER_KIND_ORIGINAL_SLOT, originalSlots } from "../../spine/original-diagram.js"
 import type { ActorKind, Spine, UseCase } from "../../spine/spine.types.js"
 import { systemName } from "../../spine/system-name.js"
 import type { RenderedPart, Renderer } from "./common.js"
@@ -306,9 +307,13 @@ const associationsOf = (useCases: readonly UseCase[], relations: readonly Relati
 /** Hình có đạt bố cục không (`checkScene` sạch)? Không đạt ⇒ `partsOfGroup` tách đôi (luật 9: không đạt thì tách hình). */
 type Fits = (part: UseCasePart) => boolean
 
-const partsOfGroup = (group: UseCaseGroup, kinds: ActorKinds, fits: Fits, parents: ReadonlyMap<string, string> = new Map()): UseCasePart[] => {
+/** FLF-511: nhóm của một chỗ hình gốc không có trần số use case — chỉ tách khi bố cục không đạt (`fits`). */
+const NO_CAP = Number.MAX_SAFE_INTEGER
+
+const partsOfGroup = (group: UseCaseGroup, kinds: ActorKinds, fits: Fits, parents: ReadonlyMap<string, string> = new Map(), uncapped = false): UseCasePart[] => {
   const known = new Map(group.useCases.map((u) => [u.id, u]))
-  const chains = relationChains(group.useCases).flatMap((c) => splitChain(c, group.key.startsWith("~") ? MAX_UPLOAD_USE_CASES_PER_DIAGRAM : MAX_USE_CASES_PER_DIAGRAM))
+  const capOf = uncapped ? NO_CAP : group.key.startsWith("~") ? MAX_UPLOAD_USE_CASES_PER_DIAGRAM : MAX_USE_CASES_PER_DIAGRAM
+  const chains = relationChains(group.useCases).flatMap((c) => splitChain(c, capOf))
   // Mỗi lớp là một hình: các chuỗi trong lớp không chung use case (use case xuất hiện một lần trên một hình)
   const layers: RelationChain[][] = []
   for (const chain of chains) {
@@ -338,7 +343,7 @@ const partsOfGroup = (group: UseCaseGroup, kinds: ActorKinds, fits: Fits, parent
     const total = blocks.reduce((n, c) => n + c.nodes.length, 0)
     // Quá trần ⇒ chia đều, không cắt giữa chuỗi quan hệ. Hình của tài liệu upload theo trần riêng (P10: 30, TechMart 11/11:
     // 21 use case từng bị cắt làm hai theo trần 20); vẫn tách thêm khi bố cục thật sự không vừa (`refine`)
-    const cap = group.key.startsWith("~") ? MAX_UPLOAD_USE_CASES_PER_DIAGRAM : MAX_USE_CASES_PER_DIAGRAM
+    const cap = capOf
     const target = Math.ceil(total / Math.ceil(Math.max(1, total) / cap))
     let current: RelationChain[] = []
     let size = 0
@@ -383,7 +388,16 @@ export const partitionUseCases = (spine: Spine, labels: DiagramLabels = DIAGRAM_
 
 // ─── renderer ──────────────────────────────────────────────────────
 
-const meta = (section: string): Pick<RenderedPart, "kind" | "section" | "owner_kind" | "owner_id"> => ({ kind: "usecase", section, owner_kind: null, owner_id: null })
+/** FLF-511: `ownerId` có ⇒ phần thuộc một chỗ hình gốc (`owner_kind = original_slot`); không ⇒ như cũ. */
+const meta = (section: string, ownerId: string | null = null): Pick<RenderedPart, "kind" | "section" | "owner_kind" | "owner_id"> => ({
+  kind: "usecase",
+  section,
+  owner_kind: ownerId === null ? null : OWNER_KIND_ORIGINAL_SLOT,
+  owner_id: ownerId
+})
+
+/** Chủ của các phần use case nằm ngoài `members` của mọi chỗ. */
+export const ORPHAN_SLOT_OWNER = "orphan"
 
 export const renderUseCase: Renderer = (source, _ownerId, labels = DIAGRAM_LABELS.en) => {
   // FLF-375: luật actor `User` cho use case đăng nhập dùng chung áp lúc vẽ, không đổi dữ liệu của file (drawn-user.ts)
@@ -435,6 +449,42 @@ export const renderUseCase: Renderer = (source, _ownerId, labels = DIAGRAM_LABEL
     return scene
   }
   const fits: Fits = (part) => checkScene(sceneOf(part), { allowBends: false }).length === 0
+
+  // FLF-511: file có chỗ hình gốc mang `members` ⇒ mỗi chỗ một hình, theo đúng cách file chia (không dùng quy tắc cố định)
+  const slots = originalSlots(spine).filter((slot) => slot.members !== null)
+  if (slots.length > 0) {
+    const out: RenderedPart[] = []
+    const kinds: ActorKinds = new Map(spine.actors.map((a) => [a.id, a.kind]))
+    const covered = new Set<string>()
+    const drawGroup = (group: UseCaseGroup, caption: string, ownerId: string): void => {
+      for (const part of partsOfGroup(group, kinds, fits, parents, true)) {
+        const title = caption ? part.name : labels.useCasesTitle(part.name)
+        out.push({ ...svgPart(sceneOf(part), { allowBends: false }, meta(USE_CASE_SECTION, ownerId), title), members: part.useCases.map((u) => u.id).sort(compareIds) })
+      }
+    }
+    for (const slot of slots) {
+      const members = new Set(slot.members)
+      if (slot.role === "actor_hierarchy") {
+        const humans = byId(spine.actors.filter((a) => members.has(a.id) && a.kind === "human")).map((a) => ({ id: a.id, name: clean(a.name), abstract: abstract.has(a.id) }))
+        if (humans.length === 0) continue
+        const own = new Map([...parents].filter(([child, parent]) => members.has(child) && members.has(parent)))
+        out.push(svgPart(layoutActorHierarchy(humans, own), { allowBends: false }, meta(ACTOR_HIERARCHY_SECTION, slot.key), slot.caption || labels.actorHierarchyTitle))
+        continue
+      }
+      const useCases = byId(spine.use_cases.filter((u) => members.has(u.id)))
+      useCases.forEach((u) => covered.add(u.id))
+      if (useCases.length > 0) drawGroup({ key: `slot:${slot.key}`, name: slot.caption || system, useCases }, slot.caption, slot.key)
+    }
+    // Use case chưa thuộc chỗ nào (CR thêm mà chưa gán hình): vẽ bổ sung ở cuối, render tài liệu in sau chỗ use case cuối cùng
+    const orphans = byId(spine.use_cases.filter((u) => !covered.has(u.id)))
+    if (orphans.length > 0) drawGroup({ key: `slot:${ORPHAN_SLOT_OWNER}`, name: labels.otherGroup, useCases: orphans }, "", ORPHAN_SLOT_OWNER)
+    // File không có chỗ phân cấp nào mà actor vẫn có `parent_id` ⇒ vẫn một hình phân cấp ở cuối như đường cũ (không chủ)
+    if (parents.size > 0 && !originalSlots(spine).some((s) => s.role === "actor_hierarchy")) {
+      const humans = byId(spine.actors.filter((a) => a.kind === "human")).map((a) => ({ id: a.id, name: clean(a.name), abstract: abstract.has(a.id) }))
+      out.push(svgPart(layoutActorHierarchy(humans, parents), { allowBends: false }, meta(ACTOR_HIERARCHY_SECTION), labels.actorHierarchyTitle))
+    }
+    return out
+  }
 
   const out: RenderedPart[] = partitionUseCases(spine, labels, fits).map((part) =>
     ({ ...svgPart(sceneOf(part), { allowBends: false }, meta(USE_CASE_SECTION), labels.useCasesTitle(part.name)), members: part.useCases.map((u) => u.id).sort(compareIds) })
