@@ -27,9 +27,9 @@ import { assemble } from "../render/assemble.service.js"
 import { Project } from "../project/project.model.js"
 import { stripRecord } from "./check.service.js"
 import { ExtractionDraft, type IExtractionDraft } from "./extraction-draft.model.js"
-import { applyRereadToDraft, loadContentInputs, readDiagramImage, rereadContextOf, unavailableImagesOf, type DiagramRead } from "./extract.service.js"
+import { applyRereadToDraft, captionOf, loadContentInputs, readDiagramImage, rereadContextOf, unavailableImagesOf, type DiagramRead } from "./extract.service.js"
 import { IdAllocator, idKey, nameKey, type EntityItem } from "./extracted-entities.js"
-import { refreshSegmentHashes } from "./finalize.service.js"
+import { diagramExtras, refreshSegmentHashes } from "./finalize.service.js"
 import { ImportedDocument } from "./imported-document.model.js"
 import { IMPORT_IMAGE_RULE } from "./mode1-rule-profile.js"
 import { buildImportOps } from "./spine-builder.js"
@@ -125,7 +125,7 @@ export const rereadOps = (spine: Spine, items: readonly EntityItem[], opts: { la
 export const imageRereadOps = (
   spine: Spine,
   read: Extract<DiagramRead, { status: "read" }>,
-  image: { block_id: string; image_ref: string },
+  image: { block_id: string; image_ref: string; caption?: string },
   now: string,
   opts: { language?: string } = {}
 ): Op[] => {
@@ -138,7 +138,7 @@ export const imageRereadOps = (
     ops.push({
       op: "set",
       path: `custom_sections[id=${owner.id}].blocks[image_ref=${image.image_ref}].diagram`,
-      value: originalDiagramValue(planned, read.kind, fnOwner),
+      value: originalDiagramValue(planned, read.kind, fnOwner, isOriginalDiagramKind(read.kind) ? diagramExtras(planned, read.kind, read.members ?? [], image.caption) : {}),
       reason: "Đọc lại ảnh sơ đồ: giữ hình gốc, ẩn sơ đồ FlintFlow cùng loại"
     })
   }
@@ -165,7 +165,7 @@ const isConflict = (err: unknown): boolean => (err as { code?: unknown } | null)
 const writeImage = async (
   projectId: string,
   read: Extract<DiagramRead, { status: "read" }>,
-  image: { block_id: string; image_ref: string },
+  image: { block_id: string; image_ref: string; caption?: string },
   opts: { language?: string } = {}
 ): Promise<string[] | null> => {
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -230,7 +230,7 @@ export const runImageReread = async ({ projectId, userId, importId }: Omit<Rerea
     }
     if (r.status === "read") {
       // FLF-476: tên nhóm dự phòng ("General" / "Chức năng khác") theo ngôn ngữ profile dự án
-      const paths = await writeImage(projectId, r, { block_id, image_ref: img.image_ref }, { language: inputs.profile.language })
+      const paths = await writeImage(projectId, r, { block_id, image_ref: img.image_ref, caption: captionOf(img, inputs.blocks.filter((x) => x.section_id === img.section_id)) }, { language: inputs.profile.language })
       if (paths === null) {
         outcome = "retry"
         continue

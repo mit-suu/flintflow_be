@@ -31,7 +31,7 @@ const qlhs = (): Spine => {
 }
 
 describe("withDrawnUser", () => {
-  it("mọi use case có ≥ 2 actor người (không chỉ đăng nhập) ⇒ nối User, các actor đó kế thừa User; Spine gốc không đổi", () => {
+  it("use case có đủ MỌI vai trò (không chỉ đăng nhập) ⇒ nối User, các actor đó kế thừa User; use case chỉ một số vai trò ⇒ nối riêng từng actor; Spine gốc không đổi", () => {
     const source = qlhs()
     const before = structuredClone(source)
     const drawn = withDrawnUser(source)
@@ -40,13 +40,51 @@ describe("withDrawnUser", () => {
     expect(drawn.actors.filter((a) => a.parent_id === DRAWN_USER_ID).map((a) => a.name)).toEqual(["Quản trị viên", "Giáo vụ", "GV chủ nhiệm", "Học sinh / Phụ huynh"])
     const ids = (id: string) => drawn.use_cases.find((u) => u.id === id)?.actor_ids
     expect(ids("UC-01")).toEqual([DRAWN_USER_ID])
-    expect(ids("UC-02")).toEqual([DRAWN_USER_ID])
+    // FLF-511: UC-02 chỉ do 3 trong 4 vai trò làm (không có Học sinh) ⇒ không gộp thành User, nối riêng từng actor
+    expect(ids("UC-02")).toEqual(["A01", "A02", "A03"])
     // Một actor người + actor hệ thống ⇒ giữ nguyên; một actor ⇒ giữ nguyên
     expect(ids("UC-07")).toEqual(["A03", "A05"])
     expect(ids("UC-08")).toEqual(["A04"])
-    // Không use case nào trên hình còn ≥ 2 actor người
-    const humanIds = new Set(drawn.actors.filter((a) => a.kind === "human").map((a) => a.id))
-    expect(drawn.use_cases.every((u) => u.actor_ids.filter((id) => humanIds.has(id)).length <= 1)).toBe(true)
+  })
+
+  it("FLF-511: User có sẵn trong file, Export Grade Sheet chỉ Lecturer + Academic Office ⇒ KHÔNG gộp thành User (Student không export được)", () => {
+    const s = createEmptySpine({ name: "FAP" })
+    s.custom_sections.push({ id: "CS01", heading: "", level: 2, source: "import", blocks: [] } as never)
+    s.actors.push(
+      human("A08", "User") as never,
+      human("A01", "Lecturer", "A08") as never,
+      human("A02", "Student", "A08") as never,
+      human("A03", "Academic Management Office", "A08") as never
+    )
+    s.use_cases.push(
+      uc("UC19", "Export Grade Sheet", ["A01", "A03"]) as never,
+      uc("UC04", "View Grades", ["A02", "A01"]) as never,
+      uc("UC10", "Log In", ["A01", "A02", "A03"]) as never,
+      uc("UC28", "Request Grade Review", ["A02", "A01", "A03"]) as never
+    )
+    const drawn = withDrawnUser(s)
+    const ids = (id: string) => drawn.use_cases.find((u) => u.id === id)?.actor_ids
+    expect(ids("UC19")).toEqual(["A01", "A03"])
+    expect(ids("UC04")).toEqual(["A02", "A01"])
+    // đủ cả ba vai trò ⇒ User (nghĩa đúng: mọi vai trò)
+    expect(ids("UC10")).toEqual(["A08"])
+    expect(ids("UC28")).toEqual(["A08"])
+  })
+
+  it("FLF-511: hình vẽ ra cho Export Grade Sheet chỉ nối Lecturer và Academic Office, không nối User", () => {
+    const s = createEmptySpine({ name: "FAP" })
+    s.custom_sections.push({ id: "CS01", heading: "", level: 2, source: "import", blocks: [] } as never)
+    s.actors.push(human("A08", "User") as never, human("A01", "Lecturer", "A08") as never, human("A02", "Student", "A08") as never, human("A03", "Academic Management Office", "A08") as never)
+    s.use_cases.push(uc("UC19", "Export Grade Sheet", ["A01", "A03"]) as never)
+    // Chỉ các hình use case (mục 2.2.1); hình phân cấp tác nhân (mục 2.1) vốn có Student và User
+    const svg = renderUseCase(s, null)
+      .filter((p) => (p as { section?: string }).section === "fixed:2.2.1")
+      .map((p) => String((p as { source?: string }).source ?? ""))
+      .join(" ")
+    expect(svg).toContain(">Lecturer<")
+    expect(svg).toContain(">Academic<")
+    expect(svg).not.toContain(">Student<")
+    expect(svg).not.toContain(">User<")
   })
 
   it("ShuttleBook 13/11: actor đã kế thừa chính User trong file ⇒ không thêm cạnh trùng, sơ đồ vẽ được", () => {
@@ -71,7 +109,8 @@ describe("withDrawnUser", () => {
   it("TechMart 11/11: actor có cha trong file cùng đăng nhập với vai khác ⇒ chính nó kế thừa User (thêm cạnh chỉ trên hình), cha (Guest) không thành con User", () => {
     const s = qlhs()
     s.actors.push(human("A06", "Khách") as never, human("A07", "Khách hàng", "A06") as never)
-    s.use_cases.push(uc("UC-09", "Tìm sản phẩm", ["A06", "A07"]) as never, uc("UC-10", "Đăng nhập cửa hàng", ["A07", "A04"]) as never)
+    // UC-10 do mọi vai trò làm (A07 thay cho nhóm Khách) ⇒ mới gộp thành User
+    s.use_cases.push(uc("UC-09", "Tìm sản phẩm", ["A06", "A07"]) as never, uc("UC-10", "Đăng nhập cửa hàng", ["A01", "A02", "A03", "A04", "A07"]) as never)
     const drawn = withDrawnUser(s)
     expect(drawn.actors.find((a) => a.id === "A07")?.parent_id).toBe("A06")
     expect(drawn.actors.find((a) => a.id === "A06")?.parent_id ?? null).toBeNull()
@@ -168,7 +207,7 @@ describe("FLF-375: sơ đồ use case tổng quát cho tài liệu upload", () =
   it("TechMart 11/11: actor cha có trong file (Guest) cũng có hình riêng, con (Customer) kế thừa trên hình đó; Customer kế thừa cả User trên hình User", () => {
     const s = qlhs()
     s.actors.push(human("A06", "Guest") as never, human("A07", "Customer", "A06") as never)
-    s.use_cases.push(uc("UC-11", "Search Products", ["A06", "A07"]) as never, uc("UC-12", "Place Order", ["A07"]) as never, uc("UC-13", "Log In shop", ["A07", "A03"]) as never)
+    s.use_cases.push(uc("UC-11", "Search Products", ["A06", "A07"]) as never, uc("UC-12", "Place Order", ["A07"]) as never, uc("UC-13", "Log In shop", ["A01", "A02", "A03", "A04", "A07"]) as never)
     const parts = renderUseCase(s, null).filter((p) => (p as { section?: string }).section === "fixed:2.2.1")
     const guest = parts.find((p) => /Search Products/.test(String(p.source)))!
     const user = parts.find((p) => /Log In shop/.test(String(p.source)))!

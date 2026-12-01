@@ -1560,6 +1560,23 @@
                         "source_hash": {
                           "type": "string",
                           "minLength": 1
+                        },
+                        "members": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "usecase",
+                            "actor_hierarchy"
+                          ]
+                        },
+                        "caption": {
+                          "type": "string"
                         }
                       },
                       "required": [

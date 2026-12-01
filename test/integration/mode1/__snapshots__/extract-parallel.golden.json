@@ -348,7 +348,11 @@
     "images": [
       {
         "block_id": "B0025",
-        "kind": "usecase"
+        "kind": "usecase",
+        "members": [
+          "A07",
+          "UC-02"
+        ]
       },
       {
         "block_id": "B0027",

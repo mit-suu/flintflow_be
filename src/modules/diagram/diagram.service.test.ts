@@ -806,3 +806,43 @@ describe("sameDiagramSubject - hình cũ có còn là cùng hình để trả v�
     expect(sameDiagramSubject(seq("Log In"), seq("Sign In"))).toBe(false)
   })
 })
+
+describe("FLF-511: sơ đồ use case theo từng chỗ hình gốc", () => {
+  beforeEach(() => db.reset())
+  type Block = Spine["custom_sections"][number]["blocks"][number]
+  const slot = (members: string[]): Block => ({ kind: "image", text: "", rows: null, image_ref: null, diagram: { kind: "usecase", source_hash: "x", members, role: "usecase" } })
+  const withSlots = (groups: string[][], base: Spine = FIXTURE): Spine => ({
+    ...structuredClone(base),
+    custom_sections: [{ id: "CS04", heading: "2.2.1", level: 3, source: "import", blocks: groups.flatMap((g, i) => [slot(g), { kind: "paragraph", text: `Use Cases - ${i + 1}`, rows: null, image_ref: null } as Block]) }]
+  })
+  const all = FIXTURE.use_cases.map((u) => u.id)
+
+  it("vẫn MỘT target usecase: mỗi chủ một nhóm id, hình không stale; bỏ một chỗ không đổi id hình của chỗ khác", async () => {
+    await seed(withSlots([all.slice(0, 2), all.slice(2, 4), all.slice(4)]))
+    const { deps } = makeDeps()
+    const first = await renderDiagram(PROJECT, "usecase", null, { by: USER, deps })
+    const parts = first.diagrams.filter((d) => d.kind === "usecase" && d.owner_kind === "original_slot")
+    expect(parts.map((d) => [d.owner_kind, d.owner_id])).toEqual([0, 1, 2].map((i) => ["original_slot", `CS04:${i}`]))
+    const idOf = (owner: string) => parts.find((d) => d.owner_id === owner)!.id
+    expect(new Set(parts.map((d) => d.id)).size).toBe(parts.length)
+    expect(staleDiagrams((await repo.get(PROJECT))!).filter((d) => d.kind === "usecase")).toEqual([])
+
+    // Chỗ giữa bị xoá: chỗ 0 và chỗ cuối (đánh số lại thành CS04:1) — chỗ 0 giữ id, không bị gỡ nhầm
+    await seed({ ...(await repo.get(PROJECT))!, custom_sections: withSlots([all.slice(0, 2), all.slice(4)]).custom_sections } as Spine)
+    const second = await renderDiagram(PROJECT, "usecase", null, { by: USER, deps })
+    expect(second.diagrams.find((d) => d.owner_id === "CS04:0")!.id).toBe(idOf("CS04:0"))
+  })
+
+  it("hình use case cũ không chủ nhường id cho các chỗ mới (baseline đã ký không mất hình)", async () => {
+    await seed()
+    const { deps } = makeDeps()
+    const legacy = await renderDiagram(PROJECT, "usecase", null, { by: USER, deps })
+    const legacyIds = legacy.diagrams.filter((d) => d.kind === "usecase" && d.section === "fixed:2.2.1").map((d) => d.id)
+    expect(legacyIds.length).toBeGreaterThan(0)
+    await seed({ ...(await repo.get(PROJECT))!, custom_sections: withSlots([all.slice(0, 2), all.slice(2)]).custom_sections } as Spine)
+    const after = await renderDiagram(PROJECT, "usecase", null, { by: USER, deps })
+    const slotted = after.diagrams.filter((d) => d.owner_kind === "original_slot")
+    expect(slotted.length).toBeGreaterThanOrEqual(2)
+    expect(slotted[0].id).toBe(legacyIds[0])
+  })
+})
