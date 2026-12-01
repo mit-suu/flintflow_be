@@ -64,10 +64,8 @@ Nothing to extract is a valid outcome: return `ops: []` and say so in `notes`.
 
 Two jobs, both about honesty rather than volume.
 
-**Conflicts.** Two addenda that cannot both be true ("mobile first" vs "desktop dashboard for analysts"),
-an addendum that contradicts `project.goals[]`, or a metric that contradicts the stated scope. For each
-one: open an `other_requirements[kind=open_question]` stating **both sides and what depends on the
-answer** - never pick a winner silently. A conflict the user has to discover at S-4 costs a whole phase.
+**Conflicts.** Two addenda that cannot both be true ("mobile first" vs "desktop dashboard for analysts"), an addendum that contradicts `project.goals[]`, or a metric that contradicts the stated scope. For each one open an `other_requirements[kind=open_question]` that quotes **both sides**, then gives **2-4 options** (`A: … ⇒ <what happens if chosen>, + <pro> / - <con, risk>`), or **one proposal** when only one way is sensible - never an "Other" option, the user chats for that.
+Recommend one (it goes first, with its reason and basis) **only when you are sure** from the Brief, a document, the user's words or a settled decision; not sure ⇒ options side by side, consequences spelled out. Never pick a winner silently. A conflict found at S-4 costs a whole phase.
 
 **Assumptions.** Sweep `assumptions[status=unconfirmed]` again, but only the ones whose truth changes
 what the document will say. Present those; leave the rest for S-9.1's sweep. Do not mass-confirm:
