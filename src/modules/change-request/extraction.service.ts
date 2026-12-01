@@ -13,8 +13,8 @@
  *   (map), Code gộp (reduce): đánh lại nhóm, gộp trùng ý (`mergeItems`: chữ gập trùng, hoặc gần như trùng + cùng nhãn + cùng
  *   phần tử), xếp mục nói rõ trước, Suy ra sau. Không cắt im lặng, không trần 40 mục. Credit = số lô × giá một lượt
  *   (`estimateExtraction`; kiểm ví đủ cho cả lô trước khi gọi).
- * - Trước lượt AI, Code tra SRS cho từng đoạn (`extraction-lookup.ts`) và đưa ứng viên vào prompt; chỗ đã tra thành
- *   `seed.targets` của CR. CR có câu hỏi đã trả lời ⇒ `clarifications` + bỏ bước làm rõ (`clarify.service.extractionAnswered`).
+ * - Trước lượt AI, Code tra SRS cho từng đoạn (`extraction-lookup.ts`, gồm tra theo nghĩa cả trước baseline — FLF-510) và
+ *   đưa ứng viên vào prompt; chỗ đã tra thành `seed.targets` của CR. CR có câu hỏi đã trả lời ⇒ `clarifications` + bỏ bước làm rõ (`clarify.service.extractionAnswered`).
  * - Nhãn Suy ra (`inference`): câu trích triệu chứng phải nằm trong đoạn, không thì bỏ mục; duyệt phải chọn phương án.
  * - Người nói, các phía của mâu thuẫn, hiện trạng / mong muốn — câu trích đều được kiểm.
  */
@@ -30,8 +30,6 @@ import { captureSources, entityExists } from "../project/requirement-source.serv
 import { withMeteredAi, type MeteredResult } from "../import/metered-ai.js"
 import { Mode1Error } from "../import/mode1.errors.js"
 import { runLimited, stripRecord } from "../import/check.service.js"
-import { latestImport } from "../import/import.service.js"
-import { hasBaseline } from "../import/import.state.js"
 import { foldText, titleSimilarity } from "../import/text-similarity.js"
 import * as spineRepository from "../spine/spine.repository.js"
 import { ApiError } from "../../shared/utils/api-error.js"
@@ -41,6 +39,7 @@ import { createCr } from "./change-request.service.js"
 import { CR_MATERIAL_MAX_CHARS } from "./change-request.constants.js"
 import { crDocumentLanguage } from "./cr-language.js"
 import type { CrClarification } from "./change-request.model.js"
+import { syncEmbeddingsForLookup } from "./embedding/embedding-sync.service.js"
 import { vectorCandidates } from "./embedding/vector-search.js"
 import { candidatesText, elementName, locatedPathsFor, lookupParagraphs, type ParagraphHits } from "./extraction-lookup.js"
 import {
@@ -482,12 +481,6 @@ const assertCreditsFor = async (projectId: string, userId: string, batches: numb
   }
 }
 
-/** 03 #20: tra theo nghĩa chỉ khi đã có bản gốc (index embedding đồng bộ sau baseline); trước đó chỉ từ khoá + nhắc tên. */
-const vectorAllowed = async (projectId: string): Promise<boolean> => {
-  const imported = await latestImport(projectId)
-  return !!imported && hasBaseline(imported.status)
-}
-
 export const extractRequirements = async (projectId: string, userId: string, documentId: string): Promise<IRequirementExtraction> => {
   const doc = await requireDocument(projectId, documentId)
   if (doc.parseStatus !== "success" || !doc.extractedText?.trim()) {
@@ -512,8 +505,10 @@ export const extractRequirements = async (projectId: string, userId: string, doc
   const batches = extractionBatches(docCode, paragraphs)
   await assertCreditsFor(projectId, userId, batches.length)
 
-  // Code tra SRS cho từng đoạn trước lượt AI (một lượt AI mỗi lô — 03 #16)
-  const hits = await lookupParagraphs(spine, paragraphs, (await vectorAllowed(projectId)) ? { vector: (text) => vectorCandidates(projectId, text) } : {})
+  // Code tra SRS cho từng đoạn trước lượt AI (một lượt AI mỗi lô — 03 #16), gồm tra theo nghĩa như C-3 (BF §3.6.1 bước 2),
+  // cả trước baseline: đưa index về khớp Spine hiện tại trước (step / chat trước baseline không đồng bộ index)
+  await syncEmbeddingsForLookup(projectId)
+  const hits = await lookupParagraphs(spine, paragraphs, { vector: (text) => vectorCandidates(projectId, text) })
   const goals = (spine.project.goals ?? []).map((g) => g.trim()).filter(Boolean)
   const glossary = glossaryText(spine)
   // Chữ AI viết (yêu cầu, hiện trạng, Suy ra, câu hỏi) theo ngôn ngữ tài liệu SRS, như C-2 / C-4 (E2E 24/11: tài liệu tiếng
