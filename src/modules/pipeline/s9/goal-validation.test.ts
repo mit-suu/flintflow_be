@@ -51,21 +51,41 @@ describe("FLF-509 S-9.3 phân tích kiểu BA", () => {
     expect(goalsWithoutKpi({ goals: ["A"], goal_kpis: undefined })).toEqual(["A"])
   })
 
-  it("mục tiêu chưa có KPI ⇒ Code mở cờ goal_no_kpi; cờ AI giữ đúng luật, section và target", async () => {
+  it("cờ AI giữ đúng luật / target; thiếu KPI chỉ nhận cho mục tiêu chưa có goal_kpis, mỗi mục tiêu một cờ", async () => {
     seed({ goals: ["Reduce support calls", "Faster checkout"], goal_kpis: [{ goal: "Faster checkout", statement: "Checkout under 2 min", source: "user" }] })
+    const seen: { vars?: Record<string, unknown> } = {}
     await validateGoals("p1", "u1", {
-      executor: respond([
-        { level: "yellow", rule_id: "feature_no_goal", section_id: "function:FN01", target_id: "FN01", message: "Chức năng \"Export PDF report\" không phục vụ mục tiêu nào. Đề xuất: bớt …" },
-        { level: "yellow", rule_id: "goal_coverage", section_id: "fixed:1", message: "Mục tiêu \"Faster checkout\" chưa có chức năng nào." },
-        { level: "red", rule_id: "goal_coverage", section_id: "fixed:1", message: "bỏ: cờ đỏ" }
-      ])
+      executor: respond(
+        [
+          { level: "yellow", rule_id: "feature_no_goal", section_id: "function:FN01", target_id: "FN01", message: "Chức năng \"Export PDF report\" không phục vụ mục tiêu nào. Đề xuất: bớt …" },
+          { level: "yellow", rule_id: "goal_coverage", section_id: "fixed:1", message: "Mục tiêu \"Faster checkout\" chưa có chức năng nào." },
+          { level: "yellow", rule_id: "goal_no_kpi", section_id: "fixed:1", message: "Mục tiêu \"Reduce support calls\" chưa có số đo. Đề xuất: …" },
+          { level: "yellow", rule_id: "goal_no_kpi", section_id: "fixed:1", message: "Lặp: \"Reduce support calls\" vẫn chưa có số." },
+          { level: "yellow", rule_id: "goal_no_kpi", section_id: "fixed:1", message: "Bỏ: \"Faster checkout\" đã có KPI rồi." },
+          { level: "red", rule_id: "goal_coverage", section_id: "fixed:1", message: "bỏ: cờ đỏ" }
+        ],
+        seen
+      )
     })
     const added = flagsAdded()
     expect(added.map((f) => f.rule_id).sort()).toEqual([FEATURE_NO_GOAL, GOAL_NOT_COVERED, GOAL_NO_KPI].sort())
     expect(added.every((f) => f.level === "yellow")).toBe(true)
     expect(added.find((f) => f.rule_id === GOAL_NO_KPI)!.message).toContain("Reduce support calls")
-    // section function:FN01 chỉ giữ khi có trong registry; không có thì về §1
     expect(added.find((f) => f.rule_id === FEATURE_NO_GOAL)).toMatchObject({ target_id: "FN01" })
+    // Chỗ hở 2: Code không tự báo; AI chỉ được xét mục tiêu chưa có KPI
+    expect((seen.vars?.projection as Record<string, unknown>).goals_without_kpi).toEqual(["Reduce support calls"])
+    expect(String(seen.vars?.lenses)).toContain("goal_no_kpi")
+  })
+
+  it("chỗ hở 2: mọi mục tiêu đã có KPI ⇒ không có lens thiếu KPI; AI im lặng ⇒ không cờ nào (dự án import ghi số trong câu)", async () => {
+    seed({ goals: ["Cut no-shows from 20% to 8% within 6 months"] })
+    const seen: { vars?: Record<string, unknown> } = {}
+    await validateGoals("p1", "u1", { executor: respond([], seen) })
+    expect(flagsAdded()).toEqual([])
+    expect(String(seen.vars?.lenses)).toContain("goal_no_kpi")
+    seed({ goals: ["G"], goal_kpis: [{ goal: "G", statement: "s", source: "user" }] })
+    await validateGoals("p1", "u1", { executor: respond([], seen) })
+    expect(String(seen.vars?.lenses)).not.toContain("goal_no_kpi")
   })
 
   it("không có checklist domain khớp ⇒ bỏ cờ domain_gap và prompt nói rõ không áp lens đó", async () => {

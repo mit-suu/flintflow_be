@@ -59,6 +59,7 @@ Definitions, examples and when each applies: *Reference: lenses* at the end of t
 | `goal_coverage` - a business goal no function or NFR serves | S-9.3 |
 | `feature_no_goal` - a function no business goal needs; end the message with `Đề xuất: bớt …` (the user decides; never as if already removed) | S-9.3 |
 | `domain_gap` - the checklist's trigger is in the content but its usually-needed function is missing; say why it is usually needed | S-9.3 |
+| `goal_no_kpi` - a goal in `goals_without_kpi` whose own sentence has no number, unit or deadline; quote it exactly | S-9.3 |
 
 ## Rules
 

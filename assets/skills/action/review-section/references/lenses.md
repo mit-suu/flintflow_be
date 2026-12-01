@@ -91,6 +91,14 @@ Keyed names change in one place, but prose does not follow (Phases §2.3 limit).
 - Message: which goals you checked it against, then `Đề xuất: bớt chức năng "…" khỏi bản này, hoặc ghi rõ nó phục vụ mục
   tiêu nào.` Removing is the user's decision and goes through the content-deletion gate.
 
+## `goal_no_kpi` (S-9.3)
+
+- Only goals listed in `goals_without_kpi` (goals with no KPI recorded yet). A goal whose own sentence already states a
+  number, unit or deadline ("cut no-shows from 20% to 8% within 6 months") has a measure: no flag.
+- `section_id` `fixed:1`, `quote` = the goal exactly as in Content, and the message names the goal with those exact words.
+- End with one proposal of 1-2 measurable KPIs built from the goal's own words (`Đề xuất: thêm chỉ số đo, vd "…"`). Never
+  state a current / baseline figure nobody gave.
+
 ## `domain_gap` (S-9.3)
 
 - Only from the *Domain checklist*: an item `X ⇒ Y` where X is in Content and Y is not (e.g. Place order present,

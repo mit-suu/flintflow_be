@@ -13,7 +13,8 @@
  * không tự đóng nó — nếu không thì cờ biến mất trước khi user kịp đọc.
  *
  * FLF-509 (BF nguyên tắc 10, bảng "Ai kiểm" Tầng 3 phân tích kiểu BA) thêm ba loại cờ vàng ở cùng bước:
- * - `goal_no_kpi` — Code: mục tiêu chưa có KPI nào trong `project.goal_kpis`; chạy lại mà mục tiêu đã có KPI ⇒ đóng cờ.
+ * - `goal_no_kpi` — AI, chỉ xét mục tiêu chưa có KPI nào trong `project.goal_kpis`: câu mục tiêu tự nó đã có số / đơn vị /
+ *   mốc (dự án import: "giảm 50% sau 3 tháng") thì không báo. Chạy lại mà mục tiêu đã có KPI ⇒ Code đóng cờ cũ.
  * - `feature_no_goal` — AI: chức năng không phục vụ mục tiêu nào, kèm đề xuất bớt (người dùng sửa qua chat; xoá đi qua
  *   cổng xoá nội dung, AI không tự xoá).
  * - `domain_gap` — AI: thiếu chức năng thường có của domain, chỉ khi Code tìm được checklist domain khớp dự án.
@@ -42,12 +43,16 @@ export const GOAL_VALIDATION_RULES: readonly string[] = [GOAL_NOT_COVERED, FEATU
 export const goalsWithoutKpi = (project: Pick<Spine["project"], "goals" | "goal_kpis">): string[] =>
   project.goals.filter((g) => g.trim() && !(project.goal_kpis ?? []).some((k) => k.goal === g))
 
-export const goalNoKpiMessage = (goal: string): string =>
-  `Mục tiêu "${goal}" chưa có chỉ số đo được (KPI). Đề xuất: thêm 1–2 chỉ số có đích và mốc thời gian cho mục tiêu này, vd "… giảm …% sau … tháng".`
+/** Mục tiêu trong `goals` mà câu của cờ nhắc tới (bỏ hoa thường); không thấy ⇒ `null`. */
+export const goalMentioned = (message: string, goals: readonly string[]): string | null => {
+  const text = message.toLowerCase()
+  return goals.find((g) => g.trim() !== "" && text.includes(g.trim().toLowerCase())) ?? null
+}
 
 /** Luật của một cờ model trả: lens mới giữ đúng tên, còn lại (vd `goal_coverage`) là mục tiêu chưa được phủ. */
 const ruleOfCandidate = (ruleId: string | undefined, hasChecklist: boolean): string | null => {
   if (ruleId === FEATURE_NO_GOAL) return FEATURE_NO_GOAL
+  if (ruleId === GOAL_NO_KPI) return GOAL_NO_KPI
   if (ruleId === DOMAIN_GAP) return hasChecklist ? DOMAIN_GAP : null
   return GOAL_NOT_COVERED
 }
@@ -100,6 +105,7 @@ export const validateGoals = async (projectId: string, userId: string, options: 
   }
 
   const execute = options.executor ?? defaultExecutor
+  const withoutKpi = goalsWithoutKpi(spine.project)
   const result = await execute(
     {
       promptVariables: {
@@ -109,7 +115,10 @@ export const validateGoals = async (projectId: string, userId: string, options: 
           ...(hasGoals
             ? [
                 "goal_coverage - every goal must be traceable to at least one use case or function",
-                "feature_no_goal - a function that serves none of the goals, directly or as a step a goal-serving function needs"
+                "feature_no_goal - a function that serves none of the goals, directly or as a step a goal-serving function needs",
+                ...(withoutKpi.length
+                  ? ["goal_no_kpi - only a goal listed in goals_without_kpi whose own sentence has no number, unit or deadline; quote the goal exactly"]
+                  : [])
               ]
             : []),
           ...(checklist ? ["domain_gap - a function the domain checklist says is usually needed, whose trigger IS in the content, but that is missing"] : [])
@@ -117,6 +126,7 @@ export const validateGoals = async (projectId: string, userId: string, options: 
         section_ids: [GOALS_SECTION],
         projection: {
           "project:name,vision,goals": { name: spine.project.name, vision: spine.project.vision, goals: spine.project.goals },
+          ...(withoutKpi.length ? { goals_without_kpi: withoutKpi } : {}),
           "use_cases:id,name,description": spine.use_cases.map(({ id, name, description }) => ({ id, name, description })),
           "functions:id,name,feature_id": spine.functions.map(({ id, name, feature_id }) => ({ id, name, feature_id }))
         },
@@ -144,14 +154,20 @@ export const validateGoals = async (projectId: string, userId: string, options: 
       const section = rule === FEATURE_NO_GOAL && sections.has(f.section_id) ? f.section_id : GOALS_SECTION
       return [{ rule, section, target, message: f.message.trim() }]
     })
-  // Mục tiêu chưa có KPI: Code tự biết, không cần model
-  const noKpi = goalsWithoutKpi(spine.project).map((goal) => ({ rule: GOAL_NO_KPI, section: GOALS_SECTION, target: null, message: goalNoKpiMessage(goal) }))
   const openOf = (rule: string) => spine.flags.filter((f) => f.rule_id === rule && f.resolved_at === null)
   const alreadyOpen = new Set(GOAL_VALIDATION_RULES.flatMap((rule) => openOf(rule).map((f) => `${rule}|${f.message.trim()}`)))
-  const fresh = [...candidates, ...noKpi].filter((c) => !alreadyOpen.has(`${c.rule}|${c.message}`))
+  // Cờ thiếu KPI chỉ nhận khi câu cờ nhắc đúng một mục tiêu còn thiếu KPI và mục tiêu đó chưa có cờ đang mở
+  const openKpiGoals = new Set(openOf(GOAL_NO_KPI).flatMap((f) => goalMentioned(f.message, withoutKpi) ?? []))
+  const fresh = candidates.filter((c) => {
+    if (alreadyOpen.has(`${c.rule}|${c.message}`)) return false
+    if (c.rule !== GOAL_NO_KPI) return true
+    const goal = goalMentioned(c.message, withoutKpi)
+    if (!goal || openKpiGoals.has(goal)) return false
+    openKpiGoals.add(goal)
+    return true
+  })
   // Mục tiêu đã có KPI (hoặc đã bỏ) ⇒ đóng cờ goal_no_kpi cũ chưa "Giữ nguyên + lý do"
-  const stillNoKpi = new Set(noKpi.map((c) => c.message))
-  const closing = openOf(GOAL_NO_KPI).filter((f) => !stillNoKpi.has(f.message.trim()) && f.kept_reason === null)
+  const closing = openOf(GOAL_NO_KPI).filter((f) => goalMentioned(f.message, withoutKpi) === null && f.kept_reason === null)
   const uncovered = candidates.filter((c) => c.rule === GOAL_NOT_COVERED).map((c) => c.message)
 
   if (fresh.length === 0 && closing.length === 0) {
