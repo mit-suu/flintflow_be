@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest"
 import { ActionType, AiActionError } from "./ai-action.types.js"
-import { parseResponse, type OpTransaction, type ChangeInstructionOutput, type ReviewOutput } from "./response-parser.js"
+import { crProposeSchema, parseResponse, type OpTransaction, type ChangeInstructionOutput, type ReviewOutput } from "./response-parser.js"
 
 const expectAiError = (fn: () => unknown, code: string) => {
   try {
@@ -326,5 +326,19 @@ describe("parseResponse - answered_questions (FLF-472)", () => {
 
   it("không phải mảng ⇒ coi như không có", () => {
     expect(parseResponse<OpTransaction>('{"ops":[],"answered_questions":"x"}', ActionType.REVISION).answered_questions).toBeUndefined()
+  })
+})
+
+describe("FLF-511: crProposeSchema.diagram_targets", () => {
+  const base = { locations: [{ location_id: "L001", conclusion: "not_related", reason: "x", spine_ops: [] }] }
+  it("nhận diagram_targets đúng hình; thiếu ⇒ không có", () => {
+    const ok = crProposeSchema.parse({ ...base, diagram_targets: [{ element_id: "UC31", target: "CS04:2", reason: "cùng tác nhân" }] })
+    expect(ok.diagram_targets).toEqual([{ element_id: "UC31", target: "CS04:2", reason: "cùng tác nhân" }])
+    expect(crProposeSchema.parse(base).diagram_targets).toBeUndefined()
+  })
+  it("diagram_targets sai hình ⇒ bỏ qua, không làm hỏng đề xuất", () => {
+    const out = crProposeSchema.parse({ ...base, diagram_targets: "CS04:2" })
+    expect(out.diagram_targets).toBeUndefined()
+    expect(out.locations).toHaveLength(1)
   })
 })
