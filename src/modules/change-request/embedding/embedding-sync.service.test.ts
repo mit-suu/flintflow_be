@@ -37,7 +37,7 @@ vi.mock("./spine-embedding.model.js", () => {
   }
 })
 
-import { pendingEmbeddingSync, scheduleEmbeddingSync, syncProjectEmbeddings } from "./embedding-sync.service.js"
+import { pendingEmbeddingSync, scheduleEmbeddingSync, syncEmbeddingsForLookup, syncProjectEmbeddings } from "./embedding-sync.service.js"
 
 const PID = new mongoose.Types.ObjectId().toHexString()
 const spine = (version: number): Spine => {
@@ -111,6 +111,56 @@ describe("scheduleEmbeddingSync", () => {
     store.available = false
     scheduleEmbeddingSync(PID)
     await pendingEmbeddingSync(PID)
+    expect(store.rows).toEqual([])
+  })
+})
+
+describe("syncEmbeddingsForLookup", () => {
+  it("chờ index khớp Spine hiện tại rồi mới trả (Spine đổi sau lượt trước ⇒ chỉ embed phần đổi)", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined)
+    await syncEmbeddingsForLookup(PID)
+    expect(store.rows).toHaveLength(3)
+
+    const next = spine(2)
+    next.actors.push({ id: "A03", name: "Librarian", kind: "human", description: "Lends books." } as never)
+    store.spine = next
+    embedTexts.mockClear()
+    await syncEmbeddingsForLookup(PID)
+    expect(embedTexts).toHaveBeenCalledWith(["Actor A03: Librarian\nkind: human\ndescription: Lends books."], { taskType: "RETRIEVAL_DOCUMENT" })
+    expect(store.rows.map((r) => r.ref)).toContain("actors[id=A03]")
+    log.mockRestore()
+  })
+
+  it("provider lỗi ⇒ không ném, index giữ nguyên", async () => {
+    embedTexts.mockRejectedValueOnce(new Error("503 overloaded"))
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    await expect(syncEmbeddingsForLookup(PID)).resolves.toBeUndefined()
+    expect(store.rows).toEqual([])
+    warn.mockRestore()
+  })
+
+  it("đồng bộ chậm quá hạn ⇒ trả về sau hạn chờ, lượt đồng bộ vẫn chạy tiếp ở nền", async () => {
+    let release!: () => void
+    embedTexts.mockImplementationOnce(async (texts: readonly string[]) => {
+      await new Promise<void>((r) => (release = r))
+      return texts.map((_, i) => [i, 1])
+    })
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined)
+    await syncEmbeddingsForLookup(PID, 10)
+    expect(store.rows).toEqual([])
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("chưa xong sau 10 ms"))
+    release()
+    await pendingEmbeddingSync(PID)
+    expect(store.rows).toHaveLength(3)
+    warn.mockRestore()
+    log.mockRestore()
+  })
+
+  it("embedding tắt ⇒ trả ngay, không embed", async () => {
+    store.available = false
+    await syncEmbeddingsForLookup(PID)
+    expect(embedTexts).not.toHaveBeenCalled()
     expect(store.rows).toEqual([])
   })
 })
