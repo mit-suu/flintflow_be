@@ -13,6 +13,7 @@ import {
   type LocationFoundBy
 } from "./change-request.constants.js"
 import { MAX_REDO_PER_LOCATION } from "./change-request.state.js"
+import type { DiagramTarget } from "./diagram-target.js"
 
 export interface LocationProposal {
   /**
@@ -102,6 +103,10 @@ export interface IChangeLocation extends Document {
   kept_intent: boolean
   /** C-5 "giữ theo ý mình": mã luật (`VerifyViolation.rule`) BA chấp nhận vi phạm; kiểm coi như qua, cờ đỏ thật hiện sau khi ghi. */
   kept_violations: string[]
+  /** FLF-511: hình đích (kèm lý do) của phần tử mới đặt vào mục hình gốc này. Chỉ hệ thống ghi (C-4), không có API sửa. */
+  diagram_targets?: DiagramTarget[]
+  /** FLF-511: khoá chỗ (SAU CR) của các hình bị thay / chèn ở mục này — FE gọi xem trước theo khoá này. Chỉ hệ thống ghi. */
+  diagram_slots?: { slot: string; is_new: boolean }[]
 }
 
 const opts = { _id: false }
@@ -152,6 +157,8 @@ const changeLocationSchema = new Schema<IChangeLocation>(
     warning: { type: new Schema({ text: { type: String, default: "" }, reason: { type: String, default: "" } }, opts), default: null },
     kept_intent: { type: Boolean, default: false },
     kept_violations: { type: [String], default: [] },
+    diagram_targets: { type: [new Schema({ element_id: String, target: String, reason: { type: String, default: "" } }, opts)], default: [] },
+    diagram_slots: { type: [new Schema({ slot: String, is_new: { type: Boolean, default: false } }, opts)], default: [] },
     conflict: {
       type: new Schema(
         {
