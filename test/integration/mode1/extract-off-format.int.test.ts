@@ -102,25 +102,24 @@ describe("FLF-444 - File lệch format: I-4 đọc theo nội dung", () => {
     const spine = (await spineRepository.get(ctx.projectId))!
     expect(spine.functions.map((f) => f.name)).toEqual(expect.arrayContaining(["Export monthly progress report", "Enroll in a course"]))
     expect(spine.flags.some((f) => f.section_id.startsWith("content:"))).toBe(false)
-    // FLF-462 (đảo FLF-343): phần tử đọc từ heading tự đặt có độ tin thấp ("Enroll in a course", 0.5) không còn đưa thẳng
-    // vào bản gốc kèm cờ vàng "Cần xem" - `extract()` (helper `runExtraction`) đã xác nhận hết ở bước 1.6 trước khi tới
-    // đây, nên field đã `confirmed: true` và không còn đủ điều kiện ra cờ (`needsReviewFindings`)
+    // Không còn bước xác nhận (BF §3.1): phần tử đọc từ heading tự đặt có độ tin thấp ("Enroll in a course", 0.5) vào bản gốc
+    // kèm cờ vàng "Cần xem"
     const enroll = spine.functions.find((f) => f.name === "Enroll in a course")!
     expect(enroll).toBeTruthy()
-    expect(spine.flags.some((f) => f.rule_id === "import_needs_review" && f.message.includes("Enroll in a course"))).toBe(false)
+    expect(spine.flags.some((f) => f.rule_id === "import_needs_review" && f.message.includes("Enroll in a course"))).toBe(true)
     // Bố cục file giữ nguyên: hai heading tự đặt vẫn là mục riêng của layout, giữ thứ tự file
     const layout = (await TemplateProfile.findOne({ projectId: ctx.projectId }).lean())!.layout.map((l) => l.heading_text)
     expect(layout.indexOf("Phần mở rộng")).toBeGreaterThan(-1)
     expect(layout.indexOf("Những gì hệ thống làm được")).toBeGreaterThan(layout.indexOf("Phần mở rộng"))
   })
 
-  it("Tên đúng, nội dung sai: mục \"Use Case\" chứa test case ⇒ không thành use case, đánh dấu để người xác nhận (bước 1.6)", async () => {
+  it("Tên đúng, nội dung sai: mục \"Use Case\" chứa test case ⇒ không thành use case, đánh dấu cho cờ riêng tên đúng nội dung sai ở finalize", async () => {
     const { drafts } = await extract("mismatch")
     const uc = drafts.find((d) => d.section_id === "fixed:2.2.2")!
     expect(uc.status).toBe("done")
     expect(uc.fields.filter((f) => f.path.startsWith("use_cases["))).toEqual([])
-    // FLF-462: extract() xác nhận hết ở bước 1.6 (confirm_all) ⇒ mục tên đúng nội dung sai đã `confirmed: true`
-    expect(uc.content_mismatch).toEqual({ by_heading: ["use_cases"], by_content: [], note: "test cases", confirmed: true })
+    // Không còn bước xác nhận: dấu tên đúng nội dung sai giữ chưa xác nhận
+    expect(uc.content_mismatch).toEqual({ by_heading: ["use_cases"], by_content: [], note: "test cases", confirmed: false })
     // Block test case giữ nguyên văn trong file
     expect(uc.unmapped_block_ids.length).toBe(O.testCases.length)
   })

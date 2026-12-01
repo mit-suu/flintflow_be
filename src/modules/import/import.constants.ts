@@ -102,6 +102,9 @@ export const needsConfirm = (f: { confidence: number; origin?: string }): boolea
 export const VISION_CONFIDENCE_CAP = 0.7
 
 /** FLF-462 (bước 1.6): đoạn lớp 4 AI phân loại ở I-4 phải qua người xác nhận khi độ tin dưới ngưỡng field. */
+/** Dấu trên `DocBlock.guidance_by`: người dùng chọn Giữ nguyên ở cờ đoạn nghi hướng dẫn ⇒ đoạn là nội dung, đọc lại mục không hỏi lại. */
+export const USER_KEPT_GUIDANCE = "user-kept"
+
 export const needsConfirmGuidance = (g: { confidence: number }): boolean => g.confidence < FIELD_CONFIDENCE_THRESHOLD
 
 export const EXTRACTION_STATUSES = ["pending", "done", "failed"] as const
