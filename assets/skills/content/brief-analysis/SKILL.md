@@ -1,7 +1,7 @@
 ---
 skill_id: brief-analysis
 kind: content
-version: 0.3.0
+version: 0.4.0
 description: "S-1.1 Brief Extraction, S-1.3 Conflict & Assumption Review, S-1.4 Gap List"
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -44,6 +44,13 @@ The Brief keeps vision and goals in the user's language as addendum entries (`to
   entries in addendum order, from each `content_en`) - even when the fields already have values. No entry ⇒ do not
   write that field. Never merge two goals, never invent a goal no entry supports. Any batch that sets `project.goals`
   (also a revision) must have exactly one item per `goals` entry; the server rejects a mismatch.
+- **KPIs.** `set project.goal_kpis` whenever you set `project.goals`: one item `{ "goal", "statement", "source" }` per KPI,
+  `goal` = the exact English string of one item of the `project.goals` you set in this batch, `statement` = one English
+  sentence with metric, target and time frame, at most 2 per goal. Build them from the `topic: "kpi"` addendum entries
+  (`source: "user"` when the user gave the number, `"ai"` when B-1.5 proposed it). A goal with no KPI entry ⇒ propose 1-2
+  yourself from that goal's own words (`source: "ai"`) and add an `assumptions[]` entry (`path` = `project.goal_kpis`,
+  `status: "unconfirmed"`) saying which KPI you proposed. Never state a current / baseline figure nobody gave. The
+  server rejects a KPI whose `goal` is not one of the goals.
 - No such addenda (older project, imported brief): fill `project.vision`/`goals[]` only when empty or clearly weaker
   than the other addenda say; do not invent.
 - `project.form_factor`, `stakes` are set at B-0; only touch one if an addendum
