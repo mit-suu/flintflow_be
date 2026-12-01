@@ -44,8 +44,8 @@ The Brief keeps vision and goals in the user's language as addendum entries (`to
   entries in addendum order, from each `content_en`) - even when the fields already have values. No entry ⇒ do not
   write that field. Never merge two goals, never invent a goal no entry supports. Any batch that sets `project.goals`
   (also a revision) must have exactly one item per `goals` entry; the server rejects a mismatch.
-- **KPIs.** Whenever you set `project.goals`, also `set project.goal_kpis`: `{ "goal", "statement", "source" }` per KPI, `goal` = the exact English string of one goal you set, `statement` = one English sentence with metric, target and time frame, at most 2 per goal, built from the `topic: "kpi"` addenda (`source` `"user"` when the user gave the number, `"ai"` when B-1.5 proposed it).
-  A goal with no KPI entry ⇒ propose 1-2 from its own words (`source: "ai"`) plus an unconfirmed `assumptions[]` entry (`path` = `project.goal_kpis`) naming them. Never state a baseline figure nobody gave; the server rejects a KPI whose `goal` is not one of the goals.
+- **KPIs.** Every goal in `project.goals` (rebuilt now or already there) leaves this step with 1-2 KPIs: `set project.goal_kpis` (full array) `{ "goal", "statement", "source" }`, `goal` = the exact English string of one goal, `statement` = one English sentence with metric, target and time frame, at most 2 per goal. Build them from `topic: "kpi"` / `"success metric"` addenda and the user's answers (`source: "user"` when the user gave the number).
+  A goal still without one ⇒ propose 1-2 from its own words (`source: "ai"`) plus an unconfirmed `assumptions[]` entry (`path` = `project.goal_kpis`) naming them. Never state a baseline figure nobody gave; the server rejects a KPI whose `goal` is not one of the goals.
 - No such addenda (older project, imported brief): fill `project.vision`/`goals[]` only when empty or clearly weaker
   than the other addenda say; do not invent.
 - `project.form_factor`, `stakes` are set at B-0; only touch one if an addendum
