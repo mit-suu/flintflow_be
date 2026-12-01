@@ -313,6 +313,11 @@ npm run migrate:spine-embeddings
 - Index tự cập nhật **chạy nền** sau finalize import (baseline 0.0) và sau khi C-7 ghi CR có op
   (`embedding-sync.service.ts`): chỉ embed phần tử đổi `text_hash`, xoá dòng của phần tử đã xoá. Lỗi chỉ ghi log
   `[embedding] …`, không chặn luồng; mỗi project một lượt đang chạy, gọi dồn ⇒ chạy lại một lần.
+- Rút yêu cầu từ tài liệu tham khảo (BF §3.6.1, `extraction.service.ts`) tra theo nghĩa như C-3, **cả trước baseline**
+  (FLF-510): ngay trước lượt tra, server đồng bộ index rồi **chờ tối đa 20 giây** (`syncEmbeddingsForLookup`, cùng queue
+  `embedding`) vì step và chat trước baseline không tự đồng bộ index. Lần đầu của một project embed toàn bộ phần tử (vài giây),
+  các lần sau chỉ phần đổi chữ. Quá hạn thì log `[embedding] đồng bộ index chưa xong sau … ms` và lượt đó tra trên index đang
+  có; lượt đồng bộ vẫn chạy tiếp ở nền.
 - Kiểm C-3 đang tìm theo nghĩa chưa (FLF-483): khởi động server rồi tạo một CR có bước "Phần liên quan". Thấy log
   `[C-3] EMBEDDING_PROVIDER=off - không tìm theo nghĩa` (một lần) hoặc `[C-3] Mongo không có $vectorSearch` ⇒ C-3 chỉ tìm
   theo liên kết, mã / tên và từ khoá (giá trị cụ thể như "5 triệu" vẫn tìm ra, nhưng không có chỗ chỉ gần nghĩa). Không có dòng

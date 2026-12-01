@@ -1,8 +1,9 @@
 /**
  * FLF-449 (P6, việc 23; BF §3.6.1 bước 2): Code tra SRS cho từng đoạn tài liệu **trước** lượt AI rút yêu cầu (03 #16: một
  * lượt AI, Code tra ứng viên trước) — cùng cách tra của phân tích ảnh hưởng (C-3): nhắc tên / mã (`scanMentions`), từ khoá
- * BM25 (`rankByKeywords`), gần nghĩa (`vectorCandidates`, chỉ khi có index sau baseline — 03 #20; lỗi / không có index ⇒ chỉ
- * từ khoá + nhắc tên). Thay `crProjection(spine, text.slice(0, 8000))` chỉ nhìn 8000 ký tự đầu.
+ * BM25 (`rankByKeywords`), gần nghĩa (`vectorCandidates`, cả trước baseline: `extraction.service` đồng bộ index trước khi tra;
+ * embedding tắt / lỗi / index rỗng ⇒ chỉ từ khoá + nhắc tên). Thay `crProjection(spine, text.slice(0, 8000))` chỉ nhìn 8000
+ * ký tự đầu.
  *
  * - Ứng viên của các đoạn trong lô đi vào prompt (`candidatesText`) để AI gắn nhãn Mới / Sửa đổi / Trùng.
  * - Chỗ đã tra của một yêu cầu (`locatedPathsFor`) = phần tử được nhắc tên / mã trong chính yêu cầu + ứng viên gần nghĩa của
