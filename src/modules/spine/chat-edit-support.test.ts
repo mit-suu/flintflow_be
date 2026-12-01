@@ -69,6 +69,11 @@ describe("sectionDraftProblems", () => {
     expect(sectionDraftProblems(withSection([para("Be fast.")]), withSection([para("Be fast.")]), "")).toEqual([])
   })
 
+  it("FLF-507: AI viết 'khoảng giá' / 'khoảng thời gian' (danh từ) ⇒ không bị chặn; 'khoảng 3 giây' ⇒ báo", () => {
+    expect(sectionDraftProblems(template, rewritten([table(["ID", "Target"], ["T1", "Lọc theo khoảng giá từ 0 đến 1 000 000 VND trong khoảng thời gian đã chọn."])]), "")).toEqual([])
+    expect(sectionDraftProblems(template, rewritten([table(["ID", "Target"], ["T1", "Phản hồi trong khoảng 3 giây."])]), "")[0]).toContain('"khoảng"')
+  })
+
   it("mục không đổi hoặc không có trước đó ⇒ không xét", () => {
     expect(sectionDraftProblems(template, template, "")).toEqual([])
     expect(sectionDraftProblems(FIXTURE, template, "")).toEqual([])

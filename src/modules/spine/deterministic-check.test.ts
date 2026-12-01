@@ -1150,6 +1150,27 @@ describe("tầng 3 theo luật: vague_wording", () => {
   it("chức năng hoãn (release = deferred) không bị soi", () => {
     expect(withText((s) => Object.assign(s.functions[0], { description: "must be fast", release: "deferred" }))).toEqual([])
   })
+
+  it("FLF-507: 'khoảng' là danh từ (dải / quãng) hoặc có đủ hai cận ⇒ không cờ", () => {
+    const flags = withText((s) => {
+      s.functions[0].description = "Người mua đặt bộ lọc theo danh mục, khoảng giá từ 0 đến 100 000 000 VND và số sao đánh giá tối thiểu."
+      s.functions[1].description = "Người bán xem doanh thu theo tuần trong khoảng thời gian đã chọn; tải theo khoảng mặc định là 12 tuần gần nhất."
+      s.functions[2].description = "Khoảng thời gian đã chọn không có đơn hoàn tất: hệ thống hiển thị doanh thu bằng 0."
+      s.nfrs[0].statement = "Khoảng thời gian mất dữ liệu (RPO) không quá 15 phút"
+      s.business_rules[0].statement = "Thời gian giao hàng trong khoảng 3 đến 5 ngày; khoảng cách tối đa 20 km."
+    })
+    expect(flags).toEqual([])
+  })
+
+  it("FLF-507: 'khoảng' nghĩa xấp xỉ (trước một con số, không có cận còn lại) ⇒ vẫn đỏ", () => {
+    const flags = withText((s) => {
+      s.functions[0].description = "Hệ thống phản hồi trong khoảng 3 giây."
+      s.functions[1].description = "Báo cáo tải xong sau khoảng vài phút."
+      s.nfrs[0].statement = "Sao lưu khoảng chừng hai ngày một lần"
+    })
+    expect(flags.map((f) => f.target_id).sort()).toEqual([FIXTURE.functions[0].id, FIXTURE.functions[1].id, FIXTURE.nfrs[0].id].sort())
+    expect(flags.every((f) => f.message.includes('"khoảng"'))).toBe(true)
+  })
 })
 
 describe("tầng 3 theo luật: source_missing", () => {

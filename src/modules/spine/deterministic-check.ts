@@ -1805,6 +1805,26 @@ const isNameOccurrence = (text: string, index: number, length: number): boolean 
   return i >= 0 && !SENTENCE_END.test(text[i])
 }
 
+/** Số đứng ngay sau từ: chữ số hoặc số từ tiếng Việt ("khoảng 3 giây", "khoảng vài phút", "khoảng chừng hai ngày"). */
+const VI_APPROX_NUMBER = /^\s*(?:chừng\s+)?(?:\d|(?:một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mươi|trăm|nghìn|ngàn|triệu|tỷ|tỉ|vài|mấy|dăm|chục|nửa)(?!\p{L}))/iu
+/** Dải có hai cận rõ: "khoảng 3 đến 5 giây", "khoảng 0 - 1000". */
+const VI_BOUNDED_RANGE = /^\s*\d[\d.,\s]*\s*(?:đến|tới|-|–)\s*\d/iu
+
+/**
+ * "khoảng" mơ hồ chỉ khi mang nghĩa XẤP XỈ - đứng trước một con số ("khoảng 3 giây") mà không có cận còn lại. Còn lại là
+ * danh từ "dải / quãng" ("khoảng giá từ 0 đến 100 000 VND", "khoảng thời gian đã chọn", "Khoảng thời gian mất dữ liệu (RPO)")
+ * - rõ nghĩa, không cờ (FLF-507: cờ đỏ không waive được nên báo nhầm là chặn phát hành vĩnh viễn).
+ */
+const isApproximationKhoang = (text: string, index: number, length: number): boolean => {
+  const rest = text.slice(index + length)
+  return VI_APPROX_NUMBER.test(rest) && !VI_BOUNDED_RANGE.test(rest)
+}
+
+/** Từ cần xét nghĩa theo chữ đứng sau; trả `false` ⇒ lần xuất hiện này không mơ hồ. */
+const OCCURRENCE_SENSE: Readonly<Record<string, (text: string, index: number, length: number) => boolean>> = {
+  "khoảng": isApproximationKhoang
+}
+
 /** Từ mơ hồ có trong `text` (đã chuẩn hoá NFC để dấu tiếng Việt viết rời hay dựng sẵn đều khớp). */
 export const vagueWordsIn = (text: string): string[] => {
   const normalized = text.normalize("NFC")
@@ -1812,7 +1832,11 @@ export const vagueWordsIn = (text: string): string[] => {
     const word = w.normalize("NFC")
     if (!containsWord(normalized, word)) return false
     const re = new RegExp(`(?<![A-Za-z0-9])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9])`, "gi")
-    return [...normalized.matchAll(re)].some((m) => !isNameOccurrence(normalized, m.index ?? 0, m[0].length))
+    const sense = OCCURRENCE_SENSE[word]
+    return [...normalized.matchAll(re)].some((m) => {
+      const at = m.index ?? 0
+      return !isNameOccurrence(normalized, at, m[0].length) && (!sense || sense(normalized, at, m[0].length))
+    })
   })
 }
 
