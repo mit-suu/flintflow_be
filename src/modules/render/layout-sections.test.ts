@@ -1295,3 +1295,36 @@ describe("FLF-511 — mỗi hình use case / phân cấp in đúng chỗ, đúng
     expect(allImages(sections).filter((p) => p === "ref:D9")).toHaveLength(1)
   })
 })
+
+describe("FLF-513 — bảng màn hình của file (fixed:3.1.2) giữ chữ cột Feature khi CR thêm màn", () => {
+  const scr = (id: string, feature_id: string, name: string): Spine["screens"][number] => ({ id, feature_id, name, description: `${name} desc.`, flow_to: [], is_popup: false, tabs: [], primary_function_id: null, queue_order: null, detail_status: "placeholder" })
+  const features: Spine["features"] = [{ id: "F-3.2", name: "Authentication", order: 0 }, { id: "F-3.7", name: "Grades", order: 1 }]
+  const layout = [entry(0, "3 Functional", 1, "fixed:3"), entry(1, "3.1.2 Screen Descriptions", 3, "fixed:3.1.2"), entry(2, "3.2 Authentication", 2, "feature:F-3.2"), entry(3, "3.7 Grades", 2, "feature:F-3.7")]
+  const rowsOf = (fileRows: string[][], screens: Spine["screens"]): string[][] => {
+    const sp: Spine = { ...createEmptySpine({ name: "P" }), features, screens }
+    const record: SectionSegments = {
+      section_id: "fixed:3.1.2",
+      parts: [{ kind: "spine", items: ["screens:SCR-01", "screens:SCR-16"], source_hash: "stale", blocks: [{ kind: "table", text: "", rows: fileRows, image_ref: null }], mentions: [] }],
+      known: [{ key: "screens:SCR-01", hash: "h" }, { key: "screens:SCR-16", hash: "h" }]
+    }
+    const { sections } = buildLayoutSections(sp, { layout, language: "en", sectionSegments: [record] }, [], { diagramPng: () => undefined })
+    const t = sections.find((s) => s.id === "fixed:3.1.2")!.blocks.find((b) => b.type === "table")
+    if (t?.type !== "table") throw new Error("không có bảng")
+    return [t.header, ...t.rows].map((r) => r.map((c) => c.map((x) => x.text).join("")))
+  }
+  const fileRows = [["Feature", "Screen", "Description"], ["3.2 Authentication", "Login", "Login desc."], ["3.7 Grades", "My Grades", "My Grades desc."]]
+
+  it("hàng cũ giữ nguyên chữ của file (không thành mã F-3.2); màn mới ra cùng kiểu \"3.7 Grades\"", () => {
+    expect(rowsOf(fileRows, [scr("SCR-01", "F-3.2", "Login"), scr("SCR-16", "F-3.7", "My Grades"), scr("SCR-18", "F-3.7", "Grade Review Request")]).map((r) => r[0]))
+      .toEqual(["Feature", "3.2 Authentication", "3.7 Grades", "3.7 Grades"])
+  })
+
+  it("file chỉ ghi tên tính năng ⇒ giữ tên, không tự thêm số", () => {
+    const nameOnly = [fileRows[0], ["Authentication", "Login", "Login desc."], ["Grades", "My Grades", "My Grades desc."]]
+    expect(rowsOf(nameOnly, [scr("SCR-01", "F-3.2", "Login"), scr("SCR-16", "F-3.7", "My Grades")]).map((r) => r[0])).toEqual(["Feature", "Authentication", "Grades"])
+  })
+
+  it("CR chuyển màn sang tính năng khác ⇒ ô ghi lại theo nhãn mới, không ra mã", () => {
+    expect(rowsOf(fileRows, [scr("SCR-01", "F-3.7", "Login"), scr("SCR-16", "F-3.7", "My Grades")]).map((r) => r[0])).toEqual(["Feature", "3.7 Grades", "3.7 Grades"])
+  })
+})
