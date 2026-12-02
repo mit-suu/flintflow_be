@@ -757,6 +757,35 @@ const referenceOfProblem = (problem: string): string | null => {
   return null
 }
 
+/**
+ * FLF-514: gắn heading chưa có slot của file vừa dựng (heading chép từ file cũ) với mục của layout dự kiến chưa có slot, theo chữ heading
+ * và đúng thứ tự tài liệu. Chữ khớp nguyên văn trước (đã đánh số lại theo layout), không thì khớp phần tên bỏ số. Heading con không có
+ * trong layout ("Kích hoạt chức năng"…) không nhận mục — nó nằm trong thân mục đứng trước.
+ */
+export const transplantedHeadingSlots = <E>(
+  live: readonly { el: E; text: string }[],
+  mapped: ReadonlySet<E>,
+  usedSections: ReadonlySet<string>,
+  entries: readonly { heading_text: string; section_id: string }[]
+): { el: E; section_id: string }[] => {
+  const exact = (t: string): string => foldText(t)
+  const title = (t: string): string => foldText(splitHeadingNumber(t).title)
+  const used = new Set(usedSections)
+  const out: { el: E; section_id: string }[] = []
+  let at = 0
+  for (const entry of entries) {
+    if (!entry.heading_text.trim() || used.has(entry.section_id)) continue
+    const free = (i: number): boolean => i >= at && !mapped.has(live[i].el)
+    let found = live.findIndex((h, i) => free(i) && exact(h.text) === exact(entry.heading_text))
+    if (found < 0) found = live.findIndex((h, i) => free(i) && title(h.text) === title(entry.heading_text))
+    if (found < 0) continue
+    out.push({ el: live[found].el, section_id: entry.section_id })
+    used.add(entry.section_id)
+    at = found + 1
+  }
+  return out
+}
+
 interface BuildPass extends BuildBaseFileResult {
   /** Định danh được tham chiếu bởi khối đã chép của từng mục (theo `old_key`). */
   refs: Map<string, Set<string>>
@@ -1275,6 +1304,11 @@ const buildOnce = async (input: BuildBaseFileInput, forced: ReadonlySet<string>,
         ...headingEls.flatMap((el, i) => (!el.parentNode ? [] : [{ block_id: idOf(el), section_id: pairedSectionId(targetHeadings[i]) }])),
         ...customSlots.map((c) => ({ block_id: idOf(c.el), section_id: c.sectionId }))
       ]
+      // FLF-514: heading chép nguyên khối từ file cũ (tính năng / chức năng dời theo mục cha, mục chuyển vào, mục riêng giữ lại) là slot của
+      // chính mục đó — thiếu thì writer (giữ nguyên văn) coi tính năng / chức năng là mục không có chỗ và chèn thêm bản thứ hai từ Spine
+      const mappedEls = new Set<Element>([...headingEls.filter((el) => el.parentNode), ...customSlots.map((c) => c.el)])
+      const liveHeadings = liveBlocks.filter((b) => b.kind === "heading" && b.level !== null && !b.tail).map((b) => ({ el: b.element, text: paragraphText(b.element).trim() }))
+      for (const s of transplantedHeadingSlots(liveHeadings, mappedEls, new Set(headingMap.map((h) => h.section_id)), plan.entries)) headingMap.push({ block_id: idOf(s.el), section_id: s.section_id })
       const spineIds = new Set(spineSlots.map((s) => s.sectionId))
       const rocFromFile = reports.some((r) => r.section_id === RECORD_OF_CHANGES && (r.mode === "transplant" || r.mode === "table_mapped"))
       // Chịu lỗi theo mục: một mục không điền được không làm cả file chỉ còn khung mẫu

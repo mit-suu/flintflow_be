@@ -59,16 +59,19 @@ export const composeProfile = async (input: ComposeInput): Promise<ComposedProfi
   const shown = input.plan.filter((e) => e.heading_text.trim())
   const headingBlocks = blocks.filter((b) => b.kind === "heading" && b.level !== null && !b.tail)
   const { pairs, exact } = alignHeadings(headingBlocks, shown)
-  if (!exact) warnings.push(`File nền mới có ${headingBlocks.length} heading nhưng layout dự kiến có ${shown.length}: ghép theo chữ heading, ${shown.length - pairs.length} mục chưa gắn được vào file.`)
+  if (!exact && pairs.length < shown.length) warnings.push(`File nền mới có ${headingBlocks.length} heading nhưng layout dự kiến có ${shown.length}: ghép theo chữ heading, ${shown.length - pairs.length} mục chưa gắn được vào file.`)
 
-  const heading_map: HeadingMapEntry[] = pairs.map(([b, e]) => ({
-    block_id: b.block_id,
-    heading_text: e.heading_text,
-    section_id: e.section_id,
-    confidence: 1,
-    detected_by: "user",
-    confirmed: true
-  }))
+  // FLF-514: heading con không có trong layout (khung chức năng "Function trigger", "Trong phạm vi"… chép cùng khối của mục) thuộc mục
+  // đứng trước nó — như profile lúc import. Thiếu chúng thì `loadFixedTemplateContext` không nhận file nền (xuất / ghi version lỗi)
+  const paired = new Map(pairs.map(([b, e]) => [b.block_id, e]))
+  const heading_map: HeadingMapEntry[] = []
+  let owner: string | null = null
+  for (const b of headingBlocks) {
+    const e = paired.get(b.block_id)
+    if (e) owner = e.section_id
+    if (!e && owner === null) continue
+    heading_map.push({ block_id: b.block_id, heading_text: e ? e.heading_text : b.text, section_id: e ? e.section_id : owner!, confidence: 1, detected_by: "user", confirmed: true })
+  }
 
   const missingEntries = input.plan.filter((e) => e.missing && e.new_key !== null && input.needsContent.has(e.new_key))
   const missing_sections = [...new Set(missingEntries.map((e) => e.section_id))]
