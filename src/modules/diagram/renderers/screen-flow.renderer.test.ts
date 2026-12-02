@@ -185,6 +185,21 @@ describe("screen_flow - một hình cho cả hệ thống, ký pháp template FP
     for (const p of renderKind(spine, "screen_flow")) expect(p.issues).toEqual([])
   })
 
+  it("FLF-518: màn vào chưa nối actor (Login) đã có mặt ở hình của actor ⇒ không vẽ thêm hình Other screens chỉ có nó", () => {
+    const spine = chain(46, (s) => {
+      fanFlows(s)
+      const ucOf = (actor: string, from: number, to: number) => ({
+        id: `UC-${actor}`, name: actor, actor_ids: [actor], description: "", includes: [], extends: [],
+        function_ids: s.functions.filter((_, i) => i >= from && i < to).map((f) => f.id)
+      })
+      s.use_cases = [ucOf("A01", 1, 26), ucOf("A03", 26, 46)]
+    })
+    const parts = partitionScreenFlow(spine)
+    expect(parts.map((p) => p.title)).toEqual(["Screens flow (Founder)", "Screens flow (Administrator)"])
+    for (const p of parts) expect(p.diagram.nodes.map((n) => n.id)).toContain("S001")
+    expect(new Set(parts.flatMap((p) => p.diagram.nodes.map((n) => n.id)))).toEqual(new Set(spine.screens.map((s) => s.id)))
+  })
+
   it("tên màn rất dài, nhiều tab, pop-up tên dài: không tràn, issues rỗng", () => {
     const spine = chain(6, (s) => {
       s.screens[1].name = "A ridiculously long screen name that keeps going and going well past any sensible width"
