@@ -62,7 +62,7 @@ import type { CustomBlock, CustomSection, OriginalDiagram, Spine } from "../spin
 import type { Block, InlineRun, RenderedSection, RocRow, TableCell } from "./rendered-document.types.js"
 import { mediaId } from "./import-media.js"
 import { appendToFileTables, conformBlocksToFileTable } from "./file-table.js"
-import { patchFileTableRows, patchPermissionMatrix, resolveFileTableColumns, type PatchElement } from "./file-table-patch.js"
+import { matchColumnOf, patchFileTableRows, patchPermissionMatrix, resolveFileTableColumns, type PatchElement } from "./file-table-patch.js"
 import { deletedElementIds, dropDeletedElementLines, elementOfKey, isLabelLine, refreshTailBlock } from "./element-tail.js"
 import { functionBlocksLikeSibling, functionFieldValues, patchFunctionOriginal, type FunctionFieldValues, type FunctionOriginalBlock } from "./function-original.js"
 import { ACTOR_HIERARCHY_SECTION, ORPHAN_SLOT_OWNER } from "../diagram/renderers/usecase.renderer.js"
@@ -853,22 +853,35 @@ const patchElementsFor = (
   sectionId: string,
   entity: string,
   fields: readonly (string | null)[],
-  itemKeys?: ReadonlySet<string>
+  itemKeys?: ReadonlySet<string>,
+  numberOf: (sectionId: string) => string | undefined = () => undefined
 ): PatchElement[] => {
   const list = (spine as unknown as Record<string, unknown>)[entity]
   if (!Array.isArray(list)) return []
   const needed = [...new Set(fields.filter((f): f is string => !!f))]
+  // FLF-513: ghép theo đúng field của cột dùng để ghép hàng (bảng màn của file chỉ có cột tên, không có mã SCR-xx) —
+  // ghép theo mã khi file không có cột mã thì không hàng nào khớp, mọi hàng cũ bị coi là xoá rồi thêm lại cuối bảng
+  const matchAt = matchColumnOf({ entity, fields })
+  const matchKey = matchAt === null ? null : fields[matchAt]
   return (list as ({ id?: string } & Record<string, unknown>)[])
     // `itemKeys` (đoạn cụ thể): mã phần tử đã trích lúc import là đủ để biết nó thuộc đoạn này, kể cả khi AI xếp sai
     // loại (tier NFR / BR) về sau — như `segmentSpine`, không lọc lại theo `printsIn`. Không có `itemKeys` (phần nối
     // nguyên văn gộp cả mục): lọc đúng tập phần tử mục đó in ra, như `sectionItemKeys`.
     .filter((el) => el.id && (itemKeys ? itemKeys.has(segmentItemKey(entity, el.id)) : printsIn(sectionId, entity, el)))
     .map((el) => {
-      const matchField = PATCH_MATCH_FIELDS.find((f) => typeof el[f] === "string" && (el[f] as string).trim())
+      const matchField = [matchKey, ...PATCH_MATCH_FIELDS].find((f): f is string => !!f && typeof el[f] === "string" && (el[f] as string).trim() !== "")
       const matchValue = matchField ? String(el[matchField]) : String(el.id ?? "")
       const out: Record<string, string> = {}
       for (const field of needed) out[field] = patchFieldText(spine, entity, field, el[field])
-      return { matchValue, fields: out }
+      // FLF-513: ô tính năng in như bảng FlintFlow ("3.2 Authentication"), không in mã F-3.2; ô gốc nói đúng tính năng thì giữ
+      const aliases: Record<string, string[]> = {}
+      const feature = needed.includes("feature_id") ? spine.features.find((f) => f.id === el.feature_id) : undefined
+      if (feature) {
+        const number = numberOf(`feature:${feature.id}`)
+        out.feature_id = number ? `${number} ${feature.name}` : feature.name
+        aliases.feature_id = [out.feature_id, feature.name, feature.id]
+      }
+      return { matchValue, fields: out, aliases }
     })
 }
 
@@ -908,7 +921,8 @@ const patchTableInBlocks = (
   sectionId: string,
   blocks: readonly CustomBlock[],
   alreadyPatched: Set<string>,
-  itemKeys?: ReadonlySet<string>
+  itemKeys?: ReadonlySet<string>,
+  numberOf?: (sectionId: string) => string | undefined
 ): Block | null => {
   const source = blocks.find((b) => b.kind === "table" && b.rows?.length)
   if (!source?.rows) return null
@@ -918,7 +932,7 @@ const patchTableInBlocks = (
     if (!itemKeys) alreadyPatched.add(columns.entity)
     return blockFromRows(patchPermissionMatrix({ fileRows: source.rows, current: permissionGrantsOf(spine) }).rows)
   }
-  const current = patchElementsFor(spine, sectionId, columns.entity, columns.fields, itemKeys)
+  const current = patchElementsFor(spine, sectionId, columns.entity, columns.fields, itemKeys, numberOf)
   const result = patchFileTableRows({ fileRows: source.rows, columns, current })
   if (result.unmatched) return null
   if (!itemKeys) alreadyPatched.add(columns.entity)
@@ -956,6 +970,7 @@ export const buildLayoutSections = (
   // FLF-390: có mục "Phân tán" ⇒ sơ đồ triển khai in ở đó, §4.1 không in lại
   const distributionSlot = numbered.some((n) => n.section_id === "slot:distribution")
   const numbers = new Map(numbered.filter((n) => n.number).map((n) => [n.section_id, n.number]))
+  const numberOfSection = (id: string): string | undefined => numbers.get(id)
   const titles = new Map(numbered.filter((n) => n.title).map((n) => [n.section_id, n.title]))
   const stateById = new Map(states.map((s) => [s.id, s]))
   const customById = new Map<string, CustomSection>(spine.custom_sections.map((c) => [`${CUSTOM_PREFIX}${c.id}`, c]))
@@ -1243,7 +1258,7 @@ export const buildLayoutSections = (
         if (!isVerbatim(spine, part)) {
           // FLF-468 (lát B): đoạn mang bảng của file ⇒ vá đúng hàng (sửa / xoá) theo đúng phần tử của đoạn này — không
           // trộn với bảng khác cùng loại của mục (FLF-428 §5.1: 2 bảng BR liên tiếp vẫn phải tách riêng)
-          const patched = patchTableInBlocks(spine, sectionId, part.blocks, alreadyPatched, new Set(part.items))
+          const patched = patchTableInBlocks(spine, sectionId, part.blocks, alreadyPatched, new Set(part.items), numberOfSection)
           if (patched) { out.push(patched); continue }
         }
         out.push(...(isVerbatim(spine, part) ? customBlocks(verbatim, originalPng, slotFor(n.section_id, n.number), slotLookup(n.section_id, n.number)) : rebuildMarked(part.items, part.blocks)))
@@ -1252,7 +1267,7 @@ export const buildLayoutSections = (
       const blocks = customById.get(`${CUSTOM_PREFIX}${part.custom_id}`)?.blocks ?? []
       // FLF-468 (lát B): phần nối nguyên văn mang cả bảng của file (vd ChoViet §5.3 — không phần tử nào gắn vào phần nào
       // lúc import) ⇒ cũng vá theo đúng hàng, với mọi phần tử hiện tại của thực thể đó (không chỉ phần tử đã đổi).
-      const patchedTable = patchTableInBlocks(spine, sectionId, blocks, alreadyPatched)
+      const patchedTable = patchTableInBlocks(spine, sectionId, blocks, alreadyPatched, undefined, numberOfSection)
       // FLF-364: dãy có nội dung thật ⇒ bỏ chữ hướng dẫn của mẫu, như mọi phần nối
       out.push(...customBlocks(guidanceWhileEmpty(patchedTable ? blocks.filter((b) => b.kind !== "table") : blocks, template.existingSrs), originalPng, slotFor(n.section_id, n.number), slotLookup(n.section_id, n.number)))
       if (patchedTable) out.push(patchedTable)
@@ -1369,7 +1384,7 @@ export const buildLayoutSections = (
         // FLF-468 (lát B): mục mẫu cố định (`slot:business_rules` / `slot:messages`…) không đi qua `segmentBlocks`
         // (không nằm trong `SECTION_ITEM_ARRAYS`) — bảng gốc của file nằm ở đúng mục riêng lúc chưa rebind
         // (`customById`/`sourceId` trên). Vá đúng hàng theo bảng đó thay bảng FlintFlow vừa dựng (ChoViet §5.3).
-        const patchedTable = original ? patchTableInBlocks(spine, n.section_id, original.blocks, new Set()) : null
+        const patchedTable = original ? patchTableInBlocks(spine, n.section_id, original.blocks, new Set(), undefined, numberOfSection) : null
         if (patchedTable) {
           const at = blocks.findIndex((b) => b.type === "table")
           if (at >= 0) blocks.splice(at, 1, patchedTable)
