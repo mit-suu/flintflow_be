@@ -427,7 +427,7 @@ describe("assemble()", () => {
   })
 
   describe("review T7 - §I hiển thị tên người ghi thay vì userId thô", () => {
-    it("system ⇒ 'System'; user có tên ⇒ tên; user không còn ⇒ id rút gọn", async () => {
+    it("system ⇒ 'System'; user có tên ⇒ tên; user không còn ⇒ dấu gạch (không in mã tài khoản)", async () => {
       changeDb.setRows([
         { projectId: PROJECT, txn: "t1", at: new Date("2026-09-01T00:00:00.000Z"), by: "650000000000000000000010", reason: "seed", op: "add", step_id: null, seq: 1 },
         { projectId: PROJECT, txn: "t2", at: new Date("2026-09-02T00:00:00.000Z"), by: "system", reason: "waive vì ngoài phạm vi bản này", op: "set", step_id: null, seq: 2 },
@@ -441,7 +441,7 @@ describe("assemble()", () => {
 
       expect(doc.recordOfChanges[0].in_charge).toBe("Alice")
       expect(doc.recordOfChanges[1].in_charge).toBe("System")
-      expect(doc.recordOfChanges[2].in_charge).toBe("65000000…")
+      expect(doc.recordOfChanges[2].in_charge).toBe("-")
     })
 
     it("FLF-411 (U2-6): lô của CR (by = mã CR) ⇒ tên người tạo CR, không in mã CR", async () => {

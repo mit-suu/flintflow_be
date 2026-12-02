@@ -83,6 +83,8 @@ export const changeRequestDtoSchema = z.object({
   created_by: id,
   /** Tên người tạo CR (BA giữ đề xuất) — BF §3.2 "treo ở người đó". */
   created_by_name: z.string().nullable().optional(),
+  /** Email người tạo CR, hiện cạnh tên để phân biệt người trùng tên. */
+  created_by_email: z.string().nullable().optional(),
   submitted_at: isoDateTime.nullable(),
   decided_by: id.nullable(),
   closed_reason: z.string().nullable(),

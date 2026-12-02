@@ -20,6 +20,7 @@ import mongoose from "mongoose"
 import type { Change, Spine } from "./spine.types.js"
 import { sectionsOfPath } from "./section-registry.js"
 import { projectKey, publishRealtime, type SpineWriteSource, type SpineWrittenEvent } from "../../shared/realtime/project-events.js"
+import { userLabel } from "../user/user-identity.js"
 
 export const MAX_EVENT_SECTIONS = 8
 export const DEBOUNCE_MS = 1500
@@ -55,14 +56,6 @@ export const sectionsOfChanges = (spine: Spine, changes: Pick<Change, "path" | "
 
 const db = () => mongoose.connection.db
 
-const userNameOf = async (id: string): Promise<string | null> => {
-  const user = (await db()?.collection("users").findOne({ _id: new mongoose.Types.ObjectId(id) }, { projection: { name: 1, email: 1 } })) as
-    | { name?: string; email?: string }
-    | null
-    | undefined
-  return user?.name || user?.email || null
-}
-
 const crCreatorOf = async (projectId: string, crId: string): Promise<string | null> => {
   const cr = (await db()?.collection("changerequests").findOne(
     { projectId: new mongoose.Types.ObjectId(projectId), cr_id: crId },
@@ -76,7 +69,8 @@ export interface EventLookups {
   crCreator: (projectId: string, crId: string) => Promise<string | null>
 }
 
-const defaultLookups: EventLookups = { userName: userNameOf, crCreator: crCreatorOf }
+/** Banner / chuông "ai đang ghi" hiện "Tên (email)" để phân biệt người trùng tên. */
+const defaultLookups: EventLookups = { userName: userLabel, crCreator: crCreatorOf }
 
 // ─── gộp + phát ──────────────────────────────────────────────────
 
