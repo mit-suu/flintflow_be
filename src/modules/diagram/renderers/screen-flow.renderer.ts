@@ -66,7 +66,7 @@ const halve = (screens: Screen[]): Screen[][] => {
  * nhóm khác thì bỏ (actor tổng quát thường chỉ có phần chung); màn chưa nối actor nào thành nhóm cuối. Dưới hai actor,
  * hoặc quá `MAX_UNLINKED_SHARE` số màn chưa nối actor ⇒ rỗng (renderer chia theo feature như trước).
  */
-const byActor = (spine: Spine, screens: Screen[], labels: DiagramLabels): { name: string | undefined; screens: Screen[] }[] => {
+const byActor = (spine: Spine, screens: Screen[], labels: DiagramLabels): { name: string | undefined; screens: Screen[]; orphan?: true }[] => {
   const sets = screenActorSets(spine)
   const parents = actorParents(spine.actors)
   const used = new Set([...sets.values()].flat())
@@ -83,7 +83,7 @@ const byActor = (spine: Spine, screens: Screen[], labels: DiagramLabels): { name
   const orphans = screens.filter((s) => (sets.get(s.id) ?? []).length === 0)
   // Liên kết màn ↔ actor còn thưa thì hình theo actor vừa thiếu màn vừa thiếu lối vào ⇒ chia theo feature
   if (kept.length < 2 || orphans.length > screens.length * MAX_UNLINKED_SHARE) return []
-  return orphans.length > 0 ? [...kept, { name: labels.otherScreens, screens: orphans }] : kept
+  return orphans.length > 0 ? [...kept, { name: labels.otherScreens, screens: orphans, orphan: true as const }] : kept
 }
 
 const meta = (): Pick<RenderedPart, "kind" | "section" | "owner_kind" | "owner_id"> => ({ kind: "screen_flow", section: SCREEN_FLOW_SECTION, owner_kind: null, owner_id: null })
@@ -141,13 +141,20 @@ export const partitionScreenFlow = (spine: Spine, labels: DiagramLabels = DIAGRA
   }
   const withAncestors = (screens: Screen[]): Screen[] =>
     [lift(screens, Number.MAX_SAFE_INTEGER), lift(screens, 1)].find((c) => c.length === screens.length || readable(c)) ?? screens
-  return groups.flatMap(({ name, screens }) => {
+  const partsOf = (name: string | undefined, screens: Screen[]) => {
     const pieces = split(screens)
     return pieces.map((piece, i) => {
       const part = [name, pieces.length > 1 ? `${i + 1}/${pieces.length}` : undefined].filter((x) => x !== undefined).join(", ")
       return { title: labels.screensFlowTitle(part || undefined), diagram: diagramOf(withAncestors(piece)) }
     })
-  })
+  }
+  const parts = groups.filter((g) => !("orphan" in g)).flatMap(({ name, screens }) => partsOf(name, screens))
+  // FLF-518: màn chưa nối actor mà đã có mặt ở hình của actor (màn vào như Login, kèm theo làm màn trên đường) không vẽ thêm
+  // hình "Other screens" chỉ để lặp lại nó; hình đó chỉ còn các màn chưa có mặt ở hình nào
+  const shown = new Set(parts.flatMap((p) => p.diagram.nodes.map((n) => n.id)))
+  const orphanGroup = groups.find((g) => "orphan" in g)
+  const rest = orphanGroup ? orphanGroup.screens.filter((s) => !shown.has(s.id)) : []
+  return rest.length > 0 && orphanGroup ? [...parts, ...partsOf(orphanGroup.name, rest)] : parts
 }
 
 export const renderScreenFlow: Renderer = (spine, _ownerId, labels = DIAGRAM_LABELS.en) =>

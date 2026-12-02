@@ -22,7 +22,9 @@ interface LabelDef {
 
 /** Nhãn đặc tả chức năng (mẫu FPT "Function trigger / description / details", đặc tả use case kiểu IEEE). */
 export const FUNCTION_LABELS: readonly LabelDef[] = [
-  { field: "trigger", labels: ["function trigger", "trigger", "triggers", "navigation path", "timing frequency", "timing", "kích hoạt", "điều kiện kích hoạt"] },
+  // FLF-518: "Navigation path" tách riêng — vẫn nối vào trigger, đồng thời là nguồn dự phòng của màn hình (chặng cuối)
+  { field: "navigation_path", labels: ["navigation path", "đường dẫn điều hướng"] },
+  { field: "trigger", labels: ["function trigger", "trigger", "triggers", "timing frequency", "timing", "kích hoạt", "điều kiện kích hoạt"] },
   { field: "description", labels: ["purpose", "description", "function description", "brief description", "summary", "mục đích", "mô tả"] },
   { field: "screen_id", labels: ["interface", "screen", "màn hình", "giao diện"] },
   { field: "normal", labels: ["normal case", "normal cases", "normal flow", "main flow", "basic flow", "main success scenario", "luồng chính"] },
@@ -135,6 +137,32 @@ export const sentences = (parts: readonly string[]): string[] =>
     .map((x) => x.replace(/[.;]$/, "").trim())
     .filter(Boolean)
 
+/**
+ * FLF-518: tên màn trong giá trị "Interface" — câu mô tả màn của mẫu FPT / bản xuất FlintFlow là `Login screen: "…" text, …
+ * button.` / `Màn hình Login: …` / `Pop-up X: …`, không phải tên màn trơn. Lấy phần trước dấu ": " đầu tiên (`Login screen`);
+ * giá trị không có ": " ⇒ giữ nguyên (đã là tên màn, vd "Sign-up screen").
+ */
+export const screenHeadOf = (value: string): string => value.replace(/:$/, "").trim().split(/:\s/)[0].trim()
+
+/** `screenHeadOf` rồi bỏ chữ screen / pop-up / màn hình — dùng khi tên nguyên cụm không khớp màn nào (`spine-builder`). */
+export const screenRefOf = (value: string): string => {
+  const head = screenHeadOf(value)
+  return head
+    .replace(/^(?:màn hình|man hinh|pop-?up|screen)\s+/i, "")
+    .replace(/\s+(?:screen|pop-?up|page)$/i, "")
+    .replace(/^["“']|["”']$/g, "")
+    .trim()
+}
+
+/** Chặng cuối của "Navigation path" (`Home > Grades > Grade Entry` ⇒ `Grade Entry`); "N/A" ⇒ rỗng. */
+export const lastNavigationStep = (value: string): string => {
+  const last = value.split(/\s*(?:>|→|->|»)\s*/).pop()?.trim() ?? ""
+  return NOT_APPLICABLE.test(last) ? "" : last
+}
+
+/** Giá trị "không có" của mẫu (chức năng chạy nền không có màn). */
+const NOT_APPLICABLE = /^(?:n\/?a|none|không có|-)$/i
+
 const BR_CODE = /\bBR[-_ ]?\d{1,4}\b/gi
 /** Câu bắt đầu bằng mã quy tắc ("BR-11: …") — đã thành `business_rule_ids`, không lặp lại thành kiểm tra. */
 const STARTS_WITH_BR = /^BR[-_ ]?\d{1,4}\b/i
@@ -146,9 +174,12 @@ const STARTS_WITH_BR = /^BR[-_ ]?\d{1,4}\b/i
 export const functionSpecValue = (values: Map<string, string[]>): Record<string, unknown> => {
   const out: Record<string, unknown> = {}
   const get = (f: string) => values.get(f) ?? []
-  if (get("trigger").length) out.trigger = get("trigger").join("; ")
+  const trigger = [...get("navigation_path"), ...get("trigger")]
+  if (trigger.length) out.trigger = trigger.join("; ")
   if (get("description").length) out.description = get("description").join("\n")
-  if (get("screen_id").length) out.screen_id = get("screen_id")[0].replace(/:$/, "").trim()
+  const head = get("screen_id").length ? screenHeadOf(get("screen_id")[0]) : ""
+  const screen = (NOT_APPLICABLE.test(head) ? "" : head) || lastNavigationStep(get("navigation_path")[0] ?? "")
+  if (screen) out.screen_id = screen
   if (get("normal").length) out.normal = flowSteps(get("normal"))
   if (get("abnormal").length) out.abnormal = sentences(get("abnormal"))
   const rules = get("business_rule_ids")
