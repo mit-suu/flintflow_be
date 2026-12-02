@@ -9,6 +9,7 @@ import type { Op } from "../spine/op.types.js"
 import type { ActivityFlow, ActivityNode, ActivityNodeKind, EntityAttribute, EntityState, EntityTransition, FlowEdge, FunctionInteraction, Spine } from "../spine/spine.types.js"
 import { IdAllocator, compactKey, entityKey, nameKey } from "./extracted-entities.js"
 import { foldText } from "./text-similarity.js"
+import { screenRefOf } from "./spec-fields.js"
 import { messageTypeOf } from "../spine/message-type.js"
 import { isVietnamese, normalizeCommonCategory } from "../render/labels.js"
 
@@ -681,7 +682,8 @@ export const buildImportOps = (
     return activity.activity_nodes.length ? activity : {}
   }
   for (const f of of("functions").filter(skip(spine.functions))) {
-    const screenId = resolveScreen(f.value.screen_id)
+    // FLF-518: AI / bản nháp cũ có thể trả cả câu "Login screen: …" ⇒ thử lại với tên màn tách từ câu đó
+    const screenId = resolveScreen(f.value.screen_id) ?? resolveScreen(screenRefOf(str(f.value.screen_id)))
     const featureId = screenId ? featureOf(ops, screenId) ?? featureOr(f.value.feature_id) : featureOr(f.value.feature_id)
     const group = `${featureId}|${screenId ? "screen" : "nonscreen"}`
     const fnOrder = orderIn.get(group) ?? 0

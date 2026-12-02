@@ -178,7 +178,8 @@ export const DIAGRAM_ENGINES: Readonly<Record<DiagramKind, string>> = Object.fre
   // svg@3 (FLF-421): hình phân cấp actor nối kiểu cây (thanh ngang chung, một tam giác mỗi cha) ⇒ hình cũ stale, vẽ lại
   // svg@4 (P10): tài liệu upload theo trần 30 use case mỗi hình, quá trần tách theo nhóm chức năng ⇒ hình cũ stale, vẽ lại
   usecase: "svg@4",
-  screen_flow: "svg@3",
+  // svg@4 (FLF-518): màn chưa nối actor đã có mặt ở hình của actor thì không vẽ thêm hình "Other screens" ⇒ hình cũ stale, vẽ lại
+  screen_flow: "svg@4",
   // svg@2 (P10): ERD tách nhiều hình vẽ quan hệ vắt qua chỗ cắt ở cả hai hình (hộp nét đứt "xem hình i/n") ⇒ hình cũ stale
   erd: "svg@2",
   class: "svg@1",
