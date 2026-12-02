@@ -11,7 +11,7 @@
  * chiếu actor / use case / vai trò (việc đó `section-renderer.ts` đã làm khi dựng bảng FlintFlow).
  *
  * Ghép hàng ↔ phần tử theo cột "mã" (ưu tiên field `code`, rồi `id`, không có thì theo cột `name`): hàng khớp được
- * phần tử hiện tại ⇒ chỉ ghi lại ô có field (ô không có field — "Feature", ghi chú riêng của khách — giữ nguyên văn),
+ * phần tử hiện tại ⇒ chỉ ghi lại ô có field (ô không có field — ghi chú riêng của khách — giữ nguyên văn; ô tham chiếu viết khác cách nhưng cùng nghĩa cũng giữ, FLF-513),
  * ô giữ nguyên nếu chữ không đổi; hàng không khớp phần tử nào ⇒ phần tử đã bị CR xoá, bỏ hàng. Phần tử không khớp
  * được hàng nào ⇒ phần tử mới của CR, thêm hàng cuối bảng theo đúng cột của file.
  */
@@ -73,6 +73,11 @@ export interface PatchElement {
   matchValue: string
   /** field (không tiền tố thực thể) ⇒ chuỗi hiển thị hiện tại — chỉ cần các field mà `columns.fields` có dùng. */
   fields: Readonly<Record<string, string>>
+  /**
+   * FLF-513: field tham chiếu ⇒ các cách viết cùng nghĩa của giá trị hiện tại (tên, mã…). Ô của file đúng bằng một cách
+   * viết, hoặc kết thúc bằng nó (file ghi "3.2 Authentication" cho tính năng "Authentication"), là chưa đổi ⇒ giữ chữ gốc.
+   */
+  aliases?: Readonly<Record<string, readonly string[]>>
 }
 
 export interface PatchFileTableInput {
@@ -92,6 +97,12 @@ export interface PatchFileTableResult {
    * nguyên văn + cờ vàng ("Cần chốt" #2) thay vì dùng `rows` ở đây.
    */
   unmatched: boolean
+}
+
+/** Ô của file nói đúng giá trị hiện tại theo một cách viết khác (FLF-513) — không ghi đè chữ gốc. */
+const sameMeaning = (cell: string, aliases: readonly string[] | undefined): boolean => {
+  const c = norm(cell)
+  return !!c && !!aliases?.some((a) => { const x = norm(a); return !!x && (c === x || c.endsWith(` ${x}`)) })
 }
 
 /** Không vá được: trả lại nguyên bảng file, đánh dấu `unmatched`. */
@@ -123,8 +134,9 @@ export const patchFileTableRows = (input: PatchFileTableInput): PatchFileTableRe
     const el = current[at]
     keptRows.push(row.map((cell, col) => {
       const field = columns.fields[col]
-      if (!field) return cell // cột không có field tương ứng — giữ nguyên văn (vd "Feature" của bảng màn)
+      if (!field) return cell // cột không có field tương ứng — giữ nguyên văn (vd ghi chú riêng của khách)
       const current = el.fields[field]
+      if (sameMeaning(cell, el.aliases?.[field])) return cell
       return current !== undefined && current !== cell ? current : cell
     }))
   }
