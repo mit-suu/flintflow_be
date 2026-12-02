@@ -1296,6 +1296,51 @@ describe("FLF-511 — mỗi hình use case / phân cấp in đúng chỗ, đúng
   })
 })
 
+describe("FLF-518 — chỗ hình luồng màn / ERD gốc đã bỏ: mỗi hình FlintFlow in đúng một chỗ", () => {
+  type CBlock = Spine["custom_sections"][number]["blocks"][number]
+  const DESC = "Rectangles are screens."
+  const slot = (kind: "screen_flow" | "erd"): CBlock => ({ kind: "image", text: "", rows: null, image_ref: null, diagram: { kind, source_hash: "old" } })
+  const para = (text: string): CBlock => ({ kind: "paragraph", text, rows: null, image_ref: null })
+  const dg = (id: string, kind: "screen_flow" | "erd", title: string): Spine["diagrams"][number] => ({
+    id,
+    kind,
+    format: "svg",
+    source: `<svg xmlns="http://www.w3.org/2000/svg"><title>${title}</title></svg>`,
+    section: kind === "erd" ? "fixed:3.1.5" : "fixed:3.1.1",
+    owner_kind: null,
+    owner_id: null,
+    render_status: "ok",
+    source_hash: "new",
+    rendered_at: null
+  })
+  const build = (blocks: CBlock[], diagrams: Spine["diagrams"]) => {
+    const s: Spine = { ...createEmptySpine({ name: "FAP" }), custom_sections: [{ id: "CS06", heading: "3.1.1 Screens Flow", level: 1, source: "import", blocks }], diagrams }
+    const layout: TemplateLayout = { language: "en", layout: [entry(0, "3.1.1 Screens Flow", 1, "custom:CS06")] }
+    const { sections } = buildLayoutSections(s, layout, [], { diagramPng: (id) => `ref:${id}` })
+    return (sections.find((x) => x.id === "custom:CS06")?.blocks ?? []).map((b) =>
+      b.type === "image" ? `${String(b.png)}${b.caption ? ` [${b.caption}]` : ""}` : b.type === "paragraph" ? b.runs.map((r) => r.text).join("") : b.type
+    )
+  }
+  const actorSlots = (...actors: string[]): CBlock[] => actors.flatMap((a) => [slot("screen_flow"), para(`Screens flow (${a})`), para(DESC)])
+
+  it("mỗi chỗ actor nhận đúng hình của actor đó; hình mới không khớp chỗ nào in sau chỗ cuối", () => {
+    const out = build(actorSlots("Student", "Lecturer"), [
+      dg("D11", "screen_flow", "Screens flow (Student)"),
+      dg("D11-2", "screen_flow", "Screens flow (Lecturer)"),
+      dg("D11-3", "screen_flow", "Screens flow (Other screens)")
+    ])
+    expect(out).toEqual(["ref:D11", "Screens flow (Student)", DESC, "ref:D11-2", "Screens flow (Lecturer)", "ref:D11-3 [Screens flow (Other screens)]", DESC])
+  })
+
+  it("chú thích file không khớp tiêu đề hình (ERD tách lại 3 ⇒ 4 hình): mọi hình ở chỗ đầu, bỏ chú thích (i/3) của file", () => {
+    const out = build(
+      [slot("erd"), para("Entity Relationship Diagram (1/3)"), slot("erd"), para("Entity Relationship Diagram (2/3)"), slot("erd"), para("Entity Relationship Diagram (3/3)")],
+      [1, 2, 3, 4].map((i) => dg(`D12-${i}`, "erd", `Entity Relationship Diagram (${i}/4)`))
+    )
+    expect(out).toEqual([1, 2, 3, 4].map((i) => `ref:D12-${i} [Entity Relationship Diagram (${i}/4)]`))
+  })
+})
+
 describe("FLF-513 — bảng màn hình của file (fixed:3.1.2) giữ chữ cột Feature khi CR thêm màn", () => {
   const scr = (id: string, feature_id: string, name: string): Spine["screens"][number] => ({ id, feature_id, name, description: `${name} desc.`, flow_to: [], is_popup: false, tabs: [], primary_function_id: null, queue_order: null, detail_status: "placeholder" })
   const features: Spine["features"] = [{ id: "F-3.2", name: "Authentication", order: 0 }, { id: "F-3.7", name: "Grades", order: 1 }]
