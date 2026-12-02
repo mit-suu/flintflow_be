@@ -20,6 +20,7 @@ import { ChangeRequest } from "./change-request.model.js"
 import type { CrStatus } from "./change-request.state.js"
 import { elementValue, isArrayPath, sha256, unchangedSince, valueText } from "./spine-location.js"
 import { merge3 } from "../spine/concurrent-merge.js"
+import { userLabel } from "../user/user-identity.js"
 
 type Row = Record<string, unknown>
 const isRow = (v: unknown): v is Row => typeof v === "object" && v !== null && !Array.isArray(v)
@@ -92,23 +93,22 @@ export const classifyAtConfirm = (current: Spine, path: string, proposal: Locati
 
 // ─── ai đã sửa ───────────────────────────────────────────────────
 
-export const userName = async (id: string): Promise<string | null> => {
-  if (!mongoose.isValidObjectId(id)) return null
-  const user = (await mongoose.connection.db?.collection("users").findOne({ _id: new mongoose.Types.ObjectId(id) }, { projection: { name: 1, email: 1 } })) as
-    | { name?: string; email?: string }
-    | null
-    | undefined
-  return user?.name || user?.email || null
-}
+/** Người giữ / người ghi một CR: tài khoản đã tạo CR ("Tên (email)"); tài khoản không còn ⇒ người yêu cầu ghi trên CR. */
+export const crOwnerLabel = async (cr: { created_by?: unknown; requester?: string | null }): Promise<string | null> =>
+  (cr.created_by ? await userLabel(String(cr.created_by)) : null) || cr.requester?.trim() || null
 
-/** Tên người cho một `by` của change: mã CR ⇒ "CR-003 (người yêu cầu)"; id người dùng ⇒ tên; khác ⇒ nguyên văn. */
+/**
+ * Tên người cho một `by` của change: mã CR ⇒ "Tên (email) (CR-003)"; mã tài khoản ⇒ "Tên (email)", tài khoản không còn ⇒
+ * "người khác" (không in mã thô lên UI); khác (system, import) ⇒ nguyên văn.
+ */
 export const actorName = async (projectId: mongoose.Types.ObjectId | string, by: string): Promise<string> => {
   if (/^CR-\d+$/.test(by)) {
     const cr = await ChangeRequest.findOne({ projectId, cr_id: by }).select("requester created_by").lean()
-    const who = cr?.requester || (cr?.created_by ? await userName(String(cr.created_by)) : null)
+    const who = cr ? await crOwnerLabel(cr) : null
     return who ? `${who} (${by})` : by
   }
-  return (await userName(by)) ?? by
+  if (mongoose.isValidObjectId(by)) return (await userLabel(by)) ?? "người khác"
+  return by
 }
 
 /** Lần sửa gần nhất chạm phần tử `path` (chính nó, field con, hoặc phần tử trong mảng `arr[]`). */
@@ -194,7 +194,7 @@ export const othersPending = async (projectId: mongoose.Types.ObjectId, crId: st
     .select("cr_id requester created_by")
     .lean()
   // BF §3.2 "BA1 có bản sửa chưa xác nhận": người giữ đề xuất là BA đã tạo CR (không phải người yêu cầu ghi trong nguồn)
-  const open = new Map(await Promise.all(crs.map(async (c) => [c.cr_id, (await userName(String(c.created_by))) ?? c.requester ?? ""] as const)))
+  const open = new Map(await Promise.all(crs.map(async (c) => [c.cr_id, (await crOwnerLabel(c)) ?? ""] as const)))
   for (const r of rows) {
     if (!open.has(r.cr_id)) continue
     const list = out.get(r.path) ?? []
@@ -216,7 +216,7 @@ export interface PendingSectionRow {
 export const pendingSections = async (projectId: mongoose.Types.ObjectId | string): Promise<PendingSectionRow[]> => {
   const crs = await ChangeRequest.find({ projectId, status: { $in: OPEN_STATUSES } }).select("cr_id requester created_by").lean()
   if (!crs.length) return []
-  const who = new Map(await Promise.all(crs.map(async (c) => [c.cr_id, (await userName(String(c.created_by))) ?? c.requester ?? c.cr_id] as const)))
+  const who = new Map(await Promise.all(crs.map(async (c) => [c.cr_id, (await crOwnerLabel(c)) ?? c.cr_id] as const)))
   const rows = await ChangeLocation.find({ projectId, cr_id: { $in: [...who.keys()] }, conclusion: { $in: ["edit", "comment"] } })
     .select("cr_id section_id")
     .lean()
