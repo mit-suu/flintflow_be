@@ -71,6 +71,12 @@ const groupByTxn = (changes: readonly Change[]): TxnGroup[] => {
   return [...groups.values()].sort((a, b) => a.first_seq - b.first_seq)
 }
 
+/**
+ * Lô "Xoá đoạn này" (và hoàn tác của nó) là thay đổi hệ thống gắn với file nền + `removed_blocks` của profile: undo chung chỉ đảo được
+ * phần Spine nên để lại tài liệu nửa vời (đoạn hiện lại mà cờ vẫn đóng). Hoàn tác đi qua `/guidance-removals/:id/revert`.
+ */
+const GUIDANCE_REMOVAL_TXN_PREFIX = "guidance-removal:"
+
 const isRevertGroup = (group: TxnGroup): boolean => group.changes.every((c) => c.op === "revert")
 
 const touchesUserData = (group: TxnGroup): boolean =>
@@ -100,7 +106,7 @@ export const findUndoTarget = (changes: readonly Change[]): UndoTarget | null =>
 
   for (let i = groups.length - 1; i >= 0; i--) {
     const group = groups[i]
-    if (consumed.has(group.txn) || !touchesUserData(group)) continue
+    if (consumed.has(group.txn) || group.txn.startsWith(GUIDANCE_REMOVAL_TXN_PREFIX) || !touchesUserData(group)) continue
     return { txn: group.txn, first_seq: group.first_seq, last_seq: group.last_seq }
   }
   return null

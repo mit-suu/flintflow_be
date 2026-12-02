@@ -35,7 +35,18 @@
 import { createHash } from "node:crypto"
 import { listSections, type SectionDef } from "../spine/section-registry.js"
 import type { SectionStateView } from "../spine/section-status.js"
-import { diagramKey, isOriginalStale, keptOriginalKinds, originalKey, originalSectionOf, ORIGINAL_DIAGRAM_SECTION, OWNER_DIAGRAM_KINDS } from "../spine/original-diagram.js"
+import {
+  diagramKey,
+  isOriginalStale,
+  keptOriginalKinds,
+  originalKey,
+  originalSectionOf,
+  originalSlots,
+  ORIGINAL_DIAGRAM_SECTION,
+  OWNER_DIAGRAM_KINDS,
+  OWNER_KIND_ORIGINAL_SLOT,
+  type OriginalSlot
+} from "../spine/original-diagram.js"
 import {
   asPrintedIn,
   homedItems,
@@ -47,13 +58,19 @@ import {
   segmentItemHashes,
   type SectionSegments
 } from "../spine/segment-hash.js"
-import type { CustomBlock, CustomSection, OriginalDiagram, Spine } from "../spine/spine.types.js"
+import type { CustomBlock, CustomSection, OriginalDiagram, OriginalDiagramKind, Spine } from "../spine/spine.types.js"
+import { svgTitleOf } from "../diagram/renderers/common.js"
+import { planWholeDiagramSlots, type WholeSlotPlan } from "./whole-diagram-slots.js"
+
+/** FLF-518: loại sơ đồ của cả hệ thống — chỗ hình gốc chia hình theo chú thích (`planWholeDiagramSlots`). */
+const WHOLE_DIAGRAM_KINDS: readonly OriginalDiagramKind[] = ["context", "screen_flow", "erd"]
 import type { Block, InlineRun, RenderedSection, RocRow, TableCell } from "./rendered-document.types.js"
 import { mediaId } from "./import-media.js"
 import { appendToFileTables, conformBlocksToFileTable } from "./file-table.js"
-import { patchFileTableRows, patchPermissionMatrix, resolveFileTableColumns, type PatchElement } from "./file-table-patch.js"
+import { matchColumnOf, patchFileTableRows, patchPermissionMatrix, resolveFileTableColumns, type PatchElement } from "./file-table-patch.js"
 import { deletedElementIds, dropDeletedElementLines, elementOfKey, isLabelLine, refreshTailBlock } from "./element-tail.js"
 import { functionBlocksLikeSibling, functionFieldValues, patchFunctionOriginal, type FunctionFieldValues, type FunctionOriginalBlock } from "./function-original.js"
+import { ACTOR_HIERARCHY_SECTION, ORPHAN_SLOT_OWNER } from "../diagram/renderers/usecase.renderer.js"
 import { defaultSectionTitle, functionDiagramBlocks, generatedDiagramBlocks, renderContentSlot, renderSection, screenLayoutImages, type SectionRenderContext } from "./section-renderer.js"
 import { sentencesFor } from "./labels.js"
 import { originalSectionOfScreen } from "../diagram/screen-originals.js"
@@ -328,13 +345,28 @@ const customTable = (rows: string[][]): Block | null => {
 /** Chỗ đặt hình vẽ lại (bug #16): khối ảnh không còn file nhưng giữ `diagram` ⇒ hình FlintFlow in đúng chỗ đó. */
 export const redrawSlotOf = (b: CustomBlock): OriginalDiagram | null => (b.kind === "image" && !b.image_ref && b.diagram ? b.diagram : null)
 
+/**
+ * FLF-511: tra chỗ hình gốc của một khối ảnh. Tra theo THAM CHIẾU `diagram` của khối (không theo vị trí trong mảng truyền vào):
+ * các nơi gọi `customBlocks` truyền mảng con / bản sao của `blocks` nên chỉ số trong mảng đó không phải thứ tự chỗ; bản sao
+ * nông `{ ...b }` vẫn giữ nguyên tham chiếu `diagram`. Không tìm thấy ⇒ `undefined` ⇒ khối được in theo nhánh khối cũ.
+ */
+export interface SlotLookup {
+  of: (diagram: OriginalDiagram) => OriginalSlot | undefined
+  /** Khối in thêm ngay sau chỗ (sau chú thích của chỗ nếu có): hình `orphan` đi sau chỗ use case cuối cùng. */
+  after?: (slot: OriginalSlot) => Block[]
+  /** FLF-518: `false` ⇒ bỏ đoạn chú thích của file tại chỗ (hình in ở đó không phải hình chú thích nói tới). Mặc định giữ. */
+  keepCaption?: (slot: OriginalSlot) => boolean
+}
+
 export const customBlocks = (
   blocks: readonly CustomBlock[],
   imagePng?: (imageRef: string) => string | undefined,
-  redrawn?: (d: OriginalDiagram) => Block[]
+  redrawn?: (d: OriginalDiagram, slot?: OriginalSlot) => Block[],
+  slots?: SlotLookup
 ): Block[] => {
   const out: Block[] = []
-  for (const b of blocks) {
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i]
     switch (b.kind) {
       case "paragraph":
         if (b.text.trim()) out.push({ type: "paragraph", runs: runs(b.text) })
@@ -352,19 +384,42 @@ export const customBlocks = (
         break
       }
       case "image": {
-        const slot = redrawSlotOf(b)
-        if (slot) {
-          out.push(...(redrawn?.(slot) ?? []))
-          break
+        const placeholder = redrawSlotOf(b)
+        const found = b.diagram ? slots?.of(b.diagram) : undefined
+        // Đoạn ngắn ngay sau khối ảnh = chú thích của chỗ (cách file đặt chú thích)
+        const caption = found && found.caption && isCaptionOf(blocks, i) && blocks[i + 1].text.trim() === found.caption ? found.caption : null
+        let keepCaption = true
+        if (placeholder) {
+          const drawn = redrawn?.(placeholder, found) ?? []
+          if (found && (found.members || found.kind !== "usecase")) {
+            // Có `members` / sơ đồ cả hệ thống (FLF-518): hình đã mang chú thích của chỗ (tiêu đề SVG) ⇒ bỏ chú thích của hình
+            // nếu trùng đoạn chú thích ngay sau
+            out.push(...drawn.map((x) => (x.type === "image" && caption && x.caption === caption ? { ...x, caption: undefined } : x)))
+          } else out.push(...drawn)
+          // Chỗ hình gốc không còn hình nào để in ⇒ chú thích mô tả ảnh đã bỏ cũng bỏ (không để chú thích mồ côi)
+          if (found && (drawn.length === 0 || slots?.keepCaption?.(found) === false)) keepCaption = false
+        } else {
+          const png = b.image_ref ? imagePng?.(b.image_ref) : undefined
+          if (png) out.push({ type: "image", png, ...(b.text.trim() ? { caption: b.text.trim() } : {}) })
+          else out.push({ type: "paragraph", runs: [{ text: b.text.trim() ? `[Image: ${b.text.trim()}]` : "[Image]", italic: true }] })
         }
-        const png = b.image_ref ? imagePng?.(b.image_ref) : undefined
-        if (png) out.push({ type: "image", png, ...(b.text.trim() ? { caption: b.text.trim() } : {}) })
-        else out.push({ type: "paragraph", runs: [{ text: b.text.trim() ? `[Image: ${b.text.trim()}]` : "[Image]", italic: true }] })
+        if (found && caption) {
+          // Chú thích đi trước phần in thêm của chỗ (hình `orphan` đứng sau chú thích của chỗ cuối cùng)
+          if (keepCaption) out.push({ type: "paragraph", runs: runs(caption) })
+          i++
+        }
+        if (found) out.push(...(slots?.after?.(found) ?? []))
         break
       }
     }
   }
   return out
+}
+
+/** Khối `blocks[index]` là ảnh có chú thích là đoạn ngắn ngay sau nó (cùng luật với `captionOfBlock` của `originalSlots`). */
+const isCaptionOf = (blocks: readonly CustomBlock[], index: number): boolean => {
+  const next = blocks[index + 1]
+  return blocks[index]?.kind === "image" && next?.kind === "paragraph" && next.text.trim().length > 0 && next.text.trim().length <= 200
 }
 
 /**
@@ -806,22 +861,35 @@ const patchElementsFor = (
   sectionId: string,
   entity: string,
   fields: readonly (string | null)[],
-  itemKeys?: ReadonlySet<string>
+  itemKeys?: ReadonlySet<string>,
+  numberOf: (sectionId: string) => string | undefined = () => undefined
 ): PatchElement[] => {
   const list = (spine as unknown as Record<string, unknown>)[entity]
   if (!Array.isArray(list)) return []
   const needed = [...new Set(fields.filter((f): f is string => !!f))]
+  // FLF-513: ghép theo đúng field của cột dùng để ghép hàng (bảng màn của file chỉ có cột tên, không có mã SCR-xx) —
+  // ghép theo mã khi file không có cột mã thì không hàng nào khớp, mọi hàng cũ bị coi là xoá rồi thêm lại cuối bảng
+  const matchAt = matchColumnOf({ entity, fields })
+  const matchKey = matchAt === null ? null : fields[matchAt]
   return (list as ({ id?: string } & Record<string, unknown>)[])
     // `itemKeys` (đoạn cụ thể): mã phần tử đã trích lúc import là đủ để biết nó thuộc đoạn này, kể cả khi AI xếp sai
     // loại (tier NFR / BR) về sau — như `segmentSpine`, không lọc lại theo `printsIn`. Không có `itemKeys` (phần nối
     // nguyên văn gộp cả mục): lọc đúng tập phần tử mục đó in ra, như `sectionItemKeys`.
     .filter((el) => el.id && (itemKeys ? itemKeys.has(segmentItemKey(entity, el.id)) : printsIn(sectionId, entity, el)))
     .map((el) => {
-      const matchField = PATCH_MATCH_FIELDS.find((f) => typeof el[f] === "string" && (el[f] as string).trim())
+      const matchField = [matchKey, ...PATCH_MATCH_FIELDS].find((f): f is string => !!f && typeof el[f] === "string" && (el[f] as string).trim() !== "")
       const matchValue = matchField ? String(el[matchField]) : String(el.id ?? "")
       const out: Record<string, string> = {}
       for (const field of needed) out[field] = patchFieldText(spine, entity, field, el[field])
-      return { matchValue, fields: out }
+      // FLF-513: ô tính năng in như bảng FlintFlow ("3.2 Authentication"), không in mã F-3.2; ô gốc nói đúng tính năng thì giữ
+      const aliases: Record<string, string[]> = {}
+      const feature = needed.includes("feature_id") ? spine.features.find((f) => f.id === el.feature_id) : undefined
+      if (feature) {
+        const number = numberOf(`feature:${feature.id}`)
+        out.feature_id = number ? `${number} ${feature.name}` : feature.name
+        aliases.feature_id = [out.feature_id, feature.name, feature.id]
+      }
+      return { matchValue, fields: out, aliases }
     })
 }
 
@@ -861,7 +929,8 @@ const patchTableInBlocks = (
   sectionId: string,
   blocks: readonly CustomBlock[],
   alreadyPatched: Set<string>,
-  itemKeys?: ReadonlySet<string>
+  itemKeys?: ReadonlySet<string>,
+  numberOf?: (sectionId: string) => string | undefined
 ): Block | null => {
   const source = blocks.find((b) => b.kind === "table" && b.rows?.length)
   if (!source?.rows) return null
@@ -871,7 +940,7 @@ const patchTableInBlocks = (
     if (!itemKeys) alreadyPatched.add(columns.entity)
     return blockFromRows(patchPermissionMatrix({ fileRows: source.rows, current: permissionGrantsOf(spine) }).rows)
   }
-  const current = patchElementsFor(spine, sectionId, columns.entity, columns.fields, itemKeys)
+  const current = patchElementsFor(spine, sectionId, columns.entity, columns.fields, itemKeys, numberOf)
   const result = patchFileTableRows({ fileRows: source.rows, columns, current })
   if (result.unmatched) return null
   if (!itemKeys) alreadyPatched.add(columns.entity)
@@ -909,6 +978,7 @@ export const buildLayoutSections = (
   // FLF-390: có mục "Phân tán" ⇒ sơ đồ triển khai in ở đó, §4.1 không in lại
   const distributionSlot = numbered.some((n) => n.section_id === "slot:distribution")
   const numbers = new Map(numbered.filter((n) => n.number).map((n) => [n.section_id, n.number]))
+  const numberOfSection = (id: string): string | undefined => numbers.get(id)
   const titles = new Map(numbered.filter((n) => n.title).map((n) => [n.section_id, n.title]))
   const stateById = new Map(states.map((s) => [s.id, s]))
   const customById = new Map<string, CustomSection>(spine.custom_sections.map((c) => [`${CUSTOM_PREFIX}${c.id}`, c]))
@@ -987,7 +1057,7 @@ export const buildLayoutSections = (
     const out: Block[] = []
     let run: CustomBlock[] = []
     const flush = () => {
-      if (run.length) out.push(...customBlocks(guidanceWhileEmpty(run, template.existingSrs), (ref) => opts.diagramPng(mediaId(ref)), slotFor(sectionId, number)))
+      if (run.length) out.push(...customBlocks(guidanceWhileEmpty(run, template.existingSrs), (ref) => opts.diagramPng(mediaId(ref)), slotFor(sectionId, number), slotLookup(sectionId, number)))
       run = []
     }
     // FLF-410: màn của mục đã bật mockup ⇒ mockup thay các ảnh màn hình, đặt ở chỗ ảnh đầu tiên bị bỏ (mục không ảnh ⇒ đầu mục)
@@ -1009,7 +1079,7 @@ export const buildLayoutSections = (
       const d = b.kind === "image" ? b.diagram : undefined
       if (d && OWNER_DIAGRAM_KINDS.has(d.kind) && d.owner_id && isOriginalStale(spine, d)) {
         flush()
-        out.push(...functionDiagramBlocks(spine, d.owner_id, d.kind as "sequence" | "activity", contextFor(sectionId, number)))
+        out.push(...ownerDiagramOnce(d.kind as "sequence" | "activity", d.owner_id, contextFor(sectionId, number)))
         continue
       }
       if (b.kind === "heading") {
@@ -1086,9 +1156,90 @@ export const buildLayoutSections = (
       ...(state?.awaiting_reaccept !== undefined ? { awaiting_reaccept: state.awaiting_reaccept } : {})
     }
   }
-  /** Bug #16: hình FlintFlow tại chỗ đặt hình vẽ lại của khối ảnh gốc đã bỏ. */
-  const slotFor = (sectionId: string, number: string) => (d: OriginalDiagram): Block[] =>
-    generatedDiagramBlocks(spine, d.kind, d.owner_id, contextFor(sectionId, number))
+  // FLF-511: mỗi hình use case / phân cấp của FlintFlow in nhiều nhất MỘT lần trong một lượt dựng tài liệu
+  const printedDiagramIds = new Set<string>()
+  const slotList = originalSlots(spine)
+  /** Chỗ hình gốc theo tham chiếu `diagram` của khối (mảng khối truyền cho `customBlocks` có thể là bản sao). */
+  const slotByDiagram = new Map<OriginalDiagram, OriginalSlot>()
+  for (const slot of slotList) {
+    const diagram = spine.custom_sections.find((c) => c.id === slot.customId)?.blocks[slot.blockIndex]?.diagram
+    if (diagram) slotByDiagram.set(diagram, slot)
+  }
+  // Hình use case không thuộc members của chỗ nào (`orphan`) in ngay sau chỗ use case cuối cùng (không có ⇒ chỗ cuối cùng có members)
+  const withMembers = slotList.filter((s) => s.members !== null)
+  const orphanAfterKey = ([...withMembers].reverse().find((s) => s.role === "usecase") ?? withMembers[withMembers.length - 1])?.key ?? null
+  const slotOwned = (d: Spine["diagrams"][number]): boolean => d.owner_kind === OWNER_KIND_ORIGINAL_SLOT
+  /** Id hình use case chưa in thoả điều kiện; đánh dấu đã in. */
+  const claimUseCaseDiagrams = (pred: (d: Spine["diagrams"][number]) => boolean): Set<string> => {
+    const ids = new Set(spine.diagrams.filter((d) => d.kind === "usecase" && !printedDiagramIds.has(d.id) && pred(d)).map((d) => d.id))
+    ids.forEach((id) => printedDiagramIds.add(id))
+    return ids
+  }
+  const printUseCaseDiagrams = (ids: Set<string>, ctx: SectionRenderContext): Block[] => (ids.size ? generatedDiagramBlocks(spine, "usecase", null, ctx, (d) => ids.has(d.id)) : [])
+  // FLF-518: sơ đồ cả hệ thống (luồng màn, ERD, ngữ cảnh) — chia hình cho các chỗ đặt hình vẽ lại theo chú thích, mỗi hình
+  // in đúng một lần (trước đây mỗi chỗ in lại mọi hình cùng loại)
+  const wholePlans = new Map<string, { kind: OriginalDiagramKind; plan: WholeSlotPlan }>()
+  for (const kind of WHOLE_DIAGRAM_KINDS) {
+    const placeholders = originalSlots(spine, kind).filter((s) => s.imageRef === null)
+    if (placeholders.length === 0) continue
+    const diagrams = spine.diagrams.filter((d) => d.kind === kind).map((d) => ({ id: d.id, title: d.format === "svg" ? svgTitleOf(d.source) : null }))
+    const plan = planWholeDiagramSlots(placeholders, diagrams)
+    for (const slot of placeholders) {
+      wholePlans.set(slot.key, { kind, plan })
+      const diagram = spine.custom_sections.find((c) => c.id === slot.customId)?.blocks[slot.blockIndex]?.diagram
+      if (diagram) slotByDiagram.set(diagram, slot)
+    }
+  }
+  const printWhole = (kind: OriginalDiagramKind, ids: readonly string[] | undefined, ctx: SectionRenderContext): Block[] => {
+    const fresh = new Set((ids ?? []).filter((id) => !printedDiagramIds.has(id)))
+    fresh.forEach((id) => printedDiagramIds.add(id))
+    return fresh.size ? generatedDiagramBlocks(spine, kind, null, ctx, (d) => fresh.has(d.id)) : []
+  }
+  /**
+   * FLF-518: sơ đồ in theo cả bộ của một khoá (`sequence@F1`, `activity@UC3`, `deployment`) — nhiều ảnh gốc cùng khoá (vd
+   * function có hai ảnh sequence) trước đây mỗi ảnh in lại cả bộ. Nay in một lần cho mỗi khoá trong một lượt dựng.
+   */
+  const idsOfKind = (kind: OriginalDiagramKind): string[] => spine.diagrams.filter((x) => x.kind === kind).map((x) => x.id)
+  const printedKeys = new Set<string>()
+  const printKeyOnce = (kind: OriginalDiagramKind, ownerId: string | null | undefined, print: () => Block[]): Block[] => {
+    const key = originalKey(kind, ownerId)
+    if (printedKeys.has(key)) return []
+    printedKeys.add(key)
+    const ids = spine.diagrams.filter((x) => diagramKey(x) === key).map((x) => x.id)
+    ids.forEach((id) => printedDiagramIds.add(id))
+    return print()
+  }
+  const ownerDiagramOnce = (kind: "sequence" | "activity", ownerId: string, ctx: SectionRenderContext): Block[] =>
+    printKeyOnce(kind, ownerId, () => functionDiagramBlocks(spine, ownerId, kind, ctx))
+  /**
+   * Bug #16 + FLF-511: hình FlintFlow tại chỗ đặt hình vẽ lại của khối ảnh gốc đã bỏ. Thứ tự ưu tiên:
+   * 1. khối có `members` ⇒ chỉ hình `original_slot` mang đúng khoá chỗ;
+   * 2. khối cũ (hoặc không tra được chỗ): chỗ phân cấp ⇒ chỉ hình phân cấp; chỗ use case ⇒ mọi hình use case CHƯA in;
+   * 3. không còn gì để in ⇒ rỗng (`customBlocks` bỏ luôn chú thích mồ côi của chỗ).
+   */
+  const slotFor = (sectionId: string, number: string) => (d: OriginalDiagram, slot?: OriginalSlot): Block[] => {
+    const ctx = contextFor(sectionId, number)
+    const whole = slot ? wholePlans.get(slot.key) : undefined
+    if (whole && slot) return printWhole(whole.kind, whole.plan.at.get(slot.key), ctx)
+    if (WHOLE_DIAGRAM_KINDS.includes(d.kind)) return printWhole(d.kind, idsOfKind(d.kind), ctx)
+    if (d.kind !== "usecase") return printKeyOnce(d.kind, d.owner_id, () => generatedDiagramBlocks(spine, d.kind, d.owner_id, ctx))
+    const role = slot?.role ?? d.role ?? "usecase"
+    const ids = slot?.members
+      ? claimUseCaseDiagrams((x) => slotOwned(x) && x.owner_id === slot.key)
+      : role === "actor_hierarchy"
+        ? claimUseCaseDiagrams((x) => !slotOwned(x) && x.section === ACTOR_HIERARCHY_SECTION)
+        : claimUseCaseDiagrams((x) => !slotOwned(x) && x.section !== ACTOR_HIERARCHY_SECTION)
+    return printUseCaseDiagrams(ids, ctx)
+  }
+  const slotLookup = (sectionId: string, number: string): SlotLookup => ({
+    of: (diagram) => slotByDiagram.get(diagram),
+    after: (slot) => {
+      const whole = wholePlans.get(slot.key)
+      if (whole) return printWhole(whole.kind, whole.plan.after.get(slot.key), contextFor(sectionId, number))
+      return slot.key === orphanAfterKey ? printUseCaseDiagrams(claimUseCaseDiagrams((x) => slotOwned(x) && x.owner_id === ORPHAN_SLOT_OWNER), contextFor(sectionId, number)) : []
+    },
+    keepCaption: (slot) => wholePlans.get(slot.key)?.plan.keepCaption.has(slot.key) ?? true
+  })
   // FLF-366: đoạn nguyên văn của mục FPT
   const segmentsOf = new Map(records.map((r) => [r.section_id, r]))
   const homed = homedItems(records)
@@ -1145,7 +1296,7 @@ export const buildLayoutSections = (
           const element = elementOfKey(spine, part.items[0])
           // Phần tử bị xoá ⇒ bỏ cả tiêu đề lẫn đuôi; đổi ⇒ giữ định dạng file, thay giá trị theo nhãn (không chèn bảng FlintFlow)
           if (element) {
-            out.push(...customBlocks(part.blocks, originalPng, slotFor(n.section_id, n.number)))
+            out.push(...customBlocks(part.blocks, originalPng, slotFor(n.section_id, n.number), slotLookup(n.section_id, n.number)))
             for (let j = i + 1; j < end; j++) {
               const tail = parts[j] as Extract<typeof part, { kind: "spine" }>
               out.push(...customBlocks(tail.blocks.map((b) => refreshTailBlock(b, element)), originalPng))
@@ -1158,18 +1309,18 @@ export const buildLayoutSections = (
         if (!isVerbatim(spine, part)) {
           // FLF-468 (lát B): đoạn mang bảng của file ⇒ vá đúng hàng (sửa / xoá) theo đúng phần tử của đoạn này — không
           // trộn với bảng khác cùng loại của mục (FLF-428 §5.1: 2 bảng BR liên tiếp vẫn phải tách riêng)
-          const patched = patchTableInBlocks(spine, sectionId, part.blocks, alreadyPatched, new Set(part.items))
+          const patched = patchTableInBlocks(spine, sectionId, part.blocks, alreadyPatched, new Set(part.items), numberOfSection)
           if (patched) { out.push(patched); continue }
         }
-        out.push(...(isVerbatim(spine, part) ? customBlocks(verbatim, originalPng, slotFor(n.section_id, n.number)) : rebuildMarked(part.items, part.blocks)))
+        out.push(...(isVerbatim(spine, part) ? customBlocks(verbatim, originalPng, slotFor(n.section_id, n.number), slotLookup(n.section_id, n.number)) : rebuildMarked(part.items, part.blocks)))
         continue
       }
       const blocks = customById.get(`${CUSTOM_PREFIX}${part.custom_id}`)?.blocks ?? []
       // FLF-468 (lát B): phần nối nguyên văn mang cả bảng của file (vd ChoViet §5.3 — không phần tử nào gắn vào phần nào
       // lúc import) ⇒ cũng vá theo đúng hàng, với mọi phần tử hiện tại của thực thể đó (không chỉ phần tử đã đổi).
-      const patchedTable = patchTableInBlocks(spine, sectionId, blocks, alreadyPatched)
+      const patchedTable = patchTableInBlocks(spine, sectionId, blocks, alreadyPatched, undefined, numberOfSection)
       // FLF-364: dãy có nội dung thật ⇒ bỏ chữ hướng dẫn của mẫu, như mọi phần nối
-      out.push(...customBlocks(guidanceWhileEmpty(patchedTable ? blocks.filter((b) => b.kind !== "table") : blocks, template.existingSrs), originalPng, slotFor(n.section_id, n.number)))
+      out.push(...customBlocks(guidanceWhileEmpty(patchedTable ? blocks.filter((b) => b.kind !== "table") : blocks, template.existingSrs), originalPng, slotFor(n.section_id, n.number), slotLookup(n.section_id, n.number)))
       if (patchedTable) out.push(patchedTable)
       // Ảnh sơ đồ gốc CR đã bỏ (đề xuất vẽ lại, §4.13) ⇒ sơ đồ FlintFlow cùng loại đúng chỗ ảnh; loại còn ảnh gốc ở chỗ khác thì thôi
       const present = new Set(blocks.flatMap((b) => (b.image_ref ? [b.image_ref] : [])))
@@ -1183,11 +1334,15 @@ export const buildLayoutSections = (
         const kind = d.kind
         // FLF-390: sơ đồ gắn function ⇒ chỉ hình (và mô tả) của function đó, không dựng lại cả mục function
         if (OWNER_DIAGRAM_KINDS.has(kind)) {
-          if (d.owner_id) out.push(...functionDiagramBlocks(spine, d.owner_id, kind as "sequence" | "activity", contextFor(originalSectionOf(d), n.number)))
+          if (d.owner_id) out.push(...ownerDiagramOnce(kind as "sequence" | "activity", d.owner_id, contextFor(originalSectionOf(d), n.number)))
           continue
         }
         const target = ORIGINAL_DIAGRAM_SECTION[kind]
-        const diagrams = spine.diagrams.filter((d) => d.kind === kind)
+        // FLF-518: hình đã in ở chỗ hình gốc khác (luồng màn, ERD… — không riêng use case) không in lại
+        const all = spine.diagrams.filter((d) => d.kind === kind)
+        const diagrams = all.filter((d) => !printedDiagramIds.has(d.id))
+        if (all.length > 0 && diagrams.length === 0) continue
+        diagrams.forEach((x) => printedDiagramIds.add(x.id))
         out.push(...shifted(renderSection(segmentSpine(spine, target, new Set(), diagrams), target, contextFor(target, n.number))))
       }
     }
@@ -1251,7 +1406,7 @@ export const buildLayoutSections = (
       const kept = template.fixedTemplate
         ? sourceBlocks.filter((b) => !isInstructionText(b.text) && (b.kind !== "table" || tableBodyHasRealText(b.rows)))
         : guidanceWhileEmpty(sourceBlocks, template.existingSrs)
-      const blocks = [...sliceBlocks(n), ...customBlocks(kept, (ref) => opts.diagramPng(mediaId(ref)), slotFor(n.section_id, n.number))]
+      const blocks = [...sliceBlocks(n), ...customBlocks(kept, (ref) => opts.diagramPng(mediaId(ref)), slotFor(n.section_id, n.number), slotLookup(n.section_id, n.number))]
       // FLF-411 (U2-2): heading bao chỉ chứa mục con, không có chữ — dòng chia phần của mẫu ("II. Software Requirement
       // Specification" tách Record of Changes với thân SRS) ⇒ heading nhóm, không phải mục "còn trống"
       if (n.kind === "custom" && wrapperIds.has(n.section_id) && blocks.length === 0) {
@@ -1283,7 +1438,7 @@ export const buildLayoutSections = (
         // FLF-468 (lát B): mục mẫu cố định (`slot:business_rules` / `slot:messages`…) không đi qua `segmentBlocks`
         // (không nằm trong `SECTION_ITEM_ARRAYS`) — bảng gốc của file nằm ở đúng mục riêng lúc chưa rebind
         // (`customById`/`sourceId` trên). Vá đúng hàng theo bảng đó thay bảng FlintFlow vừa dựng (ChoViet §5.3).
-        const patchedTable = original ? patchTableInBlocks(spine, n.section_id, original.blocks, new Set()) : null
+        const patchedTable = original ? patchTableInBlocks(spine, n.section_id, original.blocks, new Set(), undefined, numberOfSection) : null
         if (patchedTable) {
           const at = blocks.findIndex((b) => b.type === "table")
           if (at >= 0) blocks.splice(at, 1, patchedTable)
@@ -1295,7 +1450,7 @@ export const buildLayoutSections = (
           (b.kind !== "table" || (!patchedTable && tableBodyHasRealText(b.rows))) &&
           (!b.text.trim() || !renderedText.includes(b.text))
         ) ?? []
-        blocks.push(...customBlocks(retained, (ref) => opts.diagramPng(mediaId(ref)), slotFor(n.section_id, n.number)))
+        blocks.push(...customBlocks(retained, (ref) => opts.diagramPng(mediaId(ref)), slotFor(n.section_id, n.number), slotLookup(n.section_id, n.number)))
       }
       // FLF-364 (câu 10): phần nhỏ chưa có dữ liệu ⇒ in chữ hướng dẫn của mẫu (mẫu bắt buộc thì không)
       push({ ...base, blocks: blocks.length || template.fixedTemplate ? blocks : guidanceBlocks(n.guidance) }, n.level)

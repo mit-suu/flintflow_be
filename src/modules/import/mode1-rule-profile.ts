@@ -58,6 +58,11 @@ export const IMPORT_UNRESOLVED_RULE = "import_unresolved_ref"
  */
 export const IMPORT_NEEDS_REVIEW_RULE = "import_needs_review"
 /**
+ * BF §3.1.1: cờ "Cần xem" của đoạn AI không chắc là chữ hướng dẫn mang `target_id` = tiền tố này + id block. Chỉ cờ này có hai
+ * hành động Xoá đoạn này / Giữ nguyên (`flags/:flagId/remove-guidance`, `keep-guidance`).
+ */
+export const GUIDANCE_TARGET_PREFIX = "guidance:"
+/**
  * FLF-363 (D2): tên heading giống một mục mà nội dung dưới nó là của mục khác — heading đã xếp theo nội dung (độ tin ≤ 0.75).
  * Cờ vàng "Tiêu đề và nội dung khác nhau" nêu cả hai mục; sai thì sửa bằng CR. Thay cờ "Cần xem" của heading đó.
  */

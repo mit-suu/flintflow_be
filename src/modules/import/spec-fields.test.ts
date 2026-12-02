@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { FUNCTION_LABELS, USE_CASE_LABELS, flowSteps, functionSpecValue, readSpecLines, sentences, useCaseSpecValue, type SpecSource } from "./spec-fields.js"
+import { FUNCTION_LABELS, USE_CASE_LABELS, flowSteps, functionSpecValue, readSpecLines, screenRefOf, sentences, useCaseSpecValue, type SpecSource } from "./spec-fields.js"
 
 const para = (block_id: string, text: string, kind = "list_item"): SpecSource => ({ block_id, kind, text })
 
@@ -50,6 +50,24 @@ describe("readSpecLines + functionSpecValue (FLF-252)", () => {
     expect(spec.values.get("normal")).toEqual(["1. User opens the form", "2. User submits"])
     expect(flowSteps(spec.values.get("normal")!)).toEqual(["User opens the form", "User submits"])
     expect(spec.consumed.has("B5")).toBe(false)
+  })
+
+  it("FLF-518: Interface là câu mô tả màn (bản xuất FlintFlow) ⇒ chỉ lấy tên màn; thiếu Interface ⇒ chặng cuối Navigation path", () => {
+    const value = (...lines: string[]) => functionSpecValue(readSpecLines(lines.map((t, i) => para(`B${i}`, t)), FUNCTION_LABELS).values)
+    expect(value("Navigation path: Login", 'Interface: Login screen: "Use your university account to sign in." text, Sign in button.')).toEqual({
+      trigger: "Login",
+      screen_id: "Login screen"
+    })
+    expect(value("Navigation path: Home > Grades > Grade Entry", "Timing frequency: On demand.").screen_id).toBe("Grade Entry")
+    expect(value("Navigation path: N/A").screen_id).toBeUndefined()
+    expect(value("Navigation path: N/A", "Interface: N/A").screen_id).toBeUndefined()
+  })
+
+  it("FLF-518 screenRefOf: tên màn trơn từ câu Interface", () => {
+    expect(screenRefOf('Login screen: "Use your account." text, Sign in button.')).toBe("Login")
+    expect(screenRefOf("Màn hình Đăng nhập: nút Đăng nhập")).toBe("Đăng nhập")
+    expect(screenRefOf("Confirm Payment pop-up: OK button")).toBe("Confirm Payment")
+    expect(screenRefOf("Grade Entry")).toBe("Grade Entry")
   })
 
   it("không có nhãn quen ⇒ không có gì", () => {

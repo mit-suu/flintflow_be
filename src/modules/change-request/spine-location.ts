@@ -12,7 +12,8 @@
 import { createHash } from "node:crypto"
 import { Bm25, reciprocalRankFusion } from "../../shared/search/bm25.js"
 import { sectionHasData } from "../spine/deterministic-check.js"
-import { ORIGINAL_DIAGRAM_DATA, OWNER_COLLECTION, OWNER_DIAGRAM_KINDS, originalDiagramOf, originalSectionOf } from "../spine/original-diagram.js"
+import { ORIGINAL_DIAGRAM_DATA, OWNER_COLLECTION, OWNER_DIAGRAM_KINDS, originalDiagramOf, originalSectionOf, originalSlots } from "../spine/original-diagram.js"
+import { planDiagramSlots } from "./diagram-plan.js"
 import { impactOf } from "../spine/impact.service.js"
 import { ownerStepOf, sectionsOfPath } from "../spine/section-registry.js"
 import type { SectionSegments } from "../spine/segment-hash.js"
@@ -197,7 +198,9 @@ const textOf = (value: unknown): string => {
 }
 
 const escapeRegex = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-const wordPattern = (s: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(s)}(?![\\p{L}\\p{N}])`, "iu")
+/** Khớp nguyên từ (không dính chữ / số liền kề); `flags` thêm `g` để thay mọi chỗ (FLF-517). */
+export const wholeWordRegex = (s: string, flags: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(s)}(?![\\p{L}\\p{N}])`, flags)
+const wordPattern = (s: string): RegExp => wholeWordRegex(s, "iu")
 
 /** Tỉ lệ điểm BM25 tối thiểu so với phần tử khớp nhất, và số phần tử tối đa lấy theo từ khoá (FLF-375). */
 export const KEYWORD_MIN_RATIO = 0.35
@@ -531,21 +534,55 @@ const arrayKeyOf = (path: string): string | null =>
  * (`ORIGINAL_DIAGRAM_DATA`), hoặc CR nhắm thẳng mục của hình / chính phần nối (vd tạo từ cờ `original_diagram_stale`).
  * Chỉ là ứng viên — C-4 so hash dữ liệu sau CR để kết luận vẽ lại hay không.
  */
-export const originalDiagramLocations = (spine: Spine, targets: readonly string[], found: readonly Pick<FoundLocation, "path">[]): FoundLocation[] => {
+export const originalDiagramLocations = (
+  spine: Spine,
+  targets: readonly string[],
+  found: readonly Pick<FoundLocation, "path">[],
+  /** Spine sau CR khi đã biết trước (lô đã duyệt, op xem trước): biết phần tử mới vào hình nào ⇒ chỉ lấy đúng chỗ đó. */
+  after?: Spine | null
+): FoundLocation[] => {
   const touched = new Set(found.map((f) => arrayKeyOf(f.path)).filter((k): k is string => !!k))
+  // FLF-511: id phần tử CR chạm (cho khối có `members`) và việc thêm phần tử mới (`use_cases[]` / `actors[]`)
+  const touchedIds = new Set(found.flatMap((f) => (/^(?:use_cases|actors)\[id=([^\]]+)\]/.exec(f.path)?.[1] ? [/^(?:use_cases|actors)\[id=([^\]]+)\]/.exec(f.path)![1]] : [])))
+  const addsUseCase = found.some((f) => f.path === "use_cases[]")
+  const addsActor = found.some((f) => f.path === "actors[]")
+  const plan = after ? planDiagramSlots(spine, after) : null
+  // Chỗ đổi `members` (phần tử bị xoá / được gán vào) và chỗ mới chèn sau chỗ nào — chỉ biết khi có Spine sau CR
+  const planned = new Set<string>()
+  if (plan) {
+    for (const s of plan.slots) if (s.members && (plan.assigned.get(s.key)?.length || (plan.membersAfter.get(s.key)?.length ?? 0) !== s.members.length)) planned.add(s.key)
+    for (const n of plan.newSlots) if (n.host) planned.add(n.host.key)
+  }
+  const usersOf = (ids: readonly string[]): Set<string> => new Set(spine.use_cases.filter((u) => ids.includes(u.id)).flatMap((u) => u.actor_ids))
   const out: FoundLocation[] = []
   for (const c of spine.custom_sections) {
     const diagrams = c.blocks.map(originalDiagramOf).flatMap((d) => (d ? [d] : []))
-    if (!diagrams.length) continue
+    // Khối giữ chỗ (đã bị CR bỏ ảnh) mang `members` vẫn là một chỗ của hình
+    const slots = originalSlots({ custom_sections: [c] }).filter((s) => s.members !== null)
+    if (!diagrams.length && !slots.length) continue
     const path = `custom_sections[id=${c.id}]`
     // FLF-390: sơ đồ gắn phần tử ⇒ dữ liệu của hình là chính chủ đó (function / use case) và actor, không phải cả mảng
     const touches = (d: (typeof diagrams)[number]) =>
       OWNER_DIAGRAM_KINDS.has(d.kind)
         ? found.some((f) => f.path.startsWith(`${OWNER_COLLECTION[d.kind]}[id=${d.owner_id}]`)) || touched.has("actors")
         : ORIGINAL_DIAGRAM_DATA[d.kind].some((a) => touched.has(a))
-    const hit = diagrams.filter(
-      (d) => touches(d) || targets.includes(originalSectionOf(d)) || targets.includes(`custom:${c.id}`) || targets.some((t) => elementPathOf(t) === path)
-    )
+    const explicit = (d: Pick<NonNullable<ReturnType<typeof originalDiagramOf>>, "kind" | "owner_id">) =>
+      targets.includes(originalSectionOf(d)) || targets.includes(`custom:${c.id}`) || targets.some((t) => elementPathOf(t) === path)
+    // FLF-511: khối có `members` chỉ liên quan khi phần tử của CHÍNH nó bị chạm (hoặc là hình đích của phần tử mới)
+    const slotHit = (s: (typeof slots)[number]): boolean => {
+      const members = new Set(s.members!)
+      const actorsOfMembers = usersOf(s.members!)
+      if ([...touchedIds].some((id) => members.has(id) || actorsOfMembers.has(id))) return true
+      if (s.role === "usecase" && touched.has("project")) return true
+      if (planned.has(s.key)) return true
+      // Chưa biết phần tử mới vào hình nào ⇒ mọi chỗ cùng loại đều có thể là đích; C-4 kết luận theo hash
+      return !plan && (s.role === "actor_hierarchy" ? addsActor : addsUseCase)
+    }
+    const slotKeysHit = new Set(slots.filter(slotHit).map((s) => s.key))
+    const hit = [
+      ...diagrams.filter((d) => (d.members && d.members.length > 0 && d.kind === "usecase" ? false : touches(d) || explicit(d))),
+      ...slots.filter((s) => slotKeysHit.has(s.key) || explicit({ kind: s.kind, owner_id: null })).map((s) => ({ kind: s.kind, owner_id: null as string | null }))
+    ]
     if (!hit.length) continue
     out.push({ path, section_id: sectionOfElement(spine, path), found_by: ["diagram"], entity_paths: [...new Set(hit.map(originalSectionOf))], owner_step: null })
   }
@@ -556,8 +593,8 @@ export const originalDiagramLocations = (spine: Spine, targets: readonly string[
  * FLF-375: vị trí của lô thêm / xoá use case đã duyệt trong chat (FLF-318) cũng phải kèm sơ đồ gốc mà lô làm lệch —
  * trước đây nhánh này bỏ qua ⇒ thêm use case xong, sơ đồ use case / luồng màn của file vẫn là hình cũ.
  */
-export const withOriginalDiagrams = (spine: Spine, targets: readonly string[], found: FoundLocation[]): FoundLocation[] =>
-  mergeFoundLocations(found, originalDiagramLocations(spine, targets, found))
+export const withOriginalDiagrams = (spine: Spine, targets: readonly string[], found: FoundLocation[], after?: Spine | null): FoundLocation[] =>
+  mergeFoundLocations(found, originalDiagramLocations(spine, targets, found, after))
 
 /**
  * Gộp vị trí mới vào danh sách đã có: cùng `path` thì hợp `found_by` / `entity_paths` (một phần tử có thể được tìm thấy

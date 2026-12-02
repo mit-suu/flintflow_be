@@ -1215,3 +1215,161 @@ describe("renameHeadingRefs — đổi mẫu đánh số lại heading", () => {
     expect(para.runs).toEqual([{ text: "3.2.2 Khám phá sản phẩm" }])
   })
 })
+
+describe("FLF-511 — mỗi hình use case / phân cấp in đúng chỗ, đúng một lần", () => {
+  type CBlock = Spine["custom_sections"][number]["blocks"][number]
+  const slot = (diagram: NonNullable<CBlock["diagram"]>): CBlock => ({ kind: "image", text: "", rows: null, image_ref: null, diagram })
+  const cap = (text: string): CBlock => ({ kind: "paragraph", text, rows: null, image_ref: null })
+  const dg = (id: string, section: string, owner_id: string | null = null): Spine["diagrams"][number] => ({
+    id,
+    kind: "usecase",
+    format: "svg",
+    source: `<svg xmlns="http://www.w3.org/2000/svg"><title>FF ${id}</title></svg>`,
+    section,
+    owner_kind: owner_id ? "original_slot" : null,
+    owner_id,
+    render_status: "ok",
+    source_hash: "h",
+    rendered_at: null
+  })
+  const build = (blocks03: CBlock[], blocks04: CBlock[], diagrams: Spine["diagrams"]) => {
+    const s: Spine = {
+      ...createEmptySpine({ name: "FAP" }),
+      custom_sections: [
+        { id: "CS03", heading: "2.1 Actors", level: 1, source: "import", blocks: blocks03 },
+        { id: "CS04", heading: "2.2.1 Use Case Diagram", level: 1, source: "import", blocks: blocks04 }
+      ],
+      diagrams
+    }
+    const layout: TemplateLayout = { language: "en", layout: [entry(0, "2.1 Actors", 1, "custom:CS03"), entry(1, "2.2.1 Use Case Diagram", 1, "custom:CS04")] }
+    const { sections } = buildLayoutSections(s, layout, [], { diagramPng: (id) => `ref:${id}` })
+    const of = (id: string): Block[] => sections.find((x) => x.id === id)?.blocks ?? []
+    return { sections, cs03: of("custom:CS03"), cs04: of("custom:CS04") }
+  }
+  const imgs = (blocks: Block[]): string[] => blocks.flatMap((b) => (b.type === "image" ? [String(b.png)] : []))
+  const paras = (blocks: Block[]): string[] => blocks.flatMap((b) => (b.type === "paragraph" ? [b.runs.map((r) => r.text).join("")] : []))
+  const allImages = (sections: RenderedSection[]): string[] => sections.flatMap((x) => imgs(x.blocks))
+
+  it("(a) khối có members: mỗi hình đúng chỗ của nó, đúng một lần, không in hình của chỗ khác", () => {
+    const { sections, cs03, cs04 } = build(
+      [slot({ kind: "usecase", source_hash: "x", members: ["A10"], role: "actor_hierarchy" }), cap("Actor Hierarchy")],
+      [slot({ kind: "usecase", source_hash: "x", members: ["UC1"], role: "usecase" }), cap("Use Cases - A"), slot({ kind: "usecase", source_hash: "x", members: ["UC2"], role: "usecase" }), cap("Use Cases - B")],
+      // thứ tự trong diagrams[] cố tình đảo: in theo chỗ, không theo thứ tự mảng
+      [dg("D3", "fixed:2.2.1", "CS04:1"), dg("D1", "fixed:2.1", "CS03:0"), dg("D2", "fixed:2.2.1", "CS04:0")]
+    )
+    expect(imgs(cs03)).toEqual(["ref:D1"])
+    expect(imgs(cs04)).toEqual(["ref:D2", "ref:D3"])
+    expect(allImages(sections).sort()).toEqual(["ref:D1", "ref:D2", "ref:D3"])
+    expect(paras(cs03)).toEqual(["Actor Hierarchy"])
+    expect(paras(cs04)).toEqual(["Use Cases - A", "Use Cases - B"])
+  })
+
+  it("(b) khối cũ không members: hình phân cấp ở chỗ Actor Hierarchy, hình use case in một lần, chỗ hết hình không còn chú thích mồ côi", () => {
+    const { sections, cs03, cs04 } = build(
+      [slot({ kind: "usecase", source_hash: "x" }), cap("Actor Hierarchy")],
+      [slot({ kind: "usecase", source_hash: "x" }), cap("Use Cases - A"), slot({ kind: "usecase", source_hash: "x" }), cap("Use Cases - B"), slot({ kind: "usecase", source_hash: "x" }), cap("Use Cases - C")],
+      [dg("D02", "fixed:2.2.1"), dg("D02-2", "fixed:2.2.1"), dg("D02-4", "fixed:2.1")]
+    )
+    expect(imgs(cs03)).toEqual(["ref:D02-4"])
+    expect(paras(cs03)).toEqual(["Actor Hierarchy"])
+    // chỗ use case đầu nhận mọi hình use case chưa in; hai chỗ sau hết hình ⇒ bỏ cả chú thích
+    expect(imgs(cs04)).toEqual(["ref:D02", "ref:D02-2"])
+    expect(paras(cs04)).toEqual(["Use Cases - A"])
+    expect(allImages(sections).sort()).toEqual(["ref:D02", "ref:D02-2", "ref:D02-4"])
+  })
+
+  it("(b) khối cũ không thấy hình phân cấp thì không lấy hình use case thay; chỗ phân cấp trống bỏ chú thích", () => {
+    const { cs03, cs04 } = build([slot({ kind: "usecase", source_hash: "x" }), cap("Actor Hierarchy")], [slot({ kind: "usecase", source_hash: "x" }), cap("Use Cases - A")], [dg("D02", "fixed:2.2.1")])
+    expect(imgs(cs03)).toEqual([])
+    expect(paras(cs03)).toEqual([])
+    expect(imgs(cs04)).toEqual(["ref:D02"])
+  })
+
+  it("(c) hình orphan in ngay sau chỗ use case cuối cùng (sau chú thích của chỗ), đúng một lần", () => {
+    const { sections, cs04 } = build(
+      [slot({ kind: "usecase", source_hash: "x", members: ["A10"], role: "actor_hierarchy" }), cap("Actor Hierarchy")],
+      [slot({ kind: "usecase", source_hash: "x", members: ["UC1"], role: "usecase" }), cap("Use Cases - A"), slot({ kind: "usecase", source_hash: "x", members: ["UC2"], role: "usecase" }), cap("Use Cases - B")],
+      [dg("D1", "fixed:2.1", "CS03:0"), dg("D2", "fixed:2.2.1", "CS04:0"), dg("D3", "fixed:2.2.1", "CS04:1"), dg("D9", "fixed:2.2.1", "orphan")]
+    )
+    expect(cs04.map((b) => (b.type === "image" ? b.png : b.type === "paragraph" ? b.runs[0].text : b.type))).toEqual(["ref:D2", "Use Cases - A", "ref:D3", "Use Cases - B", "ref:D9"])
+    expect(allImages(sections).filter((p) => p === "ref:D9")).toHaveLength(1)
+  })
+})
+
+describe("FLF-518 — chỗ hình luồng màn / ERD gốc đã bỏ: mỗi hình FlintFlow in đúng một chỗ", () => {
+  type CBlock = Spine["custom_sections"][number]["blocks"][number]
+  const DESC = "Rectangles are screens."
+  const slot = (kind: "screen_flow" | "erd"): CBlock => ({ kind: "image", text: "", rows: null, image_ref: null, diagram: { kind, source_hash: "old" } })
+  const para = (text: string): CBlock => ({ kind: "paragraph", text, rows: null, image_ref: null })
+  const dg = (id: string, kind: "screen_flow" | "erd", title: string): Spine["diagrams"][number] => ({
+    id,
+    kind,
+    format: "svg",
+    source: `<svg xmlns="http://www.w3.org/2000/svg"><title>${title}</title></svg>`,
+    section: kind === "erd" ? "fixed:3.1.5" : "fixed:3.1.1",
+    owner_kind: null,
+    owner_id: null,
+    render_status: "ok",
+    source_hash: "new",
+    rendered_at: null
+  })
+  const build = (blocks: CBlock[], diagrams: Spine["diagrams"]) => {
+    const s: Spine = { ...createEmptySpine({ name: "FAP" }), custom_sections: [{ id: "CS06", heading: "3.1.1 Screens Flow", level: 1, source: "import", blocks }], diagrams }
+    const layout: TemplateLayout = { language: "en", layout: [entry(0, "3.1.1 Screens Flow", 1, "custom:CS06")] }
+    const { sections } = buildLayoutSections(s, layout, [], { diagramPng: (id) => `ref:${id}` })
+    return (sections.find((x) => x.id === "custom:CS06")?.blocks ?? []).map((b) =>
+      b.type === "image" ? `${String(b.png)}${b.caption ? ` [${b.caption}]` : ""}` : b.type === "paragraph" ? b.runs.map((r) => r.text).join("") : b.type
+    )
+  }
+  const actorSlots = (...actors: string[]): CBlock[] => actors.flatMap((a) => [slot("screen_flow"), para(`Screens flow (${a})`), para(DESC)])
+
+  it("mỗi chỗ actor nhận đúng hình của actor đó; hình mới không khớp chỗ nào in sau chỗ cuối", () => {
+    const out = build(actorSlots("Student", "Lecturer"), [
+      dg("D11", "screen_flow", "Screens flow (Student)"),
+      dg("D11-2", "screen_flow", "Screens flow (Lecturer)"),
+      dg("D11-3", "screen_flow", "Screens flow (Other screens)")
+    ])
+    expect(out).toEqual(["ref:D11", "Screens flow (Student)", DESC, "ref:D11-2", "Screens flow (Lecturer)", "ref:D11-3 [Screens flow (Other screens)]", DESC])
+  })
+
+  it("chú thích file không khớp tiêu đề hình (ERD tách lại 3 ⇒ 4 hình): mọi hình ở chỗ đầu, bỏ chú thích (i/3) của file", () => {
+    const out = build(
+      [slot("erd"), para("Entity Relationship Diagram (1/3)"), slot("erd"), para("Entity Relationship Diagram (2/3)"), slot("erd"), para("Entity Relationship Diagram (3/3)")],
+      [1, 2, 3, 4].map((i) => dg(`D12-${i}`, "erd", `Entity Relationship Diagram (${i}/4)`))
+    )
+    expect(out).toEqual([1, 2, 3, 4].map((i) => `ref:D12-${i} [Entity Relationship Diagram (${i}/4)]`))
+  })
+})
+
+describe("FLF-513 — bảng màn hình của file (fixed:3.1.2) giữ chữ cột Feature khi CR thêm màn", () => {
+  const scr = (id: string, feature_id: string, name: string): Spine["screens"][number] => ({ id, feature_id, name, description: `${name} desc.`, flow_to: [], is_popup: false, tabs: [], primary_function_id: null, queue_order: null, detail_status: "placeholder" })
+  const features: Spine["features"] = [{ id: "F-3.2", name: "Authentication", order: 0 }, { id: "F-3.7", name: "Grades", order: 1 }]
+  const layout = [entry(0, "3 Functional", 1, "fixed:3"), entry(1, "3.1.2 Screen Descriptions", 3, "fixed:3.1.2"), entry(2, "3.2 Authentication", 2, "feature:F-3.2"), entry(3, "3.7 Grades", 2, "feature:F-3.7")]
+  const rowsOf = (fileRows: string[][], screens: Spine["screens"]): string[][] => {
+    const sp: Spine = { ...createEmptySpine({ name: "P" }), features, screens }
+    const record: SectionSegments = {
+      section_id: "fixed:3.1.2",
+      parts: [{ kind: "spine", items: ["screens:SCR-01", "screens:SCR-16"], source_hash: "stale", blocks: [{ kind: "table", text: "", rows: fileRows, image_ref: null }], mentions: [] }],
+      known: [{ key: "screens:SCR-01", hash: "h" }, { key: "screens:SCR-16", hash: "h" }]
+    }
+    const { sections } = buildLayoutSections(sp, { layout, language: "en", sectionSegments: [record] }, [], { diagramPng: () => undefined })
+    const t = sections.find((s) => s.id === "fixed:3.1.2")!.blocks.find((b) => b.type === "table")
+    if (t?.type !== "table") throw new Error("không có bảng")
+    return [t.header, ...t.rows].map((r) => r.map((c) => c.map((x) => x.text).join("")))
+  }
+  const fileRows = [["Feature", "Screen", "Description"], ["3.2 Authentication", "Login", "Login desc."], ["3.7 Grades", "My Grades", "My Grades desc."]]
+
+  it("hàng cũ giữ nguyên chữ của file (không thành mã F-3.2); màn mới ra cùng kiểu \"3.7 Grades\"", () => {
+    expect(rowsOf(fileRows, [scr("SCR-01", "F-3.2", "Login"), scr("SCR-16", "F-3.7", "My Grades"), scr("SCR-18", "F-3.7", "Grade Review Request")]).map((r) => r[0]))
+      .toEqual(["Feature", "3.2 Authentication", "3.7 Grades", "3.7 Grades"])
+  })
+
+  it("file chỉ ghi tên tính năng ⇒ giữ tên, không tự thêm số", () => {
+    const nameOnly = [fileRows[0], ["Authentication", "Login", "Login desc."], ["Grades", "My Grades", "My Grades desc."]]
+    expect(rowsOf(nameOnly, [scr("SCR-01", "F-3.2", "Login"), scr("SCR-16", "F-3.7", "My Grades")]).map((r) => r[0])).toEqual(["Feature", "Authentication", "Grades"])
+  })
+
+  it("CR chuyển màn sang tính năng khác ⇒ ô ghi lại theo nhãn mới, không ra mã", () => {
+    expect(rowsOf(fileRows, [scr("SCR-01", "F-3.7", "Login"), scr("SCR-16", "F-3.7", "My Grades")]).map((r) => r[0])).toEqual(["Feature", "3.7 Grades", "3.7 Grades"])
+  })
+})

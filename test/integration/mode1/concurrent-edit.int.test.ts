@@ -204,7 +204,7 @@ describe("đề xuất chưa xác nhận treo ở người yêu cầu (BF §3.2)
     expect(pending.status, JSON.stringify(pending.body.error)).toBe(200)
     const sections = pending.body.data as { section_id: string; title: string; items: { cr_id: string; who: string }[] }[]
     expect(sections.length).toBeGreaterThan(0)
-    expect(sections.flatMap((s) => s.items)).toContainEqual({ cr_id: "CR-001", who: "Fixture User" })
+    expect(sections.flatMap((s) => s.items)).toContainEqual({ cr_id: "CR-001", who: expect.stringMatching(/^Fixture User \(.+@.+\)$/) })
     expect(sections.every((s) => s.title && !/^[a-z_]+:/.test(s.title))).toBe(true)
 
     // Người yêu cầu vẫn xác nhận được như thường

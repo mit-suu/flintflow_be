@@ -46,6 +46,9 @@ export const reviewPackageCrSchema = z.object({
   cr_id: z.string(),
   title: z.string(),
   requester: z.string(),
+  /** Tên + email tài khoản đã ghi (hiện cạnh nhau để phân biệt người trùng tên); tài khoản không còn ⇒ `null`. */
+  created_by_name: z.string().nullable(),
+  created_by_email: z.string().nullable(),
   source: z.object({ kind: z.string(), ref: z.string().nullable() }),
   result_doc_version: docVersionString.nullable(),
   written_at: isoDateTime
@@ -60,6 +63,9 @@ export const reviewPackageSystemChangeSchema = z.object({
   ref: z.string(),
   summary: z.string(),
   created_by: z.string(),
+  /** Tên + email tài khoản đã ghi (hiện cạnh nhau để phân biệt người trùng tên); tài khoản không còn ⇒ `null`. */
+  created_by_name: z.string().nullable(),
+  created_by_email: z.string().nullable(),
   created_at: isoDateTime
 })
 export type ReviewPackageSystemChangeDto = z.infer<typeof reviewPackageSystemChangeSchema>

@@ -46,13 +46,14 @@ import { Project } from "../../../src/modules/project/project.model.js"
 import { projectCode } from "../../../src/modules/project/project-code.js"
 import * as spineRepository from "../../../src/modules/spine/spine.repository.js"
 import { applyTransaction } from "../../../src/modules/spine/op-engine.js"
-import { originalDiagramHash } from "../../../src/modules/spine/original-diagram.js"
+import { originalDiagramHash, scopeOf } from "../../../src/modules/spine/original-diagram.js"
 import { assemble, getDocument } from "../../../src/modules/render/assemble.service.js"
 import { downloadVersion, toVersionDto } from "../../../src/modules/doc-version/versions.service.js"
 import { SRS_FIXTURE_TEXT } from "../../../src/modules/import/testing/srs-fixture.js"
 import { DIAGRAM_PLACEHOLDER_PNG, buildPlaceholderPng } from "../../../src/modules/render/diagram-placeholder.js"
 import { clearImportMediaCache } from "../../../src/modules/render/import-media.js"
 import { readZipText } from "../../../src/modules/render/zip.test-helper.js"
+import { needsConfirm } from "../../../src/modules/import/import.constants.js"
 
 beforeEach(() => {
   resetMockLlm()
@@ -105,27 +106,59 @@ describe("finalize - Spine", () => {
     expect(spine.screens.every((s) => s.detail_status !== "pending")).toBe(true)
   })
 
-  it("FLF-462 (đảo FLF-343): field độ tin thấp được xác nhận ở bước 1.6 trước khi vào baseline ⇒ không còn cờ vàng Cần xem cho field; mapping I-3 tự nhận vẫn có cờ như trước (autoConfirmMapping không đổi)", async () => {
-    // importAtBaselining (test/helpers/mode1-import-p4.js) tự xác nhận hết ở bước 1.6 (confirm_all) trước khi tới baselining
+  it("field độ tin thấp vào bản 0.1 không qua xác nhận (BF §3.1) ⇒ cờ vàng Cần xem cho field; mapping I-3 tự nhận vẫn có cờ như trước", async () => {
     const { projectId, importId, userId } = await importAtBaselining({ srs: { numberedOnly: true } })
     const before = (await spineRepository.get(projectId))!
     await finalizeImport(projectId, userId, { import_id: importId, base_version: before.spine_version })
     const spine = (await spineRepository.get(projectId))!
     expect(spine.functions.map((f) => f.trigger)).toEqual(["Learner submits the form", "Learner submits the form"])
     const review = spine.flags.filter((f) => f.rule_id === "import_needs_review" && f.resolved_at === null)
-    // FLF-462: field độ tin thấp đã qua người xác nhận ở bước 1.6 (dù qua confirm_all theo gợi ý AI) ⇒ không còn
-    // là "chưa xác nhận" nữa, nên không còn cờ vàng Cần xem riêng cho field (đảo nguyên nhân cờ của FLF-343)
     const fieldFlags = review.filter((f) => f.target_id?.startsWith("functions["))
-    expect(fieldFlags).toEqual([])
+    expect(fieldFlags.length).toBeGreaterThan(0)
+    for (const f of fieldFlags) expect(f).toMatchObject({ level: "yellow", message: expect.stringContaining("Cần xem") })
     const draft = await ExtractionDraft.findOne({ import_id: importId, section_id: { $regex: "^function:@" } }).lean()
-    expect(draft?.fields.filter((f) => f.path.endsWith(".trigger")).every((f) => f.confirmed)).toBe(true)
-    // heading không style (độ tin 0.75) ⇒ mỗi heading tự nhận một cờ, target = block heading (I-3, không đổi bởi FLF-462)
+    expect(draft?.fields.filter((f) => f.path.endsWith(".trigger")).some((f) => !f.confirmed)).toBe(true)
+    // heading không style (độ tin 0.75) ⇒ mỗi heading tự nhận một cờ, target = block heading (I-3)
     const profile = (await TemplateProfile.findOne({ projectId }).lean())!
     const auto = profile.heading_map.filter((h) => h.auto_confirmed)
     expect(auto.length).toBeGreaterThan(0)
     for (const h of auto) expect(review.filter((f) => f.target_id === h.block_id), h.heading_text).toHaveLength(1)
-    // recompute tất định không đóng cờ do import đặt; không còn fieldFlags trong tổng
-    expect(review.length).toBe(auto.length + profile.table_map.filter((t) => t.auto_confirmed && t.field_path).length)
+    expect(review.length).toBe(auto.length + profile.table_map.filter((t) => t.auto_confirmed && t.field_path).length + fieldFlags.length)
+  })
+
+  it("đoạn lớp 4 AI không chắc là chữ hướng dẫn ⇒ vẫn là nội dung, bản 0.1 có một cờ Cần xem trỏ \`guidance:<block>\` kèm trích đoạn", async () => {
+    const { projectId, importId, userId } = await importAtExtracting()
+    const nfrBlock = (await DocBlock.findOne({ projectId, section_id: "fixed:4.2.3", kind: "paragraph" }).lean())!
+    await DocBlock.updateOne({ _id: nfrBlock._id }, { $set: { guidance_layer: 4 } })
+    mockOverrides.next = (prompt) => {
+      const out = fakeMode1(prompt)
+      if (!out || !prompt.includes("Section (registry id): fixed:4.2.3")) return out
+      const json = JSON.parse(out) as { guidance_blocks?: unknown[] }
+      json.guidance_blocks = [{ block_id: nfrBlock.block_id, is_guidance: true, confidence: 0.4 }]
+      return JSON.stringify(json)
+    }
+    expect((await runExtraction(projectId, userId, importId)).doc.status).toBe("baselining")
+    await finalizeImport(projectId, userId, { import_id: importId, base_version: (await spineRepository.get(projectId))!.spine_version })
+    const spine = (await spineRepository.get(projectId))!
+    const flags = spine.flags.filter((f) => f.rule_id === "import_needs_review" && f.target_id === `guidance:${nfrBlock.block_id}`)
+    expect(flags).toHaveLength(1)
+    expect(flags[0].message).toContain("có thể là chữ hướng dẫn của mẫu")
+    expect(flags[0].message).toContain(nfrBlock.text.replace(/\s+/g, " ").trim().slice(0, 40))
+    expect(flags[0].message).not.toMatch(/B\d{4}|fixed:|—/)
+    // Không chắc ⇒ vẫn là nội dung: Spine có NFR đọc từ đoạn đó
+    expect(spine.nfrs.length).toBeGreaterThan(0)
+  })
+
+  it("mục tên đúng nội dung sai ⇒ vẫn có cờ riêng import_title_content_mismatch khi không còn bước xác nhận", async () => {
+    const { projectId, importId, userId } = await importAtBaselining()
+    const profile = (await TemplateProfile.findOne({ projectId }))!
+    const heading = profile.heading_map.find((h) => h.section_id === "fixed:2.2.2")!
+    heading.content_mismatch = { by_title: "fixed:2.2.1", by_content: "fixed:2.2.2" }
+    profile.markModified("heading_map")
+    await profile.save()
+    await finalizeImport(projectId, userId, { import_id: importId, base_version: (await spineRepository.get(projectId))!.spine_version })
+    const spine = (await spineRepository.get(projectId))!
+    expect(spine.flags.filter((f) => f.rule_id === "import_title_content_mismatch" && f.target_id === heading.block_id)).toHaveLength(1)
   })
 })
 
@@ -399,7 +432,7 @@ describe("finalize - lỗi", () => {
     expect((await ImportedDocument.findById(importId).lean())?.status).toBe("baselining")
   })
 
-  it("chưa ở baselining (còn fields_review) ⇒ IMPORT_INVALID_STATE", async () => {
+  it("chưa ở baselining (bản ghi cũ còn fields_review) ⇒ IMPORT_INVALID_STATE", async () => {
     const { projectId, userId, importId } = await importAtBaselining()
     await ImportedDocument.updateOne({ _id: importId }, { $set: { status: "fields_review" } })
     const v = (await spineRepository.get(projectId))!.spine_version
@@ -493,17 +526,16 @@ describe("ảnh - giữ ảnh gốc (T3) + đọc ảnh diagram (mode 1 v3 phase
     const run = await runExtraction(projectId, userId, importId)
     expect(run.doc.status).toBe("baselining")
     const draft = (await ExtractionDraft.findOne({ import_id: importId, section_id: "fixed:2.2.1" }).lean())!
-    expect(draft.diagram_images).toEqual([{ block_id: expect.stringMatching(/^B\d+$/), kind: "usecase" }])
+    // FLF-511: ảnh còn ghi danh sách phần tử của chính nó (`members`) để khối ảnh gốc biết mình thể hiện gì
+    expect(draft.diagram_images).toEqual([{ block_id: expect.stringMatching(/^B\d+$/), kind: "usecase", members: expect.arrayContaining(["UC-02"]) }])
     const guest = draft.fields.filter((f) => f.origin === "vision")
     expect(guest.length).toBeGreaterThan(0)
     for (const f of guest) expect(f.confidence).toBeLessThanOrEqual(0.7)
     // actor Guest (0.95 từ model) bị hạ trần 0.7 nhưng vẫn phải xác nhận
     expect(guest.some((f) => f.path.startsWith("actors[") && f.value === "Guest" && f.confidence === 0.7)).toBe(true)
-    // FLF-462: runExtraction (helper) đã xác nhận hết ở bước 1.6 (confirm_all) ⇒ field vision không còn trong review_fields,
-    // nhưng vẫn giữ nguồn gốc vision + độ tin ≤ 0.7 trên draft
-    const view = await extractionSummary(importId)
-    expect(view.review_fields.some((f) => f.origin === "vision")).toBe(false)
-    expect(guest.find((f) => f.path.startsWith("actors[") && f.value === "Guest")?.confirmed).toBe(true)
+    // Không còn bước xác nhận: field vision giữ chưa xác nhận ⇒ đếm vào chỗ Cần xem (cờ vàng ở finalize)
+    expect(guest.find((f) => f.path.startsWith("actors[") && f.value === "Guest")?.confirmed).toBe(false)
+    expect((await extractionSummary(importId)).needs_review_count).toBeGreaterThanOrEqual(guest.length)
     const visionPrompt = prompts.find((p) => p.includes("# Read Diagram Image"))!
     expect(visionPrompt).toContain("Figure 1 USECASE-IMG")
     expect(visionPrompt).toContain("Section (registry id): fixed:2.2.1")
@@ -523,8 +555,7 @@ describe("ảnh - giữ ảnh gốc (T3) + đọc ảnh diagram (mode 1 v3 phase
     const ucIds = new Set(drafts.flatMap((d) => d.fields).flatMap((f) => /^use_cases\[id=([^\]]+)\]/.exec(f.path)?.[1] ?? []))
     // trước đây ảnh không mã được cấp UC-01, UC-02… rồi gộp nhầm với UC của bảng; nay ghép theo tên ⇒ chỉ còn mã của bảng
     expect([...ucIds].sort()).toEqual(["UC-01", "UC-02"])
-    const review = await extractionSummary(importId)
-    expect(review.review_fields.filter((f) => f.origin === "vision" && f.path.startsWith("use_cases["))).toEqual([])
+    expect(drafts.flatMap((d) => d.fields).filter((f) => f.origin === "vision" && f.path.startsWith("use_cases[") && !f.confirmed && needsConfirm(f))).toEqual([])
   })
 
   it("FLF-252: sơ đồ ngữ cảnh + sơ đồ use case vẽ lại tác nhân của bảng, model chép khoá 'A01' ⇒ Spine không nhân đôi tác nhân, phần ảnh thêm vào chỉ hỏi một lần", async () => {
@@ -593,7 +624,15 @@ describe("ảnh - giữ ảnh gốc (T3) + đọc ảnh diagram (mode 1 v3 phase
     expect([...(spine.use_cases.find((u) => u.id === "UC-02")?.actor_ids ?? [])].sort()).toEqual([guest.id, learner.id].sort())
     // Hình của người dùng giữ nguyên, đánh dấu loại + hash dữ liệu lúc import (đúng dữ liệu vừa đọc từ ảnh)
     const images = spine.custom_sections.flatMap((c) => c.blocks).filter((b) => b.kind === "image")
-    expect(images).toEqual([expect.objectContaining({ image_ref: "word/media/image1.png", diagram: { kind: "usecase", source_hash: originalDiagramHash(spine, "usecase") } })])
+    // FLF-511: khối ảnh mang thêm danh sách phần tử, vai và chú thích; hash chỉ tính trên phần tử của chính hình đó
+    expect(images).toEqual([
+      expect.objectContaining({
+        image_ref: "word/media/image1.png",
+        diagram: expect.objectContaining({ kind: "usecase", role: "usecase", caption: "Figure 1 USECASE-IMG", members: expect.arrayContaining(["UC-02"]) })
+      })
+    ])
+    const imageDiagram = images[0].diagram!
+    expect(imageDiagram.source_hash).toBe(originalDiagramHash(spine, "usecase", null, scopeOf(imageDiagram)))
     expect(spine.flags.filter((f) => f.rule_id === "import_image_unread" || f.rule_id === "original_diagram_stale")).toEqual([])
     const v = (await DocVersion.findOne({ projectId, version: "0.1" }).lean())!
     const rendered = await DocxPackage.load(await docFileStore().load(v.file_ref))
