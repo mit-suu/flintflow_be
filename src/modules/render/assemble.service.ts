@@ -488,7 +488,8 @@ export const listChangesForRecord = async (projectId: string): Promise<ChangeRec
 
 const SYSTEM_ACTOR = "system"
 const IMPORT_ACTOR = "import"
-const shortenId = (id: string): string => (id.length > 10 ? `${id.slice(0, 8)}…` : id)
+/** Mã tài khoản không còn tra được: file giao khách không in mã nội bộ (kể cả rút gọn), chỉ ghi "-". */
+const unknownActor = (by: string): string => (/^[0-9a-f]{24,}$/i.test(by) ? "-" : by)
 
 /**
  * T15 review T7: `changes[].by` là userId thô — tra `User.name`/email theo lô (một query cho mọi
@@ -518,7 +519,7 @@ const buildInChargeResolver = async (changes: ChangeRecordRow[], projectId?: str
     if (by === SYSTEM_ACTOR) return "System"
     // Mode 1: lô ghi lúc nhập tài liệu (finalize/check) mang `by: "import"` — không phải người, không in mã thô
     if (by === IMPORT_ACTOR) return "FlintFlow (import)"
-    return nameById.get(by) ?? shortenId(by)
+    return nameById.get(by) ?? unknownActor(by)
   }
   resolve.actorOf = (by: string): string => creatorOfCr.get(by) ?? by
   return resolve

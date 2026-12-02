@@ -36,6 +36,7 @@ import {
 } from "./template-proposal.model.js"
 import { buildSkeleton, genericSuggestion, type BuiltSkeleton, type PendingDecision, type ReviewHeading, type ScrubText, type SkeletonOptions } from "./template-skeleton.js"
 import { isValidScrub } from "./skeleton-scrub.js"
+import { personLabel } from "../user/user-identity.js"
 
 const NAME_MAX = 120
 
@@ -314,7 +315,8 @@ export interface ProposalView {
   status: TemplateProposalStatus
   headings: string[]
   replaced_names: ProposalReplacedName[]
-  created_by: { id: string; name: string | null }
+  /** Email hiện cạnh tên để phân biệt người trùng tên. */
+  created_by: { id: string; name: string | null; email: string | null }
   created_at: string
   template_id: string | null
   version: number | null
@@ -332,7 +334,7 @@ const viewOf = async (p: ITemplateProposal): Promise<ProposalView> => {
     status: p.status,
     headings: p.headings.map((h) => h.heading_text),
     replaced_names: p.replaced_names.map((r) => ({ key: r.key, original: r.original, generic: r.generic ?? null, reason: r.reason ?? null, kind: r.kind ?? "heading" })),
-    created_by: { id: String(p.created_by), name: author?.name || author?.email || null },
+    created_by: { id: String(p.created_by), name: author?.name?.trim() || null, email: author?.email ?? null },
     created_at: p.createdAt.toISOString(),
     template_id: p.template_id ? String(p.template_id) : null,
     version: p.version ?? null
@@ -435,13 +437,14 @@ export const sendProposal = async (projectId: string, orgId: string, userId: str
   if (role !== "analyst") throw FORBIDDEN("Chỉ Analyst gửi đề xuất cho Lead; Lead lưu thẳng vào thư viện.")
   const p = await claimOwn(projectId, userId, { status: "sent", sent_by: userId })
   const view = await viewOf(p)
+  const proposer = personLabel(view.created_by)
   await notifyLeads(orgId, userId, {
     type: "template_proposal_submitted",
     title: `Đề xuất mẫu từ dự án "${view.project_name}" chờ bạn duyệt`,
-    body: `${view.created_by.name ?? "Analyst"} đề xuất lưu cấu trúc dự án thành mẫu của tổ chức.`,
+    body: `${proposer ?? "Analyst"} đề xuất lưu cấu trúc dự án thành mẫu của tổ chức.`,
     link: `/home/library?proposal=${view.id}`,
     organizationId: orgId,
-    meta: { proposal_id: view.id, project_id: view.project_id, project_name: view.project_name, proposer_name: view.created_by.name }
+    meta: { proposal_id: view.id, project_id: view.project_id, project_name: view.project_name, proposer_name: proposer }
   })
   return view
 }
