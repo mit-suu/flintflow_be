@@ -663,6 +663,28 @@ describe("phần tử theo mục cha có cặp — cuối cây con của heading
     // Thân của phần tử đi cùng heading của nó, không còn nằm dưới "1. Interfaces"
     expect(xml.indexOf("Login text")).toBeGreaterThan(xml.indexOf("2. System Features"))
     expect(xml.indexOf("Overview text")).toBeLessThan(xml.indexOf("2. System Features"))
+
+    // FLF-514: có mục dựng từ Spine (writer chạy, giữ nguyên văn mục khác) ⇒ tính năng / chức năng đã chép từ file cũ là slot của
+    // chính nó, writer không chèn thêm bản thứ hai từ Spine ở cuối cây con
+    const at = (id: string, heading: string, level: number, body: string): RenderedSection => ({ ...section(id, heading, body), level })
+    const withSpine = await buildBaseFile({
+      ...input,
+      spineOnly: new Set(["fixed:4"]),
+      renderFromSpine: async () =>
+        renderedDoc([
+          at("fixed:3.1", "1. Interfaces", 1, "Overview text"),
+          at("fixed:3", "2. System Features", 1, "FR intro"),
+          at("feature:F1", "2.1 Login", 2, "Login from spine"),
+          at("function:FN1", "2.1.1 Sign in", 3, "Sign in from spine"),
+          at("fixed:4", "3. Nonfunctional", 1, "NFR from spine")
+        ])
+    })
+    expect(withSpine.unwritten).toEqual([])
+    expect(await headingsOf(withSpine.buffer)).toEqual(expected)
+    const spineXml = await docText(withSpine.buffer)
+    expect(spineXml).toContain("NFR from spine")
+    expect(spineXml).not.toContain("Login from spine")
+    expect(spineXml.split("Sign in text").length - 1).toBe(1)
   })
 
   it("FLF-491: mục con cũ (follower child) nằm dưới heading đích của mục cha, giữ chữ và cấp heading con (cấp heading đích + 1)", async () => {

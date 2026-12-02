@@ -28,7 +28,8 @@ import * as spineRepository from "../spine/spine.repository.js"
 import { notify } from "../notification/notification.service.js"
 import { ApiError } from "../../shared/utils/api-error.js"
 import { unlockPaths } from "./lock.service.js"
-import { checkBeforeWrite, othersPending, pendingSections, userName } from "./concurrent-edit.js"
+import { checkBeforeWrite, crOwnerLabel, othersPending, pendingSections } from "./concurrent-edit.js"
+import { userIdentities, userIdentity, type UserIdentity } from "../user/user-identity.js"
 import { changedProjectFields, elementText, locationDisplay } from "./location-display.js"
 import { LARGE_CR_LOCATIONS, previewAfter, proposeEstimate, type ProposeEstimate } from "./propose.service.js"
 import { hasPendingWarning, recheckBeforeWrite } from "./verify.service.js"
@@ -71,6 +72,9 @@ export const clarifyRoundOf = (cr: IChangeRequest): { n: number; max: number; ex
   const n = Math.max(1, cr.clarifications.length - (lastAmendment?.after_round ?? 0))
   return { n, max: MAX_CLARIFY_ROUNDS, extra: n > MAX_CLARIFY_ROUNDS }
 }
+
+/** Tên + email tài khoản tạo CR; tài khoản không còn ⇒ cả hai `null` (UI hiện người yêu cầu thay). */
+const ownerFields = (who: UserIdentity | null | undefined) => ({ created_by_name: who?.name ?? null, created_by_email: who?.email ?? null })
 
 const toCrDto = (cr: IChangeRequest): ChangeRequestDetail["change_request"] => ({
   cr_id: cr.cr_id,
@@ -149,7 +153,7 @@ export const toDetail = async (cr: IChangeRequest): Promise<ChangeRequestDetail>
   const pending = await othersPending(cr.projectId, cr.cr_id, locations.map((l) => l.path))
   const asText = (json: string | null | undefined) => (json ? elementText(parseJson(json)) : "")
   return {
-    change_request: { ...toCrDto(cr), created_by_name: (await userName(String(cr.created_by))) ?? null },
+    change_request: { ...toCrDto(cr), ...ownerFields(await userIdentity(String(cr.created_by))) },
     locations: locations.map((l) => {
       // Lỗi #6: vị trí `project` lưu `fixed:1` từ lúc tìm — có đề xuất thì biết field nào đổi ⇒ đúng mục (vd `slot:goals`)
       const section_id =
@@ -236,7 +240,8 @@ export const listCrs = async (projectId: string, status?: CrStatus): Promise<Cha
   const filter: Record<string, unknown> = { projectId }
   if (status) filter.status = status
   const crs = await ChangeRequest.find(filter).sort({ createdAt: -1, _id: -1 })
-  return crs.map(toCrDto)
+  const owners = await userIdentities(crs.map((c) => String(c.created_by)))
+  return crs.map((c) => ({ ...toCrDto(c), ...ownerFields(owners.get(String(c.created_by))) }))
 }
 
 /** BF §3.2: mục nào của tài liệu đang có bản sửa chưa xác nhận (CR chưa đóng), ai giữ — cho tài liệu đang mở. */
@@ -343,7 +348,7 @@ export const createCr = async (projectId: string, userId: string, body: CreateCr
  */
 export const assertRequester = async (cr: IChangeRequest, userId: string): Promise<void> => {
   if (String(cr.created_by) === String(userId)) return
-  const who = (await userName(String(cr.created_by))) ?? cr.requester
+  const who = (await crOwnerLabel(cr)) ?? cr.cr_id
   throw new ApiError(403, `Đề xuất này đang treo ở ${who} - chỉ người đó xác nhận được (người xác nhận đứng tên thay đổi).`, "CR_NOT_REQUESTER")
 }
 
@@ -452,7 +457,7 @@ export const closeCr = async (cr: IChangeRequest, userId: string, reason: string
 /** UC-48 (AC-48.2): chỉ người tạo CR hoặc Lead huỷ được; Analyst huỷ CR của người khác ⇒ từ chối. */
 export const cancelCr = async (cr: IChangeRequest, reason: string, actor: { userId: string; role?: string }): Promise<void> => {
   if (String(cr.created_by) !== String(actor.userId) && actor.role !== "lead") {
-    const who = (await userName(String(cr.created_by))) ?? cr.requester
+    const who = (await crOwnerLabel(cr)) ?? cr.cr_id
     throw new ApiError(403, `Chỉ ${who} (người tạo) hoặc Lead huỷ được ${cr.cr_id}.`, "CR_NOT_REQUESTER")
   }
   if (isTerminal(cr.status)) assertTransition(cr.status, "cancelled")

@@ -26,6 +26,9 @@ const as = (projectId: string, token: string) => {
   }
 }
 
+/** Câu chữ BE ghi người sửa là "Tên (email)" để phân biệt người trùng tên. */
+const BINH_LABEL = /^Bình \(binh-\d+@flintflow\.test\)$/
+
 /** Tuấn Anh (Lead của fixture) + Bình (Analyst cùng org). */
 const twoPeople = async () => {
   // Mức Mọi bước: các ca dưới kiểm hai người xác nhận bản xem trước chưa áp (mức khác tự ghi ngay sau xem trước)
@@ -71,7 +74,7 @@ describe("sửa qua chat trước baseline — xác nhận sau người kia", ()
     const res = await tuan.post("/changes", { instruction: INSTRUCTION, base_version: seeded.spineVersion, preview_id: mine.preview_id, session_id: seeded.sessionId })
     expect(res.status, JSON.stringify(res.body.error)).toBe(200)
     expect(res.body.data.txn).toBeNull()
-    expect(res.body.meta.already_applied).toEqual([expect.objectContaining({ changed_by: "Bình", section_id: "fixed:5.5" })])
+    expect(res.body.meta.already_applied).toEqual([expect.objectContaining({ changed_by: expect.stringMatching(BINH_LABEL), section_id: "fixed:5.5" })])
     expect(await Change.countDocuments({ projectId: seeded.projectId })).toBe(before)
   })
 
@@ -85,7 +88,7 @@ describe("sửa qua chat trước baseline — xác nhận sau người kia", ()
     expect(res.status).toBe(409)
     expect(res.body.error.code).toBe("SPINE_VERSION_CONFLICT")
     expect(res.body.meta.conflicts).toEqual([
-      expect.objectContaining({ current: "Tài liệu đặc tả yêu cầu.", proposal: "Bản đặc tả yêu cầu phần mềm (SRS).", changed_by: "Bình", changed_at: expect.any(String) })
+      expect.objectContaining({ current: "Tài liệu đặc tả yêu cầu.", proposal: "Bản đặc tả yêu cầu phần mềm (SRS).", changed_by: expect.stringMatching(BINH_LABEL), changed_at: expect.any(String) })
     ])
     expect(res.body.meta.preview_id).toBe(mine.preview_id)
 

@@ -105,7 +105,7 @@ router.post("/:projectId/release", authMiddleware, requireRole("lead"), versionC
  *       - { in: path, name: projectId, required: true, schema: { type: string } }
  *     responses:
  *       200:
- *         description: "`reviewPackageSchema` - { status, base_version, latest_version, next_version, draft_label, change_requests[], system_changes[] ({ version, type, ref, summary, created_by, created_at }), red_open, concise_record_credits, submission, spine_version, tracked_unavailable_reason (template_translated hoặc null) }"
+ *         description: "`reviewPackageSchema` - { status, base_version, latest_version, next_version, draft_label, change_requests[] kèm created_by_name, created_by_email; system_changes[] ({ version, type, ref, summary, created_by, created_by_name, created_by_email, created_at }), red_open, concise_record_credits, submission, spine_version, tracked_unavailable_reason (template_translated hoặc null) }"
  */
 router.get("/:projectId/review-package", authMiddleware, versionController.getReviewPackage)
 
