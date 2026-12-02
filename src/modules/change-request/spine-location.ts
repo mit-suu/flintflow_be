@@ -198,7 +198,9 @@ const textOf = (value: unknown): string => {
 }
 
 const escapeRegex = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-const wordPattern = (s: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(s)}(?![\\p{L}\\p{N}])`, "iu")
+/** Khớp nguyên từ (không dính chữ / số liền kề); `flags` thêm `g` để thay mọi chỗ (FLF-517). */
+export const wholeWordRegex = (s: string, flags: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegex(s)}(?![\\p{L}\\p{N}])`, flags)
+const wordPattern = (s: string): RegExp => wholeWordRegex(s, "iu")
 
 /** Tỉ lệ điểm BM25 tối thiểu so với phần tử khớp nhất, và số phần tử tối đa lấy theo từ khoá (FLF-375). */
 export const KEYWORD_MIN_RATIO = 0.35

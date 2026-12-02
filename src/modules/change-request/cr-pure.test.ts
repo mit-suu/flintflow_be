@@ -32,6 +32,26 @@ describe("matchProposals - ghép output C-4 với vị trí của lô", () => {
   })
 })
 
+describe("locationPromptText - FLF-517: chức năng dài gửi trọn cho AI", () => {
+  it("phần tử ~4.400 ký tự (cỡ chức năng dài nhất của dự án thật) ⇒ không cắt; chỗ nhắc tên ở cuối luồng chính vẫn có trong prompt", () => {
+    const s = createEmptySpine({ name: "FAP" })
+    const normal = Array.from({ length: 40 }, (_, i) => `Step ${i + 1}: the staff member reviews the tuition record and confirms the next action on the screen.`)
+    normal.push("The staff member returns to UniPortal home.")
+    s.functions.push({ id: "FN011", name: "Open Finance Staff Home", normal } as never)
+    const text = locationPromptText(s, { location_id: "L003", path: "functions[id=FN011]", section_id: "function:FN011", found_by: ["mention"], entity_paths: ["project"], verify: null })
+    expect(text.length).toBeGreaterThan(4000)
+    expect(text).not.toContain("(truncated)")
+    expect(text).toContain("returns to UniPortal home")
+  })
+
+  it("phần tử quá lớn vẫn cắt (không nhét nguyên văn khổng lồ vào prompt)", () => {
+    const s = createEmptySpine({ name: "FAP" })
+    s.functions.push({ id: "FN099", name: "Huge", normal: Array.from({ length: 200 }, (_, i) => `Step ${i}: ${"x".repeat(60)}`) } as never)
+    const text = locationPromptText(s, { location_id: "L004", path: "functions[id=FN099]", section_id: "function:FN099", found_by: ["mention"], entity_paths: [], verify: null })
+    expect(text).toContain("(truncated)")
+  })
+})
+
 describe("locationPromptText - vị trí trong prompt C-4", () => {
   it("mã vị trí + path + section + lý do tìm thấy + giá trị hiện tại (JSON); lần làm lại kèm lỗi trước", () => {
     const s = createEmptySpine({ name: "Lumen" })
