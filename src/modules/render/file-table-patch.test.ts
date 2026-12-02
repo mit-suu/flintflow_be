@@ -128,3 +128,22 @@ describe("patchPermissionMatrix (FLF-468 lát B)", () => {
     ])
   })
 })
+
+describe("patchFileTableRows — ô tham chiếu viết khác cách (FLF-513)", () => {
+  const columns: FileTableColumns = { entity: "screens", fields: ["feature_id", "name"] }
+  const fileRows = [["Feature", "Screen"], ["3.2 Authentication", "Login"]]
+  const el = (label: string, name: string, id: string): PatchElement => ({ matchValue: "Login", fields: { feature_id: label, name: "Login" }, aliases: { feature_id: [label, name, id] } })
+
+  it("ô kết thúc bằng tên tính năng hiện tại ⇒ giữ chữ gốc", () => {
+    expect(patchFileTableRows({ fileRows, columns, current: [el("3.2 Authentication", "Authentication", "F-3.2")] }).rows[1][0]).toBe("3.2 Authentication")
+  })
+
+  it("tính năng đổi ⇒ ghi nhãn mới", () => {
+    expect(patchFileTableRows({ fileRows, columns, current: [el("3.7 Grades", "Grades", "F-3.7")] }).rows[1][0]).toBe("3.7 Grades")
+  })
+
+  it("không có aliases ⇒ hành vi cũ (ô khác chữ thì ghi đè)", () => {
+    const current: PatchElement[] = [{ matchValue: "Login", fields: { feature_id: "X", name: "Login" } }]
+    expect(patchFileTableRows({ fileRows, columns, current }).rows[1][0]).toBe("X")
+  })
+})
