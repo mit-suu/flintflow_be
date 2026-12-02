@@ -32,7 +32,7 @@ import { assertCrStatus, transitionCr } from "./change-request.service.js"
 import { regroup } from "./group.service.js"
 import { ChangeLocation, type IChangeLocation } from "./change-location.model.js"
 import { answersText, crHeader, crQuery, glossaryText, missingInfoText, relevantMaterialsText, truncate } from "./cr-context.js"
-import { addedElements, elementValue, isArrayPath, isSectionTarget, opElement, snapshotOf, valueText } from "./spine-location.js"
+import { addedElements, elementValue, isArrayPath, isSectionTarget, opElement, snapshotOf, systemRenameTarget, valueText, wholeWordRegex } from "./spine-location.js"
 import { isDiagramLocation, refreshDiagramLocations } from "./diagram-location.js"
 import { diagramSlotsText } from "./diagram-plan.js"
 import type { DiagramTarget } from "./diagram-target.js"
@@ -182,6 +182,13 @@ export const seedOpsFor = (seedOps: readonly Record<string, unknown>[], path: st
   })
 
 /** Mô tả vị trí trong prompt C-4: `[L001] path (section; tìm thấy vì…)` rồi giá trị hiện tại (JSON, thụt lề). */
+/**
+ * FLF-517: trần ký tự giá trị một vị trí trong prompt C-4. Cũ 2500 cắt dở hầu hết chức năng (dự án thật: 51/55 chức năng > 2500,
+ * dài nhất ~4400) ⇒ model không thấy hết `normal` / `abnormal`, không dám ghi đè cả mảng nên chỉ ghi chú, vị trí "Chưa đạt".
+ * Lô ≤ `PROPOSE_BATCH` vị trí nên prompt vẫn có trần; phần tử khổng lồ (mục riêng nhiều bảng) vẫn bị cắt.
+ */
+export const LOCATION_VALUE_CHARS = 6000
+
 export const locationPromptText = (
   spine: Spine,
   l: PromptLocation,
@@ -201,7 +208,7 @@ export const locationPromptText = (
   const section = l.section_id === "misc" ? "-" : titleOfSection(spine, l.section_id)
   // FLF-480 (ChoViet #12c): khoá ảnh (`word/media/...`) là mã nội bộ, model chép vào ghi chú ⇒ thay bằng "[hình]"
   const shown = valueText(elementValue(spine, l.path)).replace(/("image_ref"\s*:\s*)"[^"]*"/g, '$1"[hình]"')
-  const value = truncate(shown, 2500).split("\n").join("\n  ")
+  const value = truncate(shown, LOCATION_VALUE_CHARS).split("\n").join("\n  ")
   // Ô thêm mới: path là cả mảng ⇒ việc hợp lệ duy nhất là thêm phần tử mới. Mục trống (phương án B) hoặc mục đã có
   // dữ liệu mà CR cần phần tử chưa có (2026-09-24) — phần tử có sẵn là các vị trí riêng, không sửa từ đây.
   const isEmpty = isArrayPath(l.path) && !(elementValue(spine, l.path) as unknown[] | undefined)?.length
@@ -345,6 +352,51 @@ export const applyProposal = (loc: IChangeLocation, spine: Spine, rawOut: Propos
   loc.conflict = null
 }
 
+/**
+ * FLF-517: CR chỉ đổi tên hệ thống (cùng nhận dạng với C-3, `systemRenameTarget`) ⇒ vị trí `project` có đề xuất tất định: đổi
+ * `system_name` sang tên mới. Trước đây để model phán, model nhầm tên hệ thống với tên dự án (đã đổi ở CR trước) ⇒ `not_related`,
+ * tên hệ thống giữ nguyên nên sơ đồ / tài liệu vẫn in tên cũ. Không phải CR đổi tên / vị trí khác ⇒ `null` (model soạn như cũ).
+ */
+export const systemRenameProposal = (
+  cr: Pick<IChangeRequest, "title" | "description" | "amendments">,
+  spine: Pick<Spine, "project">,
+  loc: Pick<IChangeLocation, "location_id" | "path">
+): ProposalOut | null => {
+  if (loc.path !== "project" || cr.amendments?.length) return null
+  const name = systemRenameTarget(`${cr.title}\n${cr.description}`)
+  if (!name) return null
+  const current = spine.project.system_name?.trim() ?? ""
+  const reason = `Rename the system to ${name}`
+  const ops: ProposalOut["spine_ops"] = current === name ? [] : [{ op: "set", path: "project.system_name", value: name, reason }]
+  // Chữ của dự án nhắc nguyên tên cũ (tầm nhìn, mục tiêu, phạm vi…) cùng phần tử `project` ⇒ đổi luôn; tên dự án (`name`) không phải tên hệ thống
+  if (current && current !== name) {
+    const re = wholeWordRegex(current, "giu")
+    for (const [key, value] of Object.entries(spine.project)) {
+      if (key === "name" || key === "system_name") continue
+      const next = replaceWord(value, re, name)
+      if (JSON.stringify(next) !== JSON.stringify(value)) ops.push({ op: "set", path: `project.${key}`, value: next, reason })
+    }
+  }
+  if (!ops.length) return { location_id: loc.location_id, conclusion: "not_related", reason: `Tên hệ thống đã là "${name}".`, spine_ops: [], assumptions: [] }
+  return {
+    location_id: loc.location_id,
+    conclusion: "edit",
+    reason: current ? `Đổi tên hệ thống từ "${current}" thành "${name}" theo yêu cầu.` : `Đặt tên hệ thống là "${name}" theo yêu cầu.`,
+    spine_ops: ops,
+    assumptions: []
+  }
+}
+
+/** Thay nguyên từ trong mọi chuỗi của giá trị (chuỗi / mảng / object lồng nhau); kiểu khác giữ nguyên. */
+const replaceWord = (value: unknown, re: RegExp, to: string): unknown =>
+  typeof value === "string"
+    ? value.replace(re, to)
+    : Array.isArray(value)
+      ? value.map((v) => replaceWord(v, re, to))
+      : value && typeof value === "object"
+        ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, replaceWord(v, re, to)]))
+        : value
+
 /** Ngưỡng số vị trí từ đó CR báo trước chi phí C-4 (BF §3.2 C-3: liệt kê đủ, không cắt). */
 export const LARGE_CR_LOCATIONS = 80
 
@@ -395,6 +447,13 @@ export const runPropose = async (cr: IChangeRequest, userId: string): Promise<vo
     locations = await ChangeLocation.find({ projectId: cr.projectId, cr_id: cr.cr_id }).sort({ location_id: 1 })
   }
 
+  // FLF-517: CR đổi tên hệ thống ⇒ vị trí tên hệ thống soạn tất định, không qua AI (chỗ nhắc tên khác vẫn để AI soạn)
+  for (const l of locations) {
+    const rename = needsProposal(l) ? systemRenameProposal(cr, spine, l) : null
+    if (!rename) continue
+    applyProposal(l, spine, rename)
+    await l.save()
+  }
   // Vị trí sơ đồ gốc (§4.13) không qua AI — kết luận sau khi các vị trí khác có đề xuất (`refreshDiagramLocations`)
   const todo = locations.filter((l) => needsProposal(l) && !isDiagramLocation(l))
   // FLF-511: cách chia hình của file không rõ ⇒ AI chọn hình đích cho phần tử mới (code kiểm lại); còn lại code tự chọn
