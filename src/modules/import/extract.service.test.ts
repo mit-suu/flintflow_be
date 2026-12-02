@@ -13,6 +13,7 @@ import {
   AI_BLOCK_CHARS,
   attributesFromCell,
   captionOf,
+  diagramItems,
   tablesToKeepVerbatim,
   chunkBlocks,
   codeSignals,
@@ -1016,5 +1017,30 @@ describe("FLF-444 - mục đọc theo nội dung (heading tự đặt) và mục
     expect(contentMismatchOf("fixed:3.1.4", ["functions"], [], null)).toBeNull()
     // Mục đọc theo nội dung không có tên để lệch
     expect(contentMismatchOf("content:@B0003", CONTENT_TARGETS, [{ entity: "nfrs" }], "anything")).toBeNull()
+  })
+})
+
+describe("FLF-511 diagramItems - danh sách phần tử của ảnh use case", () => {
+  const known = (entity: string, id: string, name: string): EntityItem => ({ entity, id, value: { name }, confidence: 0.95, field_confidence: {}, source_block_ids: ["B0010"], origin: "deterministic" })
+  const aiItem = (entity: string, key: string, value: Record<string, unknown>) => ({ entity, key, value, confidence: 0.8, field_confidence: {}, source_block_ids: ["B0005"] })
+  const ctx = (knownItems: EntityItem[]) => ({ section_id: "fixed:2.2.1", heading: undefined, known: knownItems, items: [] as EntityItem[], alloc: new IdAllocator(), sectionFunction: null })
+
+  it("use case + actor đã có từ bảng ⇒ items mới rỗng nhưng members vẫn đủ", () => {
+    const data = {
+      section_id: "fixed:2.2.1",
+      diagram_kind: "usecase",
+      unmapped_block_ids: [],
+      items: [aiItem("use_cases", "UC-02", { name: "Log in", actor_ids: ["Learner"] }), aiItem("actors", "A01", { name: "Learner" })]
+    }
+    const r = diagramItems(data as never, "B0005", ctx([known("use_cases", "UC-02", "Log in"), known("actors", "A01", "Learner")]))
+    expect(r.kind).toBe("usecase")
+    expect(r.members?.slice().sort()).toEqual(["A01", "UC-02"])
+    // không còn gì mới ngoài quan hệ actor đã có ⇒ không phần tử nào bị coi là mới
+    expect(r.items.filter((i) => i.entity === "actors")).toEqual([])
+  })
+
+  it("loại sơ đồ khác usecase ⇒ không có members", () => {
+    const data = { section_id: "fixed:4.1", diagram_kind: "erd", unmapped_block_ids: [], items: [aiItem("entities", "E1", { name: "Course" })] }
+    expect(diagramItems(data as never, "B0005", ctx([])).members).toBeUndefined()
   })
 })

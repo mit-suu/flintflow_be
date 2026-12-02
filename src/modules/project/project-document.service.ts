@@ -1,6 +1,6 @@
 import mongoose from "mongoose"
 import { ApiError } from "../../shared/utils/api-error.js"
-import { ProjectDocument } from "./project-document.model.js"
+import { PROJECT_DOCUMENT_KINDS, ProjectDocument, type ProjectDocumentKind } from "./project-document.model.js"
 import { getProjectById } from "./project.service.js"
 import { uploadFileToCloudinary } from "../../shared/utils/cloudinary.js"
 import { destroyDocumentAsset } from "./project-document.storage.js"
@@ -339,6 +339,19 @@ export const deleteProjectDocument = async (
  * FLF-443: tài liệu của đúng project (id sai định dạng / project khác / org khác ⇒ 404). Bản đã bị thay (`supersededBy`)
  * vẫn đọc được vì trích dẫn cũ còn trỏ tới nó.
  */
+/**
+ * FLF-509 (BF §3.6): đổi loại tài liệu — tham khảo hay Phản hồi. Danh sách rút yêu cầu đã duyệt không đổi theo; lượt rút
+ * sau đọc theo loại mới.
+ */
+export const setProjectDocumentKind = async (orgId: string, projectId: string, documentId: string, kind: unknown) => {
+  if (typeof kind !== "string" || !(PROJECT_DOCUMENT_KINDS as readonly string[]).includes(kind)) {
+    throw new ApiError(400, "Loại tài liệu không hợp lệ (chỉ nhận tài liệu tham khảo hoặc Phản hồi).", "DOCUMENT_KIND_INVALID")
+  }
+  await findProjectDocument(orgId, projectId, documentId, "_id")
+  await ProjectDocument.updateOne({ _id: documentId, projectId }, { $set: { kind } })
+  return { _id: documentId, kind: kind as ProjectDocumentKind }
+}
+
 export const findProjectDocument = async (orgId: string, projectId: string, documentId: string, fields: string) => {
   await getProjectById(projectId, orgId)
   const notFound = () => new ApiError(404, "Không tìm thấy tài liệu.", "DOCUMENT_NOT_FOUND")

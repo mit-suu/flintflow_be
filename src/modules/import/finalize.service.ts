@@ -30,7 +30,7 @@ import { assemble } from "../render/assemble.service.js"
 import { snapshotBaseline } from "../pipeline/s9/baseline.service.js"
 import { Baseline } from "../spine/baseline.model.js"
 import { applyTransaction, planTransaction } from "../spine/op-engine.js"
-import { OWNER_DIAGRAM_KINDS, inferDiagramKind, isOriginalDiagramKind, originalDiagramValue, ownerOfSection } from "../spine/original-diagram.js"
+import { OWNER_DIAGRAM_KINDS, inferDiagramKind, isOriginalDiagramKind, originalDiagramValue, ownerOfSection, type DiagramExtras } from "../spine/original-diagram.js"
 import { rehashSegments, segmentKeyOfPath } from "../spine/segment-hash.js"
 import * as spineRepository from "../spine/spine.repository.js"
 import type { Op } from "../spine/op.types.js"
@@ -46,7 +46,7 @@ import { sectionsOfPath } from "../spine/section-registry.js"
 import { canonicalFieldIds, collectEntities, idKey, imageOnlyGenericActors, parseFieldPath, realSectionId, resolveProvisional } from "./extracted-entities.js"
 import { ExtractionDraft, type IExtractionDraft } from "./extraction-draft.model.js"
 import { FieldAnchor } from "./field-anchor.model.js"
-import { needsConfirm } from "./import.constants.js"
+import { USER_KEPT_GUIDANCE, needsConfirm, needsConfirmGuidance } from "./import.constants.js"
 import { hasOwnScreenFlow, inferScreenFlow, inferredFlowFindings, inferredFlowOps, type InferredFlowEdge } from "./inferred-screen-flow.js"
 import type { FinalizeRequest, ReviewField } from "./import.dto.js"
 import { assertImportStatus, loadImportFile, recomputeBlockSections, requireImport, toReviewFields, transitionImport } from "./import.service.js"
@@ -55,7 +55,7 @@ import { isContentSection } from "./section-catalog.js"
 import type { FinalizeCheckpoint, IImportedDocument } from "./imported-document.model.js"
 import { scanMentions, type NamedEntity } from "./mentions.js"
 import { Mode1Error } from "./mode1.errors.js"
-import { IMPORT_IMAGE_RULE, IMPORT_NEEDS_REVIEW_RULE, IMPORT_TITLE_CONTENT_RULE, IMPORT_UNRESOLVED_RULE } from "./mode1-rule-profile.js"
+import { GUIDANCE_TARGET_PREFIX, IMPORT_IMAGE_RULE, IMPORT_NEEDS_REVIEW_RULE, IMPORT_TITLE_CONTENT_RULE, IMPORT_UNRESOLVED_RULE } from "./mode1-rule-profile.js"
 import { parseDocument } from "./parse.service.js"
 import { buildImportOps, droppedPermissionFindings, ruleTierOfSections, unmappedPriorityFindings, type DroppedPermission, type UnmappedPriority } from "./spine-builder.js"
 import { tableRows } from "./table-rows.js"
@@ -104,6 +104,23 @@ const loadSpine = async (projectId: string) => {
   const record = await spineRepository.get(projectId)
   if (!record) throw new ApiError(404, "Không tìm thấy dữ liệu tài liệu của dự án.", spineRepository.SPINE_NOT_FOUND)
   return record
+}
+
+/**
+ * FLF-511: phần ghi thêm lên khối ảnh gốc — `members` (chỉ giữ mã CÓ trong Spine cuối; rỗng ⇒ hành vi cũ, không ghi gì),
+ * `role` (`actor_hierarchy` khi chỉ gồm tác nhân và có tác nhân cha nằm trong chính danh sách) và `caption` nguyên văn.
+ */
+export const diagramExtras = (spine: Spine, kind: OriginalDiagramKind, members: readonly string[], caption: string | null | undefined): DiagramExtras => {
+  const text = caption && caption !== "(none)" ? caption.trim() : ""
+  if (kind !== "usecase") return text ? { caption: text } : {}
+  const actorIds = new Set(spine.actors.map((a) => a.id))
+  const useCaseIds = new Set(spine.use_cases.map((u) => u.id))
+  const kept = [...new Set(members)].filter((id) => actorIds.has(id) || useCaseIds.has(id))
+  if (!kept.length) return text ? { caption: text } : {}
+  const inKept = new Set(kept)
+  const onlyActors = kept.every((id) => actorIds.has(id))
+  const hierarchy = onlyActors && spine.actors.some((a) => inKept.has(a.id) && !!a.parent_id && inKept.has(a.parent_id))
+  return { members: kept, role: hierarchy ? "actor_hierarchy" : "usecase", ...(text ? { caption: text } : {}) }
 }
 
 /** Điều kiện finalize (trạng thái, `base_version`, profile) — lỗi 4xx trả ngay cho client, trước khi chạy nền. */
@@ -255,7 +272,9 @@ export const finalizeImport = async (projectId: string, userId: string, body: Fi
   // render ẩn PlantUML cùng loại, và CR chạm dữ liệu đó sau này đề xuất vẽ lại bằng PlantUML.
   const imageRead = new Map(
     drafts.flatMap((d) =>
-      (d.diagram_images ?? []).filter((i) => isOriginalDiagramKind(i.kind)).map((i) => [i.block_id, { kind: i.kind as OriginalDiagramKind, owner: i.owner_id ?? null }] as const)
+      (d.diagram_images ?? [])
+        .filter((i) => isOriginalDiagramKind(i.kind))
+        .map((i) => [i.block_id, { kind: i.kind as OriginalDiagramKind, owner: i.owner_id ?? null, members: i.members ?? [] }] as const)
     )
   )
   // FLF-361: ảnh gửi đọc mà chưa đọc được (EMF / AI quá tải) ⇒ suy loại theo caption / mục để vẫn ẩn PlantUML cùng loại
@@ -270,7 +289,9 @@ export const finalizeImport = async (projectId: string, userId: string, body: Fi
     const kind = readAs?.kind ?? inferred
     // FLF-390: sơ đồ gắn function (sequence / activity) cần chủ — đọc được ⇒ function nhận dữ liệu, chưa đọc ⇒ function của mục
     const owner = kind && OWNER_DIAGRAM_KINDS.has(kind) ? (readAs?.owner ?? ownerOfSection(b.section_id)) : null
-    if (kind && (!OWNER_DIAGRAM_KINDS.has(kind) || owner)) b.diagram = originalDiagramValue(imported, kind, owner)
+    // FLF-511: khối ảnh đọc được mang danh sách phần tử của CHÍNH ảnh đó + vai + chú thích; ảnh chưa đọc (suy loại) giữ như cũ
+    const extras = readAs ? diagramExtras(imported, readAs.kind, readAs.members, captionOf(b, layoutBlocks.filter((x) => x.section_id === b.section_id))) : {}
+    if (kind && (!OWNER_DIAGRAM_KINDS.has(kind) || owner)) b.diagram = originalDiagramValue(imported, kind, owner, extras)
   }
   const project = await Project.findById(projectId).lean()
   const intentRaw = (project as { template_intent?: string | null } | null)?.template_intent ?? null
@@ -288,6 +309,9 @@ export const finalizeImport = async (projectId: string, userId: string, body: Fi
   })
   // FLF-444: ảnh trong mục đọc theo nội dung (`content:@<heading>`) ⇒ câu cờ nêu tiêu đề mục riêng của layout (`custom:CSnn`)
   const reviewDrafts = drafts.map((d) => ({ ...d, section_id: layoutSectionOf(d.section_id, entryOfHeading) }))
+  // BF §3.1.1: đoạn AI không chắc là chữ hướng dẫn ⇒ cờ Cần xem nêu trích đoạn + mục của nó; đoạn người dùng đã Giữ nguyên thì không
+  const keptGuidance = new Set(ordered.filter((b) => b.guidance_by?.includes(USER_KEPT_GUIDANCE)).map((b) => b.block_id))
+  const layoutBlockOf = new Map(layoutBlocks.filter((b) => !keptGuidance.has(b.block_id)).map((b) => [b.block_id, { text: b.text, section_id: b.section_id }]))
   const seeded = await loadSpine(projectId)
   // Mẫu IEEE: phần tử trích từ heading lặp (Availability dưới 4.2.2) in dưới đúng heading đó của file
   const sliceItems = sectionSlices(slices, entities, verbatimSlices)
@@ -319,10 +343,18 @@ export const finalizeImport = async (projectId: string, userId: string, body: Fi
       {
         findings: contentFindingsHome(
           stripRecord(seeded),
-          needsReviewFindings(stripRecord(seeded), drafts, profile, layout, provisional, (blockId) => {
-            const s = blockSectionsBefore.get(blockId)
-            return s ? realSectionId(s, provisional) : null
-          })
+          needsReviewFindings(
+            stripRecord(seeded),
+            drafts,
+            profile,
+            layout,
+            provisional,
+            (blockId) => {
+              const s = blockSectionsBefore.get(blockId)
+              return s ? realSectionId(s, provisional) : null
+            },
+            (blockId) => layoutBlockOf.get(blockId) ?? null
+          )
         ),
         rule: IMPORT_NEEDS_REVIEW_RULE
       },
@@ -573,16 +605,18 @@ const percent = (n: number): string => `${Math.round(n * 100)}%`
 /**
  * FLF-343: chỗ độ tin thấp vào baseline 0.1 không qua xác nhận ⇒ mỗi chỗ một cờ vàng "Cần xem" (`import_needs_review`):
  * - field I-4 chưa xác nhận mà `needsConfirm` (độ tin < 0.7 hoặc đọc từ ảnh) — `target_id` = đường dẫn field (`actors[id=A01].kind`);
- * - heading / cột bảng I-3 tự nhận (`auto_confirmed`, độ tin < 0.8) — `target_id` = block của heading / bảng.
+ * - heading / cột bảng I-3 tự nhận (`auto_confirmed`, độ tin < 0.8) — `target_id` = block của heading / bảng;
+ * - đoạn lớp 4 mà AI không chắc là chữ hướng dẫn (BF §3.1.1, giữ là nội dung) — `target_id` = `guidance:<block>`.
  * Câu cho người đọc: tên phần tử / tiêu đề trong file, không in mã nội bộ của section.
  */
 export const needsReviewFindings = (
   spine: Spine,
-  drafts: Pick<IExtractionDraft, "section_id" | "fields">[],
+  drafts: (Pick<IExtractionDraft, "section_id" | "fields"> & Partial<Pick<IExtractionDraft, "guidance_blocks">>)[],
   profile: { heading_map: readonly HeadingMapEntry[]; table_map: readonly TableMapEntry[] },
   layout: readonly LayoutEntry[],
   provisional: ReturnType<typeof resolveProvisional>,
-  tableSection: (blockId: string) => string | null
+  tableSection: (blockId: string) => string | null,
+  blockOf: (blockId: string) => { text: string; section_id: string | null } | null = () => null
 ): Finding[] => {
   // Phần tử buildImportOps không đưa vào Spine (tham chiếu không phân giải được…) ⇒ không có gì để xem / sửa bằng CR
   const inSpine = (path: string): boolean => {
@@ -635,14 +669,50 @@ export const needsReviewFindings = (
       block_ids: [t.block_id],
       target_id: t.block_id
     }))
+  const guidance = guidanceReviewFindings(spine, drafts, layout, provisional, blockOf)
   // Một chỗ một cờ: cùng đường dẫn (field trích ở hai section, cùng block heading / bảng) chỉ giữ lần đầu
   const seen = new Set<string>()
-  return [...headings, ...columns, ...fields, ...images].filter((f) => {
+  return [...headings, ...columns, ...fields, ...images, ...guidance].filter((f) => {
     if (seen.has(f.target_id)) return false
     seen.add(f.target_id)
     return true
   })
 }
+
+/** Số ký tự tối đa của trích đoạn trong cờ đoạn nghi chữ hướng dẫn. */
+const GUIDANCE_EXCERPT_CHARS = 160
+
+/**
+ * BF §3.1.1: đoạn lớp 4 AI chấm độ tin dưới ngưỡng (đoạn chắc đã áp ở `applyGuidanceVerdicts`, mang `confirmed`) ⇒ vẫn là nội
+ * dung, mỗi đoạn một cờ Cần xem kèm trích đoạn; người dùng chọn Xoá đoạn này / Giữ nguyên.
+ */
+const guidanceReviewFindings = (
+  spine: Spine,
+  drafts: readonly Partial<Pick<IExtractionDraft, "section_id" | "guidance_blocks">>[],
+  layout: readonly LayoutEntry[],
+  provisional: ReturnType<typeof resolveProvisional>,
+  blockOf: (blockId: string) => { text: string; section_id: string | null } | null
+): (Finding & { target_id: string })[] =>
+  drafts.flatMap((d) =>
+    (d.guidance_blocks ?? [])
+      .filter((g) => !g.confirmed && needsConfirmGuidance(g))
+      .flatMap((g) => {
+        const block = blockOf(g.block_id)
+        const text = block?.text.replace(/\s+/g, " ").trim() ?? ""
+        if (!text) return []
+        const section_id = block?.section_id ?? realSectionId(d.section_id ?? "", provisional)
+        const excerpt = text.length > GUIDANCE_EXCERPT_CHARS ? `${text.slice(0, GUIDANCE_EXCERPT_CHARS).trimEnd()}...` : text
+        return [
+          {
+            rule: "needs_review",
+            section_id,
+            message: `Cần xem: đoạn "${excerpt}" trong mục "${titleOfSection(spine, section_id, layout)}" có thể là chữ hướng dẫn của mẫu; đang giữ là nội dung`,
+            block_ids: [g.block_id],
+            target_id: `${GUIDANCE_TARGET_PREFIX}${g.block_id}`
+          }
+        ]
+      })
+  )
 
 /** Số phần tử tối đa nêu tên trong một cờ ảnh; còn lại ghi "và N phần tử khác". */
 const VISION_NAMES_SHOWN = 6

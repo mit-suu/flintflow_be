@@ -35,6 +35,10 @@ export const spineProjectSchema = z.strictObject({
   system_name: z.string().nullable().default(null),
   vision: z.string().nullable(),
   goals: z.array(z.string()),
+  /** FLF-509: KPI theo mục tiêu (`goal` = chữ một phần tử của `goals`). Spine cũ không có field ⇒ chưa có KPI. */
+  goal_kpis: z
+    .array(z.strictObject({ goal: z.string().min(1), statement: z.string().min(1), source: z.enum(["user", "ai"]) }))
+    .optional(),
   type: z.string().nullable(),
   domain: z.string().nullable(),
   complexity: z.string().nullable(),
@@ -387,7 +391,15 @@ export const customBlockSchema = z.strictObject({
   image_ref: z.string().min(1).nullable(),
   /** Sơ đồ gốc của người dùng (mode 1 v3 §4.13) — Spine cũ không có. */
   diagram: z
-    .strictObject({ kind: z.enum(["context", "usecase", "screen_flow", "erd", "sequence", "activity", "deployment"]), owner_id: id.nullable().optional(), source_hash: z.string().min(1) })
+    .strictObject({
+      kind: z.enum(["context", "usecase", "screen_flow", "erd", "sequence", "activity", "deployment"]),
+      owner_id: id.nullable().optional(),
+      source_hash: z.string().min(1),
+      /** FLF-511 (§4.13a): phần tử hình thể hiện, vai trò, chú thích nguyên văn — đều optional, khối cũ không có. */
+      members: z.array(id).optional(),
+      role: z.enum(["usecase", "actor_hierarchy"]).optional(),
+      caption: z.string().optional()
+    })
     .nullable()
     .optional()
 })

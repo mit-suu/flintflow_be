@@ -302,3 +302,105 @@ describe("FLF-390 actor con không nối lại use case cha đã có", () => {
     expect(assoc).toContainEqual({ actorId: a2.id, useCaseId: "UC002" })
   })
 })
+
+// ─── FLF-511: mỗi chỗ hình gốc một hình ────────────────────────────
+
+describe("FLF-511 renderer một hình mỗi chỗ hình gốc", () => {
+  type Block = Spine["custom_sections"][number]["blocks"][number]
+  const image = (diagram: NonNullable<Block["diagram"]>): Block => ({ kind: "image", text: "", rows: null, image_ref: null, diagram })
+  const caption = (text: string): Block => ({ kind: "paragraph", text, rows: null, image_ref: null })
+  const useCaseSlot = (members: string[] | undefined): Block => image({ kind: "usecase", source_hash: "x", ...(members ? { members } : {}), ...(members ? { role: "usecase" as const } : {}) })
+
+  /** Spine kiểu FAP: mục 2.1 một hình phân cấp, mục 2.2.1 ba hình use case theo tính năng (chú thích ngay sau ảnh). */
+  const fap = (mutateSpine: (s: Spine) => void = () => undefined, split?: string[][]): Spine =>
+    mutate((s) => {
+      s.actors.push({ id: "A10", name: "User", kind: "human", description: "Mọi người dùng." })
+      for (const a of s.actors) if (["A02", "A03"].includes(a.id)) a.parent_id = "A10"
+      const all = s.use_cases.map((u) => u.id)
+      const third = Math.ceil(all.length / 3)
+      const groups = split ?? [all.slice(0, third), all.slice(third, third * 2), all.slice(third * 2)]
+      s.custom_sections = [
+        {
+          id: "CS03",
+          heading: "2.1 Actors",
+          level: 2,
+          source: "import",
+          blocks: [image({ kind: "usecase", source_hash: "x", members: ["A10", "A02", "A03"], role: "actor_hierarchy" }), caption("Actor Hierarchy")]
+        },
+        {
+          id: "CS04",
+          heading: "2.2.1 Use Case Diagram",
+          level: 3,
+          source: "import",
+          blocks: groups.flatMap((members, i) => [useCaseSlot(members), caption(`Use Cases - Nhóm ${i + 1}`)])
+        }
+      ]
+      mutateSpine(s)
+    })
+
+  it("3 chỗ use case + 1 chỗ phân cấp ⇒ đúng 4 phần, mỗi phần mang khoá chỗ, tiêu đề = chú thích của chỗ, thứ tự theo tài liệu", () => {
+    const parts = renderKind(fap(), "usecase")
+    expect(parts.map((p) => p.owner_id)).toEqual(["CS03:0", "CS04:0", "CS04:1", "CS04:2"])
+    expect(parts.every((p) => p.owner_kind === "original_slot")).toBe(true)
+    expect(parts.map((p) => svgTitleOf(p.source))).toEqual(["Actor Hierarchy", "Use Cases - Nhóm 1", "Use Cases - Nhóm 2", "Use Cases - Nhóm 3"])
+    expect(parts[0].section).toBe(ACTOR_HIERARCHY_SECTION)
+    expect(parts.slice(1).every((p) => p.section === USE_CASE_SECTION)).toBe(true)
+    expect(parts.flatMap((p) => p.issues ?? [])).toEqual([])
+    // Mỗi phần chỉ vẽ use case trong members của chỗ; không còn hình phân cấp riêng thêm ở cuối
+    const all = FIXTURE.use_cases.map((u) => u.id)
+    expect(parts.slice(1).flatMap((p) => p.members ?? []).sort()).toEqual([...all].sort())
+    expect(parts.filter((p) => p.section === ACTOR_HIERARCHY_SECTION)).toHaveLength(1)
+    expect(parts[0].source).toContain(">User</text>")
+  })
+
+  it("use case ngoài mọi members ⇒ phần bổ sung `orphan` ở cuối; id không có trong Spine bị bỏ", () => {
+    const all = FIXTURE.use_cases.map((u) => u.id)
+    const spine = fap(undefined, [all.slice(1, 3), [...all.slice(3), "UC-GONE"]])
+    const parts = renderKind(spine, "usecase")
+    const last = parts[parts.length - 1]
+    expect(last).toMatchObject({ owner_kind: "original_slot", owner_id: "orphan", members: [all[0]] })
+    expect(svgTitleOf(last.source)).toBe("Use Cases - Other")
+    expect(parts.map((p) => p.owner_id)).toEqual(["CS03:0", "CS04:0", "CS04:1", "orphan"])
+    expect(parts.flatMap((p) => p.members ?? [])).not.toContain("UC-GONE")
+  })
+
+  it("chỗ lớn không bị trần 20/30: 45 use case một chỗ ⇒ không tách chỉ vì trần; tách chỉ khi bố cục không đạt, các phần cùng chủ", () => {
+    const big = mutate((s) => {
+      s.use_cases = Array.from({ length: 45 }, (_, i) => uc(i + 1, { function_ids: ["FN001"] }))
+      s.custom_sections = [{ id: "CS04", heading: "2.2.1", level: 3, source: "import", blocks: [useCaseSlot(s.use_cases.map((u) => u.id)), caption("Use Cases - Tất cả")] }]
+    })
+    const parts = renderKind(big, "usecase")
+expect(parts.every((p) => p.owner_id === "CS04:0" && p.issues?.length === 0)).toBe(true)
+    expect(parts.flatMap((p) => p.members ?? []).sort()).toEqual(big.use_cases.map((u) => u.id).sort())
+    expect(Math.max(...parts.map((p) => p.members!.length))).toBeGreaterThan(MAX_USE_CASES_PER_DIAGRAM)
+  })
+
+  it("chỗ không vừa bố cục ⇒ nhiều phần cùng chủ, tiêu đề `<chú thích> (i/n)`", () => {
+    const actors = ["A01", "A02", "A03", "A04", "A05", "A06", "A07", "A08", "A09"]
+    const spine = mutate((s) => {
+      s.use_cases = Array.from({ length: 60 }, (_, i) => uc(i + 1, { function_ids: ["FN001"], actor_ids: actors.filter((_, ai) => (i + ai) % 3 === 0) }))
+      s.custom_sections = [{ id: "CS04", heading: "2.2.1", level: 3, source: "import", blocks: [useCaseSlot(s.use_cases.map((u) => u.id)), caption("Use Cases - Chéo")] }]
+    })
+    const parts = renderKind(spine, "usecase").filter((p) => p.section === USE_CASE_SECTION)
+    expect(parts.length).toBeGreaterThan(1)
+    expect(parts.every((p) => p.owner_id === "CS04:0" && p.issues?.length === 0)).toBe(true)
+    expect(parts.map((p) => svgTitleOf(p.source))).toEqual(parts.map((_, i) => `Use Cases - Chéo (${i + 1}/${parts.length})`))
+  })
+
+  it("chú thích rỗng ⇒ tiêu đề mặc định của renderer", () => {
+    const spine = mutate((s) => {
+      s.custom_sections = [{ id: "CS04", heading: "2.2.1", level: 3, source: "import", blocks: [useCaseSlot(s.use_cases.map((u) => u.id))] }]
+    })
+    const [first] = renderKind(spine, "usecase")
+    expect(svgTitleOf(first.source)).toBe(`Use Cases - ${FIXTURE.project.system_name?.trim() || FIXTURE.project.name}`)
+  })
+
+  it("không chỗ nào có members ⇒ y như trước (quy tắc cũ, không chủ)", () => {
+    const base = mutate((s) => (s.custom_sections = [{ id: "CS04", heading: "2.2.1", level: 3, source: "import", blocks: [] }]))
+    const legacy = mutate((s) => (s.custom_sections = [{ id: "CS04", heading: "2.2.1", level: 3, source: "import", blocks: [useCaseSlot(undefined), caption("Use Cases - Cũ")] }]))
+    const expected = renderKind(base, "usecase")
+    const actual = renderKind(legacy, "usecase")
+    expect(actual.map((p) => p.source)).toEqual(expected.map((p) => p.source))
+    expect(actual.every((p) => p.owner_kind === null && p.owner_id === null)).toBe(true)
+  })
+})

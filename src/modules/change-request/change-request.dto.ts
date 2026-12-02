@@ -37,6 +37,8 @@ export const diagramPreviewQuerySchema = z.object({
   kind: z.enum(ORIGINAL_DIAGRAM_KINDS as unknown as [string, ...string[]]),
   owner: z.string().trim().min(1).max(100).optional(),
   part: z.coerce.number().int().min(0).max(50).default(0),
+  /** FLF-511: khoá chỗ `<custom_id>:<thứ tự>` (lấy từ `diagram_slots` của vị trí). Không có ⇒ khối đầu tiên khớp (loại, chủ) như cũ. */
+  slot: z.string().trim().min(1).max(200).optional(),
   /** `after` = sơ đồ FlintFlow sau CR (mặc định); `original` = ảnh gốc của file đang giữ ở chỗ đó */
   variant: z.enum(["after", "original"]).default("after")
 })
@@ -81,6 +83,8 @@ export const changeRequestDtoSchema = z.object({
   created_by: id,
   /** Tên người tạo CR (BA giữ đề xuất) — BF §3.2 "treo ở người đó". */
   created_by_name: z.string().nullable().optional(),
+  /** Email người tạo CR, hiện cạnh tên để phân biệt người trùng tên. */
+  created_by_email: z.string().nullable().optional(),
   submitted_at: isoDateTime.nullable(),
   decided_by: id.nullable(),
   closed_reason: z.string().nullable(),
@@ -159,6 +163,10 @@ export const changeLocationDtoSchema = z.object({
   kept_intent: z.boolean().optional(),
   /** C-5 "giữ theo ý mình" (`PATCH` với `action: "keep"`): mã luật đã chấp nhận vi phạm; sau khi ghi, cờ đỏ thật hiện trên tài liệu. */
   kept_violations: z.array(z.string()).optional(),
+  /** FLF-511 (chỉ đọc, hệ thống ghi): hình đích của phần tử mới đặt vào mục hình gốc này; `target` = khoá chỗ `<custom_id>:<thứ tự>` hoặc `new:<nhóm>`. */
+  diagram_targets: z.array(z.object({ element_id: z.string(), target: z.string(), reason: z.string() })).optional(),
+  /** FLF-511 (chỉ đọc): khoá chỗ `<custom_id>:<thứ tự>` (Spine SAU CR) của từng hình bị thay / chèn ở mục này — dùng làm query `slot` của diagram-preview. */
+  diagram_slots: z.array(z.object({ slot: z.string(), is_new: z.boolean() })).optional(),
   /**
    * FLF-375: tên chỗ + nội dung trước / sau người đọc được (không mã nội bộ) — FE hiện cái này, không tự ghép path / id.
    * `kind`: tên mảng Spine hoặc `paragraph` · `table` · `image` (khối văn bản của file).
@@ -266,6 +274,8 @@ export const extractionItemSchema = z.object({
   sides: z.array(extractionSourcedDto.extend({ speaker: z.string().nullable() })),
   /** FLF-449: chỉ mục `inferred`. */
   inference: extractionInferenceSchema.nullable(),
+  /** FLF-509 (BF §3.6): chỉ với tài liệu Phản hồi — kết luận + KPI của SRS chưa đạt (đúng chữ, hoặc null). */
+  feedback: z.object({ verdict: z.enum(["wrong", "missing", "goal_unmet"]), kpi: z.string().nullable() }).nullable(),
   question: z.string().nullable(),
   suggested_answers: z.array(z.string()),
   include: z.boolean().nullable(),

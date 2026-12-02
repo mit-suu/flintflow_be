@@ -125,13 +125,21 @@ const TEXT_W = CELL_W - 2 * PAD_X
 const INIT_R = 10
 const FINAL_R = 15
 const FINAL_INNER = 9
-const DIAMOND = 40
+/** Thoi decision / merge kiểu VP: hẹp-cao, kích thước cố định, tô xanh như action. */
+const DIAMOND_W = 28
+const DIAMOND_H = 44
+/** Khoảng cách từ đỉnh trái của thoi tới câu hỏi đặt bên cạnh. */
+const QUESTION_GAP = 4
+/** Câu hỏi chỉ dùng nửa trái của cột (không lấn sang rãnh có đường đi), cỡ chữ như nhãn guard. */
+const QUESTION_W = CELL_W / 2 - DIAMOND_W / 2 - QUESTION_GAP - 1
 const BAR_W = 132
 const BAR_H = 6
 const LABEL_SIZE = 12
 const LABEL_LINE = 15
 const HEAD_SIZE = 14
 const HEAD_LINE = 18
+/** Nét khung làn (swimlane) đậm hơn nét hình như Visual Paradigm. */
+const LANE_STROKE = 2.4
 const GUTTER_PAD = 14
 const TRACK_GAP = 12
 const GUTTER_MIN = 30
@@ -188,7 +196,8 @@ interface Cell {
   col: number
 }
 
-/** Kích thước hình theo loại nút; decision / merge là **hình thoi** đúng UML (QLHS 11/11 — trước đây lục giác dẹt), câu hỏi nằm trong thoi. */
+/** Kích thước hình theo loại nút; decision / merge là thoi nhỏ cố định (UML 2.5, như Visual Paradigm), câu hỏi của decision
+ * nằm **bên trái** thoi, không trong thoi; ô cao đủ chứa câu hỏi để hàng không đè chữ. */
 const sizeOf = (kind: CellKind, name: string): Pick<Cell, "lines" | "w" | "h" | "span"> => {
   switch (kind) {
     case "action": {
@@ -197,13 +206,8 @@ const sizeOf = (kind: CellKind, name: string): Pick<Cell, "lines" | "w" | "h" | 
     }
     case "decision":
     case "merge": {
-      if (name === "") return { lines: [], w: DIAMOND, h: DIAMOND, span: DIAMOND / 2 - 6 }
-      // Chữ nhật chữ (tw × th) nằm trong thoi khi tw/w + th/h ≤ 1 ⇒ thoi gấp đôi khối chữ mỗi chiều
-      const lines = wrapText(name, TEXT, CELL_W / 2 - 8)
-      const tw = Math.max(...lines.map((l) => textWidth(l, TEXT)))
-      const w = Math.max(DIAMOND, 2 * tw + 16)
-      const h = Math.max(DIAMOND, 2 * lines.length * LINE + 12)
-      return { lines, w, h, span: w / 4 }
+      const lines = name === "" ? [] : wrapText(name, LABEL_SIZE, QUESTION_W)
+      return { lines, w: DIAMOND_W, h: Math.max(DIAMOND_H, lines.length * LABEL_LINE + 4), span: DIAMOND_W / 2 - 6 }
     }
     case "fork":
     case "join":
@@ -482,8 +486,8 @@ export const layoutActivity = (d: ActivityLayoutInput): Scene => {
       }
       case "decision":
       case "merge": {
-        // Cạnh thoi: cao h/2 ở giữa, về 0 ở hai đỉnh trái / phải
-        return cy + sign * (c.h / 2) * Math.max(0, 1 - Math.abs(dx) / (c.w / 2))
+        // Cạnh thoi: cao DIAMOND_H/2 ở giữa, về 0 ở hai đỉnh trái / phải (ô có thể cao hơn thoi vì câu hỏi)
+        return cy + sign * (DIAMOND_H / 2) * Math.max(0, 1 - Math.abs(dx) / (c.w / 2))
       }
       default:
         return cy + (sign * c.h) / 2
@@ -494,8 +498,9 @@ export const layoutActivity = (d: ActivityLayoutInput): Scene => {
   if (named) {
     lanes.forEach((lane, i) => {
       const id = `lane:${lane.id || i}`
-      scene.rect(id, laneX[i], 0, laneRight[i] - laneX[i], bottom, { name: lane.name, container: true })
-      scene.rect(`${id}#head`, laneX[i], 0, laneRight[i] - laneX[i], headH, { name: lane.name })
+      // Kiểu Visual Paradigm: ô tên làn nền trắng (không tô như action), khung làn và vạch dưới tên làn nét đậm
+      scene.rect(id, laneX[i], 0, laneRight[i] - laneX[i], bottom, { name: lane.name, container: true, strokeWidth: LANE_STROKE })
+      scene.rect(`${id}#head`, laneX[i], 0, laneRight[i] - laneX[i], headH, { name: lane.name, fill: PAPER, strokeWidth: LANE_STROKE })
       headLines[i].forEach((line, k) =>
         scene.text(`${id}#t${k}`, (laneX[i] + laneRight[i]) / 2, headH / 2 + (k - (headLines[i].length - 1) / 2) * HEAD_LINE, line, { owner: `${id}#head`, size: HEAD_SIZE, baseline: "central" })
       )
@@ -517,12 +522,14 @@ export const layoutActivity = (d: ActivityLayoutInput): Scene => {
       case "merge": {
         const pts: Point[] = [
           [cx - c.w / 2, cy],
-          [cx, top],
+          [cx, cy - DIAMOND_H / 2],
           [cx + c.w / 2, cy],
-          [cx, top + c.h]
+          [cx, cy + DIAMOND_H / 2]
         ]
-        scene.polygon(c.key, pts, { name: c.name || (c.kind === "decision" ? "Decision" : "Merge"), fill: PAPER })
-        c.lines.forEach((line, i) => scene.text(`${c.key}#t${i}`, cx, cy + (i - (c.lines.length - 1) / 2) * LINE, line, { owner: c.key, size: TEXT, baseline: "central", name: line }))
+        scene.polygon(c.key, pts, { name: c.name || (c.kind === "decision" ? "Decision" : "Merge"), fill: FILL })
+        // Câu hỏi bên trái thoi, căn phải; cổng vào / ra chỉ ở đỉnh trên / dưới nên không đường nào cắt qua chữ
+        const qx = cx - c.w / 2 - QUESTION_GAP
+        c.lines.forEach((line, i) => scene.text(`${c.key}#t${i}`, qx, cy + (i - (c.lines.length - 1) / 2) * LABEL_LINE, line, { size: LABEL_SIZE, anchor: "end", baseline: "central", name: line }))
         break
       }
       case "fork":

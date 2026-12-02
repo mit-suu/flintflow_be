@@ -37,11 +37,11 @@ stub: false
 | `activity_nodes[kind=initial]` | Initial node | solid black dot |
 | `activity_nodes[kind=final]` | Activity final | ring with a solid core (bullseye) |
 | `activity_nodes[kind=action]` | Action | rounded rectangle, fill `#7ACFF5`, `name` inside (verb phrase, wrapped) |
-| `activity_nodes[kind=decision]` | Decision node | diamond; with a `name` (the question, `Credentials valid?`) a flat hexagon that holds the text |
-| `activity_nodes[kind=merge]` | Merge node | diamond, no text |
+| `activity_nodes[kind=decision]` | Decision node | small narrow diamond (28 × 44), fill `#7ACFF5` like an action; the `name` (the question, `Credentials valid?`) is written **beside** the diamond on its left, never inside |
+| `activity_nodes[kind=merge]` | Merge node | the same diamond, no text |
 | `activity_nodes[kind=fork]` / `join` | Fork / join node | thick black bar |
 | `activity_flows[]` | Control flow | solid line, **open arrowhead**, `[guard]` written on the line when `guard` is set |
-| `activity_nodes[].lane` | Activity partition (swimlane) | vertical lane, header = exact actor name, `system` ⇒ `System` (`Hệ thống` in a Vietnamese document) |
+| `activity_nodes[].lane` | Activity partition (swimlane) | vertical lane with a thick frame (as Visual Paradigm), white header (not filled like an action) = exact actor name, `system` ⇒ `System` (`Hệ thống` in a Vietnamese document) |
 
 - Lanes appear in the order their first node appears in `activity_nodes[]`. A node without a lane (initial, decision, merge, fork, join, final usually) sits in the lane of the node before it along the flow, else the node after it. No node has a lane ⇒ no lane frames.
 - Lane actors follow the actor–use case model (`plantuml-conventions` rule 6): an actor of the use case, general actor kept, never a leaf actor, never a Frontend / Backend / Database lane.
@@ -60,4 +60,5 @@ stub: false
 - Every `action` has a `name` (verb phrase: `Validate credentials`, not `Validation`).
 - Flows join two nodes of the same use case; no self-flow (a loop goes through a decision); nothing flows into `initial`, nothing flows out of `final`.
 - `decision` has ≥ 2 outgoing flows and every one has a `guard` (the condition without brackets); `fork` ≥ 2 outgoing, `join` ≥ 2 incoming.
+- Flows that come together (a loop back, two branches rejoining) enter a `merge` node, not an action: in UML two flows into an action are an implicit join (the action waits for both).
 - `lane` is an actor id or `system`; every node is reachable from `initial`.

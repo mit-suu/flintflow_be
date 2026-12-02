@@ -432,6 +432,7 @@ router.patch("/:projectId/change-requests/:crId/locations/:locId", authMiddlewar
  *       - { in: query, name: owner, schema: { type: string }, description: "Chủ của sơ đồ gắn phần tử (sequence ⇒ function, activity ⇒ use case)" }
  *       - { in: query, name: part, schema: { type: integer, default: 0 }, description: "Phần thứ mấy (use case tách theo feature); tổng số phần ở header X-Diagram-Parts" }
  *       - { in: query, name: variant, schema: { type: string, enum: [after, original], default: after }, description: "original = ảnh gốc của file ở khối đó" }
+ *       - { in: query, name: slot, schema: { type: string }, description: "FLF-511: khoá chỗ `<custom_id>:<thứ tự>` lấy từ `diagram_slots[].slot` của vị trí. Có ⇒ ảnh gốc / hình sau CR của đúng chỗ đó; `parts` = số phần của chỗ. Không có ⇒ khối đầu tiên khớp (loại, chủ)" }
  *     responses:
  *       200: { description: "image/png | image/jpeg; header X-Diagram-Parts = số phần" }
  *       404: { description: "CR_LOCATION_NOT_FOUND (vị trí không giữ ảnh gốc loại đó), DIAGRAM_PREVIEW_FAILED (không có dữ liệu để vẽ / không đọc được ảnh gốc)" }

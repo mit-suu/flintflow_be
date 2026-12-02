@@ -486,6 +486,11 @@ export const extractRequirementsSchema = z.object({
           })
           .nullable()
           .default(null),
+        /** FLF-509: tài liệu Phản hồi — kết luận + KPI chưa đạt. Model trả giá trị lạ ⇒ `null` (không làm hỏng cả lô). */
+        feedback: z
+          .object({ verdict: z.enum(["wrong", "missing", "goal_unmet"]), kpi: z.string().nullable().default(null) })
+          .nullable()
+          .catch(null),
         question: z.string().nullable().default(null),
         suggested_answers: z.array(z.string().min(1)).default([])
       })
@@ -558,6 +563,15 @@ export const crClarifySchema = z
  * Spine, tài liệu render lại từ Spine), comment cần comment_text. `new_text` cũ còn nhận nhưng bỏ qua.
  */
 export const crProposeSchema = z.object({
+  /**
+   * FLF-511: hình đích của phần tử MỚI (use case / actor) khi cách chia hình của file không rõ — `target` là khoá chỗ hình
+   * gốc đã đưa trong input hoặc `new:<nhóm>`. Chỉ gợi ý: code kiểm (khoá có thật, cùng loại), sai thì chọn theo điểm chung.
+   */
+  diagram_targets: z
+    .array(z.object({ element_id: z.string().min(1), target: z.string().min(1), reason: z.string().default("") }))
+    .max(200)
+    .optional()
+    .catch(undefined),
   locations: z.array(
     z
       .object({

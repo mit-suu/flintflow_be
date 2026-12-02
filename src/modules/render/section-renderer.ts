@@ -323,6 +323,13 @@ export const screenLayoutImages = (spine: Spine, screenId: string, ctx: SectionR
 
 // ─── fixed:1 Product Overview ─────────────────────────────────────
 
+/** FLF-509: mỗi mục tiêu in kèm KPI của nó trên cùng dòng ("<mục tiêu> (KPI: a; b)"); KPI mồ côi (mục tiêu đã đổi chữ) không in. */
+export const goalLines = (project: Pick<Spine["project"], "goals" | "goal_kpis">): string[] =>
+  project.goals.map((goal) => {
+    const kpis = (project.goal_kpis ?? []).filter((k) => k.goal === goal).map((k) => k.statement.trim()).filter(Boolean)
+    return kpis.length ? `${goal} (KPI: ${kpis.join("; ")})` : goal
+  })
+
 const productOverview = (spine: Spine, ctx: SectionRenderContext): Block[] => {
   const represented = ctx.fixedTemplate ? ctx.representedSlots : undefined
   const project = { ...spine.project,
@@ -332,7 +339,7 @@ const productOverview = (spine: Spine, ctx: SectionRenderContext): Block[] => {
   }
   const blocks: Block[] = []
   if (project.vision) blocks.push(p(project.vision))
-  if (project.goals.length > 0) blocks.push(heading("Goals", 2), bulletList(project.goals))
+  if (project.goals.length > 0) blocks.push(heading("Goals", 2), bulletList(goalLines(project)))
   if (project.release_scope.in.length > 0 || project.release_scope.out.length > 0) {
     blocks.push(heading("Release 1.0 Scope", 2))
     if (project.release_scope.in.length > 0) blocks.push(heading("In Scope", 3), bulletList(project.release_scope.in))
@@ -815,12 +822,19 @@ export const functionDiagramBlocks = (spine: Spine, ownerId: string, kind: "sequ
  * QLHS 11/11 (bug #16): hình FlintFlow vẽ lại thay một ảnh sơ đồ gốc — in đúng chỗ ảnh cũ (CR giữ chỗ đặt hình thay vì
  * xoá ảnh), không chạy về mục mặc định của loại sơ đồ.
  */
-export const generatedDiagramBlocks = (spine: Spine, kind: OriginalDiagramKind, ownerId: string | null | undefined, ctx: SectionRenderContext): Block[] => {
+export const generatedDiagramBlocks = (
+  spine: Spine,
+  kind: OriginalDiagramKind,
+  ownerId: string | null | undefined,
+  ctx: SectionRenderContext,
+  /** FLF-511: chỉ in hình thoả bộ lọc (theo id / chủ chỗ hình gốc); có ⇒ thay luật mặc định (loại hình phân cấp khỏi use case). */
+  filter?: (d: Spine["diagrams"][number]) => boolean
+): Block[] => {
   if (kind === "sequence" || kind === "activity") return ownerId ? functionDiagramBlocks(spine, ownerId, kind, ctx) : []
   if (kind === "deployment") return deploymentBlocks(spine, ctx)
   const labels = diagramLabelsFor(ctx.language)
   const caption = kind === "context" ? "Figure - System Context Diagram" : kind === "usecase" ? "Use Case Diagram" : kind === "screen_flow" ? labels.screensFlowTitle() : labels.erdTitle
-  return diagramImages(spine, kind, undefined, ctx, caption, svgCaption, (d) => kind !== "usecase" || d.section !== ACTOR_HIERARCHY_SECTION)
+  return diagramImages(spine, kind, undefined, ctx, caption, svgCaption, filter ?? ((d) => kind !== "usecase" || d.section !== ACTOR_HIERARCHY_SECTION))
 }
 
 /**
@@ -1300,13 +1314,13 @@ const slotBlocks = (spine: Spine, slotId: string, ctx: SectionRenderContext): Bl
     case "slot:vision":
       return project.vision ? [p(project.vision)] : []
     case "slot:goals":
-      return project.goals.length ? [bulletList(project.goals)] : []
+      return project.goals.length ? [bulletList(goalLines(project))] : []
     case "slot:scope": {
       // Mẫu bắt buộc: nhãn là dòng thường ("In Scope:"), không phải heading — bản in chỉ có heading của chính mẫu
       const label = (name: string): Block => (ctx.fixedTemplate ? p(`${name}:`) : heading(name, 2))
       const out: Block[] = []
       // IEEE 830 §1.2 Scope gồm cả mục tiêu ⇒ mẫu không có heading Goals thì mục tiêu in ở đây
-      if (ctx.fixedTemplate && !ctx.representedSlots?.has("slot:goals") && project.goals.length) out.push(label(text.goals), bulletList(project.goals))
+      if (ctx.fixedTemplate && !ctx.representedSlots?.has("slot:goals") && project.goals.length) out.push(label(text.goals), bulletList(goalLines(project)))
       if (project.release_scope.in.length) out.push(label(text.inScope), bulletList(project.release_scope.in))
       if (project.release_scope.out.length) out.push(label(text.outOfScope), bulletList(project.release_scope.out))
       return out
