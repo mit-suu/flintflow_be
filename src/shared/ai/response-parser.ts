@@ -423,12 +423,19 @@ export type SkeletonGenericNamesOutput = z.infer<typeof skeletonGenericNamesSche
 
 /**
  * D8 (TEMPLATE_MIGRATION_RESOLVE): `ops` thêm phần tử có cấu trúc từ chữ của một mục riêng (chỉ `add` vào mảng đích), `choice` chọn cách ghép cho
- * conflict (một trong các lựa chọn cụ thể được đưa vào prompt). Một trong hai theo loại mục; mục không chuyển / chọn được ⇒ cả hai rỗng.
+ * conflict (một trong các lựa chọn cụ thể được đưa vào prompt); `column_map` xếp cột bảng cũ vào bảng mới (`table_map`); `item_targets` /
+ * `block_targets` chia mục bị tách (`split_map`). Mục không chuyển / chọn được ⇒ để rỗng.
  */
 export const templateMigrationResolveSchema = z.object({
   ops: z.array(z.object({ op: z.literal("add"), path: z.string().min(1), value: z.unknown() })).max(100).default([]),
   choice: z.string().trim().min(1).nullable().default(null),
-  notes: z.string().nullable().default(null)
+  notes: z.string().nullable().default(null),
+  /** `table_map`: cột mới ⇒ cột cũ (`null` = để trống). */
+  column_map: z.array(z.object({ new_column: z.string(), old_column: z.string().nullable() })).max(100).default([]),
+  /** `split_map` theo phần tử Spine. */
+  item_targets: z.array(z.object({ id: z.string().min(1), new_key: z.string().min(1) })).max(500).default([]),
+  /** `split_map` theo khối chữ (chỉ số khối đã gửi). */
+  block_targets: z.array(z.object({ index: z.number().int().min(0), new_key: z.string().min(1) })).max(1000).default([])
 })
 export type TemplateMigrationResolveOutput = z.infer<typeof templateMigrationResolveSchema>
 

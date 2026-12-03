@@ -16,7 +16,7 @@
 import { isExtractableSection, targetsOf } from "./extract-targets.js"
 import { MAPPING_CONFIDENCE_THRESHOLD, UNMAPPED_SECTION, type HeadingDetector, type HeadingSignal } from "./import.constants.js"
 import type { ParsedBlock } from "./parse.service.js"
-import { PROVISIONAL_SECTION, isContentSection, provisionalFeatureId, provisionalFunctionId } from "./section-catalog.js"
+import { PROVISIONAL_SECTION, isContentSection, isKnownSectionId, provisionalFeatureId, provisionalFunctionId } from "./section-catalog.js"
 import { TABLE_ENTITIES, matchTable } from "./table-header-dictionary.js"
 import { SLOT_SUGGESTION_CONFIDENCE, bindFixedTemplateHeadings, isContentSlot, slotParents, suggestSlot } from "./content-slots.js"
 import {
@@ -32,7 +32,7 @@ import {
 } from "../../shared/utils/instruction-text.js"
 import { isOutOfScopeHeading } from "./out-of-scope.js"
 import { PART_BANK, isWeakTitle, partById, partsMentionedIn, titleOrigins, type PartDef, type TemplateFamily } from "./part-bank.js"
-import type { HeadingMapEntry, TableMapEntry } from "./template-profile.model.js"
+import type { HeadingAlternative, HeadingMapEntry, TableMapEntry } from "./template-profile.model.js"
 import { foldText, foldTokens, splitHeadingNumber, titleSimilarity } from "./text-similarity.js"
 
 /** Block tối thiểu để khớp profile / gán section (DocBlock đã lưu cũng dùng được). */
@@ -254,7 +254,7 @@ const NO_LIMITS: Limits = { strict: new Set(), inFeatures: new Set(), detail: ne
  * tên cùng chỗ là heading in hai lần. Bằng điểm ⇒ heading đứng trước, rồi phần có ngữ cảnh mục cha. `best` (điểm cao nhất,
  * bỏ tên quá chung) quyết định heading không khớp là "giống yếu" hay "không giống gì".
  */
-const assignParts = (headings: MatchHeading[], parents: number[], limits: Limits = NO_LIMITS): { assigned: Map<number, Hit>; best: Map<number, number> } => {
+const assignParts = (headings: MatchHeading[], parents: number[], limits: Limits = NO_LIMITS): { assigned: Map<number, Hit>; best: Map<number, number>; candidates: Map<number, Hit[]> } => {
   const pairs: (Hit & { h: number })[] = []
   const best = new Map<number, number>()
   headings.forEach((b, h) => {
@@ -272,6 +272,9 @@ const assignParts = (headings: MatchHeading[], parents: number[], limits: Limits
   })
   pairs.sort((a, b) => b.score - a.score || a.h - b.h || (b.part.parents ? 1 : 0) - (a.part.parents ? 1 : 0))
   const assigned = new Map<number, Hit>()
+  // Mọi phần đạt ngưỡng của từng heading (điểm giảm dần) — nguồn của gợi ý thay thế cho heading độ tin thấp
+  const candidates = new Map<number, Hit[]>()
+  for (const p of pairs) candidates.set(p.h, [...(candidates.get(p.h) ?? []), { part: p.part, score: p.score, title: p.title }])
   const used = new Map<string, Set<string>>()
   for (const p of pairs) {
     if (assigned.has(p.h)) continue
@@ -282,7 +285,27 @@ const assignParts = (headings: MatchHeading[], parents: number[], limits: Limits
     assigned.set(p.h, { part: p.part, score: p.score, title: p.title })
     used.set(p.part.id, (seen ?? new Set()).add(place))
   }
-  return { assigned, best }
+  return { assigned, best, candidates }
+}
+
+/** Số gợi ý thay thế tối đa cho một heading. */
+const MAX_ALTERNATIVES = 3
+
+/**
+ * Gợi ý mục thay thế cho heading: các phần đạt ngưỡng khác mục đang gán, quy về mục Spine (bỏ `keep` / `feature` / phần không phải
+ * mục), mỗi mục một lần, điểm giảm dần, tối đa 3.
+ */
+const alternativesOf = (current: string, hits: readonly Hit[]): HeadingAlternative[] => {
+  const out: HeadingAlternative[] = []
+  const seen = new Set([current])
+  for (const hit of hits) {
+    const section = hit.part.target
+    if (seen.has(section) || !isKnownSectionId(section) || section === UNMAPPED_SECTION || PROVISIONAL_SECTION.test(section)) continue
+    seen.add(section)
+    out.push({ section_id: section, score: round(hit.score), matched_title: hit.title })
+    if (out.length === MAX_ALTERNATIVES) break
+  }
+  return out
 }
 
 const FEATURE_DETAIL = PART_BANK.filter((p) => p.underFeature)
@@ -338,7 +361,7 @@ const matchBankHeadings = (headings: MatchHeading[], guidance: ReadonlyMap<strin
   const first = assignParts(headings, parents)
   const limits = headingScopes(headings, parents, first.assigned)
   const { detail } = limits
-  const { assigned, best } = assignParts(headings, parents, limits)
+  const { assigned, best, candidates } = assignParts(headings, parents, limits)
 
   // Phần nhỏ ưu tiên (Purpose ⇒ slot:vision…) chỉ khi không heading nào khác nhận mục cha của nó — không thì về mục cha
   const takenBy = new Set([...assigned.values()].filter((hit) => !hit.part.slot).map((hit) => hit.part.target))
@@ -391,6 +414,7 @@ const matchBankHeadings = (headings: MatchHeading[], guidance: ReadonlyMap<strin
     }
     const detector = b.heading_detector ?? "style"
     confidence = Math.min(confidence, detectorCap(detector, b.heading_signals))
+    const alternatives = alternativesOf(section, candidates.get(h) ?? [])
     entries.push({
       block_id: b.block_id,
       heading_text: b.text.trim(),
@@ -398,7 +422,8 @@ const matchBankHeadings = (headings: MatchHeading[], guidance: ReadonlyMap<strin
       confidence: round(confidence),
       detected_by: detector,
       confirmed: false,
-      template_section: hit && !detail.has(h) ? hit.part.id : null
+      template_section: hit && !detail.has(h) ? hit.part.id : null,
+      ...(alternatives.length ? { alternatives } : {})
     })
     stack.push({ level: b.level!, section, features, confidence })
   })
@@ -693,13 +718,21 @@ const columnGuidance = (blocks: readonly ProfileBlock[], opts: GuidanceOptions =
   return out
 }
 
+/** Bước sau (nội dung, mẫu bắt buộc) có thể đổi mục của heading sang đúng một gợi ý ⇒ bỏ gợi ý trùng mục hiện tại. */
+const withoutCurrentAlternative = (h: HeadingMapEntry): HeadingMapEntry => {
+  if (!h.alternatives) return h
+  const { alternatives, ...rest } = h
+  const kept = alternatives.filter((a) => a.section_id !== h.section_id)
+  return kept.length ? { ...rest, alternatives: kept } : rest
+}
+
 export const matchProfile = (blocks: ProfileBlock[], options: { fixedTemplate?: boolean } & GuidanceOptions = {}): ProfileMatch => {
   const guidance = guidanceByHeading(blocks, options)
   const matched = matchBankHeadings(headingsOf(blocks), guidance)
   const template_family = familyOf(matched.hits)
   const labels = new Map(blocks.filter((b) => b.number_label).map((b) => [b.block_id, b.number_label!]))
   const heading_map = bindFixed(withContentSignals(blocks, matched.entries), blocks, options.fixedTemplate).map((h) => ({
-    ...h,
+    ...withoutCurrentAlternative(h),
     ...(guidance.has(h.block_id)
       ? { guidance: guidance.get(h.block_id)!.text, guidance_by: guidance.get(h.block_id)!.by, guidance_blocks: guidance.get(h.block_id)!.blocks }
       : {}),
@@ -734,6 +767,8 @@ export const autoConfirmMapping = (profile: { heading_map: HeadingMapEntry[]; ta
     e.auto_confirmed = true
     n++
   }
+  // Gợi ý thay thế chỉ dành cho heading còn "chưa chắc"
+  for (const e of profile.heading_map) if (!e.auto_confirmed && e.alternatives) delete e.alternatives
   return n
 }
 

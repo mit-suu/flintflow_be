@@ -26,6 +26,7 @@ import {
   type TemplateActor,
   type TemplateFile
 } from "../import/org-template-versions.service.js"
+import { headingStylesOfDocx, type HeadingStyle } from "../import/heading-styles.js"
 import { parseDocument } from "../import/parse.service.js"
 import { assignBlockSections } from "../import/profile-match.service.js"
 import { isKnownSectionId, SECTION_CANDIDATES } from "../import/section-catalog.js"
@@ -276,6 +277,7 @@ const newHeadingsOf = (v: Pick<IOrgTemplateVersion, "headings">): NewHeading[] =
     heading_text: h.heading_text,
     section_id: h.section_id,
     ...(h.auto_confirmed ? { auto_confirmed: true } : {}),
+    ...(h.auto_confirmed && h.alternatives?.length ? { alternatives: h.alternatives.map((a) => ({ section_id: a.section_id, score: a.score, matched_title: a.matched_title })) } : {}),
     ...(h.guidance ? { guidance: h.guidance } : {})
   }))
 
@@ -401,7 +403,7 @@ const snapshotTarget = async (previous: ITemplateMigration | null, to: Migration
 const prepare = async (projectId: string, spine: Spine, profile: ITemplateProfile | null, from: MigrationFrom, target: MigrationTo, targetBuffer: Buffer, targetVersion: Pick<IOrgTemplateVersion, "headings" | "table_map">): Promise<Prepared> => {
   const previous = await reverseTargetOf(projectId, target)
   const { to, buffer, version } = await snapshotTarget(previous, target, targetBuffer, targetVersion)
-  const [oldTables, newSide] = await Promise.all([oldTablesOf(projectId, profile), newTablesOf(buffer, version)])
+  const [oldTables, newSide, headingStyles] = await Promise.all([oldTablesOf(projectId, profile), newTablesOf(buffer, version), headingStylesOfDocx(buffer)])
   const neu = newSide.levels ? to.headings.map((h, i) => ({ ...h, level: newSide.levels![i] })) : to.headings
   const pairing = pairSections(from.headings, neu, elementOptions(spine))
   let edited: EditedSection[] | null = null
@@ -413,7 +415,7 @@ const prepare = async (projectId: string, spine: Spine, profile: ITemplateProfil
   }
   const analysis: MigrationAnalysis = { old_tables: toRecord(oldTables), new_tables: toRecord(newSide.tables), edited, ...spineInputsOf(spine, from.headings, neu), ...(newSide.preHeadingRecord ? { pre_heading_record: true } : {}), ...(newSide.numbering ? { target_numbering: newSide.numbering } : {}) }
   const groups = classify({ old: from.headings, neu, pairing, oldTables, newTables: newSide.tables, edited, ...classifyExtras(analysis) })
-  return { to: { ...to, headings: neu }, pairing, analysis, groups, warnings, direction: previous ? "reverse" : "forward", reverse_of: previous ? (previous._id as mongoose.Types.ObjectId) : null }
+  return { to: { ...to, headings: neu, ...(headingStyles.length ? { heading_styles: headingStyles } : {}) }, pairing, analysis, groups, warnings, direction: previous ? "reverse" : "forward", reverse_of: previous ? (previous._id as mongoose.Types.ObjectId) : null }
 }
 
 /**
@@ -548,7 +550,7 @@ export interface MigrationDto {
   reverse_of: string | null
   from: { template_ref: { template_id: string; version: number } | null; language: string; template_family: string | null; standard: boolean; headings: OldHeading[] }
   /** `standard = true` (mẫu chuẩn FlintFlow) ⇒ `template_id = null`. */
-  to: { standard: boolean; template_id: string | null; version: number; name: string; visibility: "org" | "project"; language: string; template_family: string | null; headings: NewHeading[] }
+  to: { standard: boolean; template_id: string | null; version: number; name: string; visibility: "org" | "project"; language: string; template_family: string | null; headings: NewHeading[]; /** Style heading cấp 1–3 của mẫu đích; bản ghi cũ không có. */ heading_styles?: HeadingStyle[] }
   pairing: PairingResult
   groups: MigrationGroups
   decisions: { id: string; choice: string }[]
@@ -636,7 +638,8 @@ export const toDto = async (doc: ITemplateMigration, spineHint?: Spine | null): 
       visibility: doc.to.visibility,
       language: doc.to.language,
       template_family: doc.to.template_family,
-      headings: doc.to.headings
+      headings: doc.to.headings,
+      ...(doc.to.heading_styles?.length ? { heading_styles: doc.to.heading_styles } : {})
     },
     pairing: doc.pairing,
     // Mục nhận nội dung "chuyển vào" không còn là mục phải viết (nhóm lưu trên migration là kết quả lúc ghép, chưa theo quyết định)
@@ -769,12 +772,26 @@ export const patchMapping = async (ctx: MigrationContext, id: string, edits: rea
   if (badSections.length) throw badRequest("Có mục không thuộc danh mục mục của FlintFlow.", "edits", badSections)
 
   const next = new Map(edits.map((e) => [e.key, e.section_id]))
-  const headings = doc.to.headings.map((h) => (next.has(h.key) ? { ...h, section_id: next.get(h.key)!, auto_confirmed: false } : h))
+  // Mọi edit (kể cả giữ nguyên mục — "Duyệt") là BA đã xác nhận: bỏ cờ chưa chắc và gợi ý thay thế của heading đó
+  const headings = doc.to.headings.map((h) => {
+    if (!next.has(h.key)) return h
+    const { auto_confirmed: _auto, alternatives: _alts, ...rest } = h
+    return { ...rest, section_id: next.get(h.key)! }
+  })
   const version = await findVersion(ctx.orgId, String(doc.to.template_id), doc.to.version)
   const [project, spine, profile] = await Promise.all([getProjectById(ctx.projectId, ctx.orgId), loadReadySpine(ctx.projectId), TemplateProfile.findOne({ projectId: ctx.projectId })])
   const from = await currentBinding(project, profile, spine)
   const buffer = await docFileStore().load(doc.to.file_ref)
-  const mapped = { ...version.toObject(), headings: headings.map((h) => ({ heading_text: h.heading_text, section_id: h.section_id, ...(h.guidance ? { guidance: h.guidance } : {}) })) } as IOrgTemplateVersion
+  const mapped = {
+    ...version.toObject(),
+    headings: headings.map((h) => ({
+      heading_text: h.heading_text,
+      section_id: h.section_id,
+      ...(h.auto_confirmed ? { auto_confirmed: true } : {}),
+      ...(h.alternatives?.length ? { alternatives: h.alternatives } : {}),
+      ...(h.guidance ? { guidance: h.guidance } : {})
+    }))
+  } as IOrgTemplateVersion
   const prepared = await prepare(ctx.projectId, spine, profile, from, { ...doc.toObject().to, headings }, buffer, mapped)
   const decisions = settleDecisions(prepared.groups, doc.decisions).decisions.map((d) => ({ id: d.id, choice: d.choice, at: d.at, by: d.by }))
   const updated = await TemplateMigration.findOneAndUpdate(

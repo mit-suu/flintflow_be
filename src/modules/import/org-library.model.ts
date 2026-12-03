@@ -4,6 +4,7 @@
  *    từ đúng file của bản đó, mapping áp sẵn.
  */
 import mongoose, { Schema, type Document } from "mongoose"
+import { headingAlternativeFields, type HeadingAlternative } from "./heading-alternative.js"
 
 const opts = { _id: false, strict: "throw" as const }
 
@@ -16,6 +17,8 @@ export interface OrgTemplateHeading {
   guidance?: string
   /** FLF-412: file mẫu còn chữ thật dưới heading này (chưa xoá nội dung cũ) — màn rà mapping cảnh báo Lead trước khi đăng. */
   has_text?: boolean
+  /** Gợi ý mục thay thế của heading độ tin thấp (như `HeadingMapEntry.alternatives`). */
+  alternatives?: HeadingAlternative[]
 }
 
 /** FLF-395: mapping cột bảng của mẫu (không giữ dữ liệu mẫu `samples`). */
@@ -36,7 +39,8 @@ const headingSchema = new Schema(
     section_id: { type: String, required: true },
     auto_confirmed: { type: Boolean, default: undefined },
     guidance: { type: String, default: undefined },
-    has_text: { type: Boolean, default: undefined }
+    has_text: { type: Boolean, default: undefined },
+    alternatives: { type: [new Schema(headingAlternativeFields, opts)], default: undefined }
   },
   opts
 )

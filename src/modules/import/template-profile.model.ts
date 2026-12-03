@@ -14,6 +14,9 @@ import type { FunctionFieldValues, FunctionOriginalBlock } from "../render/funct
 import { HEADING_DETECTORS, type HeadingDetector } from "./import.constants.js"
 import type { TargetStructure } from "./target-structure.js"
 import type { StructurePreview } from "./structure-preview.js"
+import { headingAlternativeFields, type HeadingAlternative } from "./heading-alternative.js"
+
+export type { HeadingAlternative } from "./heading-alternative.js"
 
 export interface HeadingMapEntry {
   block_id: string
@@ -47,6 +50,11 @@ export interface HeadingMapEntry {
   guidance_blocks?: string[]
   /** FLF-362: nhãn số Word tự đánh của heading ("2.1", "II.") — không nằm trong `heading_text`. */
   number_label?: string
+  /**
+   * Mục khác có điểm tên ≥ ngưỡng khớp cho heading này (tối đa 3, điểm giảm dần, không gồm `section_id` hiện tại) — gợi ý thay
+   * thế ở màn đổi mẫu. Chỉ giữ ở heading `auto_confirmed` (`autoConfirmMapping`); thiếu = không có gợi ý.
+   */
+  alternatives?: HeadingAlternative[]
 }
 
 export interface ContentMismatch {
@@ -268,7 +276,8 @@ const templateProfileSchema = new Schema<ITemplateProfile>(
             guidance: { type: String, default: undefined },
             guidance_by: { type: String, enum: ["brackets", "brackets+format"], default: undefined },
             guidance_blocks: { type: [String], default: undefined },
-            number_label: { type: String, default: undefined }
+            number_label: { type: String, default: undefined },
+            alternatives: { type: [new Schema(headingAlternativeFields, opts)], default: undefined }
           },
           opts
         )

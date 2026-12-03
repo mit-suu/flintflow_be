@@ -838,3 +838,24 @@ describe("FLF-459 - gắn lớp chữ hướng dẫn cho block lúc import", () 
     expect(guidanceByHeading([b(1, "heading", "Actors"), b(2, "paragraph", "Liệt kê mọi tác nhân của hệ thống và vai trò của từng tác nhân")]).has("B0001")).toBe(false)
   })
 })
+
+describe("gợi ý mục thay thế cho heading chưa chắc (đổi mẫu, tab Mục điền)", () => {
+  it("heading độ tin thấp ⇒ tối đa 3 gợi ý khác mục hiện tại, điểm giảm dần, kèm tên chuẩn khớp; autoConfirm giữ gợi ý", () => {
+    const profile = matchProfile([heading(1, 1, "Users and Actors")], { fixedTemplate: true })
+    autoConfirmMapping(profile)
+    const h = profile.heading_map[0]
+    expect(h).toMatchObject({ section_id: "fixed:2.1", auto_confirmed: true })
+    expect(h.alternatives!.length).toBeGreaterThanOrEqual(1)
+    expect(h.alternatives!.length).toBeLessThanOrEqual(3)
+    expect(h.alternatives!.map((a) => a.section_id)).not.toContain("fixed:2.1")
+    expect(h.alternatives![0]).toMatchObject({ section_id: "fixed:3.1.2", matched_title: "User Interfaces" })
+    const scores = h.alternatives!.map((a) => a.score)
+    expect([...scores].sort((a, b) => b - a)).toEqual(scores)
+  })
+
+  it("heading chắc chắn (không tự nhận) ⇒ autoConfirm bỏ gợi ý", () => {
+    const profile = matchProfile([heading(1, 1, "Overview"), heading(2, 1, "Quality Requirements")])
+    autoConfirmMapping(profile)
+    expect(profile.heading_map.every((h) => h.alternatives === undefined)).toBe(true)
+  })
+})
