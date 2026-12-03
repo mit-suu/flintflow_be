@@ -24,7 +24,10 @@ import { specLabels } from "../diagram/screen-spec.js"
 export type UnitValue = string | string[]
 
 /** `diagrams` (N1): nhãn của wireframe model vẽ — chữ chỉ có trong `diagrams[].source` (`format = puml`), không ở field Spine nào. */
-export type TranslationGroup = SrsTextGroup | "project" | "diagrams"
+export type TranslationGroup = SrsTextGroup | "constraints" | "project" | "diagrams"
+
+/** Nhóm phần tử có chữ dịch: các nhóm của danh sách dùng chung + `constraints` (29148). */
+type ElementGroup = SrsTextGroup | "constraints"
 
 /** Vị trí của đơn vị trong Spine — phase 3 dùng để dựng bản xem đã dịch. */
 export interface UnitRef {
@@ -38,6 +41,8 @@ export interface UnitRef {
   field: string
   /** Chỉ có với `functions[].validations[]`. */
   validation_id?: string
+  /** Chỉ có với `functions[].statements[]` (29148 §5.2.7). */
+  statement_id?: string
 }
 
 export interface TranslationUnit {
@@ -93,11 +98,32 @@ export const DIAGRAM_TEXT_FIELDS: Readonly<Partial<Record<SrsTextGroup, readonly
   screens: ["flow_to"]
 }
 
-/** Field chữ của một nhóm cho lớp bản dịch: danh sách dùng chung rồi field chỉ có trên sơ đồ. */
-const unitFields = (group: SrsTextGroup): readonly string[] => [...SRS_TEXT_FIELDS[group], ...(DIAGRAM_TEXT_FIELDS[group] ?? [])]
+/**
+ * Chữ của dữ liệu 29148 in ra tài liệu: là đơn vị dịch nhưng không thuộc danh sách dùng chung (luật `non_english_content` quét
+ * các field này bằng danh sách riêng ở `deterministic-check`). `characteristics` là object chữ (một đơn vị mảng theo khoá đã
+ * sắp, xem `RECORD_FIELDS`); `constraints` là nhóm riêng; câu yêu cầu lồng trong chức năng (`STATEMENT_UNIT_FIELDS`).
+ */
+export const IEEE_TEXT_FIELDS: Readonly<Partial<Record<ElementGroup, readonly string[]>>> = {
+  actors: ["characteristics"],
+  functions: ["rationale"],
+  constraints: ["statement"]
+}
+
+/** `functions[].statements[]`: chữ in ra là câu và lý do (điều kiện / ràng buộc đo được nằm sẵn trong câu). */
+export const STATEMENT_UNIT_FIELDS = ["text", "rationale"] as const
+
+/** `project.limitations` (mảng chữ) là đơn vị dịch; `org_groups[].label` thành một đơn vị mảng (`ORG_GROUP_UNIT_FIELD`). */
+const PROJECT_IEEE_UNIT_FIELDS = ["limitations"] as const
+
+/** Field chữ của một nhóm cho lớp bản dịch: danh sách dùng chung, field chỉ có trên sơ đồ rồi dữ liệu 29148. */
+const unitFields = (group: ElementGroup): readonly string[] => [
+  ...(SRS_TEXT_FIELDS[group as SrsTextGroup] ?? []),
+  ...(DIAGRAM_TEXT_FIELDS[group as SrsTextGroup] ?? []),
+  ...(IEEE_TEXT_FIELDS[group] ?? [])
+]
 
 /** Field dạng bảng `id đích → chữ` — một đơn vị là MẢNG chữ theo khoá đã sắp. */
-const RECORD_FIELDS: ReadonlySet<string> = new Set(["relation_verbs"])
+const RECORD_FIELDS: ReadonlySet<string> = new Set(["relation_verbs", "characteristics"])
 
 const FLOW_FIELD = "flow_to"
 
@@ -196,11 +222,13 @@ export const writeUnitField = (owner: Row, field: string, text: UnitValue): void
 const keyOf = (ref: UnitRef): string => {
   if (ref.group === "project") return `project.${ref.field}`
   const base = elementPath(ref.group, ref.id ?? "")
-  return ref.validation_id ? `${base}.validations[id=${ref.validation_id}].${ref.field}` : `${base}.${ref.field}`
+  if (ref.validation_id) return `${base}.validations[id=${ref.validation_id}].${ref.field}`
+  if (ref.statement_id) return `${base}.statements[id=${ref.statement_id}].${ref.field}`
+  return `${base}.${ref.field}`
 }
 
 /** `release_scope` tách hai đơn vị `release_scope.in` / `release_scope.out`; còn lại một field một đơn vị. */
-const PROJECT_UNIT_FIELDS: string[] = PROJECT_TEXT_FIELDS.flatMap((field) =>
+const PROJECT_UNIT_FIELDS: string[] = [...PROJECT_TEXT_FIELDS, ...PROJECT_IEEE_UNIT_FIELDS].flatMap((field) =>
   field === "release_scope" ? ["release_scope.in", "release_scope.out"] : [field]
 )
 
@@ -218,34 +246,48 @@ export const GOAL_KPI_UNIT_FIELD = "goal_kpis.statement"
 const goalKpiStatements = (project: unknown): unknown =>
   isRow(project) && Array.isArray(project.goal_kpis) ? project.goal_kpis.map((k) => (isRow(k) ? k.statement : undefined)) : undefined
 
+/** 29148: nhãn nhóm in của `org_groups` thành một đơn vị (mảng theo thứ tự `org_groups`); field nhóm gắn lại lúc render. */
+export const ORG_GROUP_UNIT_FIELD = "org_groups.label"
+
+const orgGroupLabels = (project: unknown): unknown =>
+  isRow(project) && Array.isArray(project.org_groups) ? project.org_groups.map((g) => (isRow(g) ? g.label : undefined)) : undefined
+
 const projectUnits = (project: unknown): TranslationUnit[] => [
   ...PROJECT_UNIT_FIELDS.flatMap((field) => unitOf({ group: "project", id: null, field }, fieldValue(project, field))),
-  ...unitOf({ group: "project", id: null, field: GOAL_KPI_UNIT_FIELD }, goalKpiStatements(project))
+  ...unitOf({ group: "project", id: null, field: GOAL_KPI_UNIT_FIELD }, goalKpiStatements(project)),
+  ...unitOf({ group: "project", id: null, field: ORG_GROUP_UNIT_FIELD }, orgGroupLabels(project))
 ]
 
 /** `id` chuỗi không rỗng của một phần tử; không có ⇒ `undefined`. */
 const idOf = (row: Row): string | undefined => (typeof row.id === "string" && row.id ? row.id : undefined)
 
 /** Field chữ của chính phần tử (không gồm validation lồng). */
-const ownUnits = (group: SrsTextGroup, id: string, element: Row): TranslationUnit[] =>
+const ownUnits = (group: ElementGroup, id: string, element: Row): TranslationUnit[] =>
   unitFields(group).flatMap((field) => unitOf({ group, id, field }, unitFieldValue(field, element[field])))
 
-const elementUnits = (group: SrsTextGroup, element: unknown): TranslationUnit[] => {
+/** Phần tử lồng trong chức năng có chữ riêng: kiểm tra dữ liệu và câu yêu cầu 29148. */
+const NESTED = {
+  validations: { fields: VALIDATION_TEXT_FIELDS as readonly string[], idKey: "validation_id" as const },
+  statements: { fields: STATEMENT_UNIT_FIELDS as readonly string[], idKey: "statement_id" as const }
+}
+type NestedKind = keyof typeof NESTED
+const NESTED_KINDS = Object.keys(NESTED) as NestedKind[]
+
+const elementUnits = (group: ElementGroup, element: unknown): TranslationUnit[] => {
   if (!isRow(element)) return []
   const id = idOf(element)
   if (!id) return []
   const own = ownUnits(group, id, element)
-  if (group !== "functions" || !Array.isArray(element.validations)) return own
-  return [...own, ...element.validations.flatMap((v) => validationUnits(id, v))]
+  if (group !== "functions") return own
+  return [...own, ...NESTED_KINDS.flatMap((kind) => (Array.isArray(element[kind]) ? (element[kind] as unknown[]).flatMap((v) => nestedUnits(kind, id, v)) : []))]
 }
 
-const validationUnits = (functionId: string, validation: unknown, fallbackId?: string): TranslationUnit[] => {
-  if (!isRow(validation)) return []
-  const vid = idOf(validation) ?? fallbackId
-  if (!vid) return []
-  return VALIDATION_TEXT_FIELDS.flatMap((field) =>
-    unitOf({ group: "functions", id: functionId, field, validation_id: vid }, validation[field])
-  )
+const nestedUnits = (kind: NestedKind, functionId: string, item: unknown, fallbackId?: string): TranslationUnit[] => {
+  if (!isRow(item)) return []
+  const nid = idOf(item) ?? fallbackId
+  if (!nid) return []
+  const { fields, idKey } = NESTED[kind]
+  return fields.flatMap((field) => unitOf({ group: "functions", id: functionId, field, [idKey]: nid }, item[field]))
 }
 
 /**
@@ -273,9 +315,10 @@ const diagramUnits = (spine: Partial<Pick<Spine, "project" | "screens" | "diagra
  * kèm field chỉ vẽ lên sơ đồ — N1), cuối cùng nhãn wireframe. Không có `custom_sections` (mode 1), `addendum`,
  * `assumptions`, `*_vi`, id / mã / enum. Nhóm vắng mặt ⇒ không có đơn vị.
  */
-export const translationUnits = (spine: Partial<Pick<Spine, "project" | SrsTextGroup | "diagrams">>): TranslationUnit[] => [
+export const translationUnits = (spine: Partial<Pick<Spine, "project" | SrsTextGroup | "constraints" | "diagrams">>): TranslationUnit[] => [
   ...(spine.project ? projectUnits(spine.project) : []),
   ...SRS_TEXT_GROUPS.flatMap((group) => ((spine[group] ?? []) as unknown[]).flatMap((element) => elementUnits(group, element))),
+  ...(spine.constraints ?? []).flatMap((element) => elementUnits("constraints", element)),
   ...diagramUnits(spine)
 ]
 
@@ -347,21 +390,26 @@ const pairElements = (en: unknown, loc: unknown, pair: (en: unknown, loc: unknow
   return en.flatMap((row, index) => (isRow(row) ? pair(row, counterpart(en, loc, index, idOf(row)), index) : []))
 }
 
-/** Cặp của một validation; `fallbackId` = id trên path hoặc id tạm theo vị trí (validation mới chưa có id). */
-const pairValidation = (functionId: string, en: unknown, loc: unknown, fallbackId: string): LocalizedUnit[] =>
-  isRow(loc) ? validationUnits(functionId, en, fallbackId).flatMap((unit) => pairOf(unit, loc[unit.ref.field])) : []
+/** Cặp của một validation / câu yêu cầu; `fallbackId` = id trên path hoặc id tạm theo vị trí (phần tử mới chưa có id). */
+const pairNested = (kind: NestedKind, functionId: string, en: unknown, loc: unknown, fallbackId: string): LocalizedUnit[] =>
+  isRow(loc) ? nestedUnits(kind, functionId, en, fallbackId).flatMap((unit) => pairOf(unit, loc[unit.ref.field])) : []
 
 /**
  * Cặp của một phần tử: field chữ của nó + validation lồng (ghép theo id, thiếu id thì theo vị trí). `fallbackId` = id
  * trên path (`functions[id=FN3]`) hoặc id tạm theo vị trí của op `add` chưa có id.
  */
-const pairElement = (group: SrsTextGroup, en: unknown, loc: unknown, fallbackId: string): LocalizedUnit[] => {
+const pairElement = (group: ElementGroup, en: unknown, loc: unknown, fallbackId: string): LocalizedUnit[] => {
   if (!isRow(en) || !isRow(loc)) return []
   if (loc.id !== undefined && en.id !== undefined && loc.id !== en.id) return []
   const id = idOf(en) ?? fallbackId
   const own = ownUnits(group, id, en).flatMap((unit) => pairOf(unit, localizedFieldValue(unit.ref.field, en[unit.ref.field], loc[unit.ref.field])))
-  if (group !== "functions" || !Array.isArray(en.validations)) return own
-  return [...own, ...pairElements(en.validations, loc.validations, (v, l, index) => pairValidation(id, v, l, positionalId(index)))]
+  if (group !== "functions") return own
+  return [
+    ...own,
+    ...NESTED_KINDS.flatMap((kind) =>
+      Array.isArray(en[kind]) ? pairElements(en[kind], loc[kind], (v, l, index) => pairNested(kind, id, v, l, positionalId(index))) : []
+    )
+  ]
 }
 
 const isMatchById = (segment: Segment): string | null =>
@@ -384,17 +432,17 @@ const projectPairs = (rest: Segment[], en: unknown, loc: unknown): LocalizedUnit
   })
 }
 
-const validationPairs = (functionId: string, rest: Segment[], en: unknown, loc: unknown): LocalizedUnit[] => {
+const nestedPairs = (kind: NestedKind, functionId: string, rest: Segment[], en: unknown, loc: unknown): LocalizedUnit[] => {
   const [head, field, ...tail] = rest
   if (tail.length > 0) return []
   if (isCollectionTarget(head)) {
-    return field ? [] : pairElements(en, loc, (e, l, index) => pairValidation(functionId, e, l, positionalId(index)))
+    return field ? [] : pairElements(en, loc, (e, l, index) => pairNested(kind, functionId, e, l, positionalId(index)))
   }
-  const vid = isMatchById(head)
-  if (!vid) return []
-  if (!field) return pairValidation(functionId, en, loc, vid)
-  if (field.selector || !(VALIDATION_TEXT_FIELDS as readonly string[]).includes(field.key)) return []
-  return unitOf({ group: "functions", id: functionId, field: field.key, validation_id: vid }, en).flatMap((unit) => pairOf(unit, loc))
+  const nid = isMatchById(head)
+  if (!nid) return []
+  if (!field) return pairNested(kind, functionId, en, loc, nid)
+  if (field.selector || !NESTED[kind].fields.includes(field.key)) return []
+  return unitOf({ group: "functions", id: functionId, field: field.key, [NESTED[kind].idKey]: nid }, en).flatMap((unit) => pairOf(unit, loc))
 }
 
 /**
@@ -413,8 +461,8 @@ export const unitsOfValue = (path: string, enValue: unknown, localizedValue: unk
   }
   const [head, ...rest] = segments
   if (head.key === "project") return head.selector ? [] : projectPairs(rest, enValue, localizedValue)
-  if (!(SRS_TEXT_GROUPS as string[]).includes(head.key)) return []
-  const group = head.key as SrsTextGroup
+  if (!(SRS_TEXT_GROUPS as string[]).includes(head.key) && head.key !== "constraints") return []
+  const group = head.key as ElementGroup
 
   if (isCollectionTarget(head)) {
     return rest.length > 0 ? [] : pairElements(enValue, localizedValue, (en, loc, index) => pairElement(group, en, loc, positionalId(index)))
@@ -422,7 +470,7 @@ export const unitsOfValue = (path: string, enValue: unknown, localizedValue: unk
   const id = isMatchById(head)
   if (!id) return []
   if (rest.length === 0) return pairElement(group, enValue, localizedValue, id)
-  if (group === "functions" && rest[0].key === "validations") return validationPairs(id, rest, enValue, localizedValue)
+  if (group === "functions" && (rest[0].key === "validations" || rest[0].key === "statements")) return nestedPairs(rest[0].key, id, rest, enValue, localizedValue)
   const field = rest[0].key
   if (rest.length !== 1 || rest[0].selector || !unitFields(group).includes(field)) return []
   return unitOf({ group, id, field }, unitFieldValue(field, enValue)).flatMap((unit) =>

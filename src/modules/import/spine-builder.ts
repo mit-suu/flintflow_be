@@ -6,11 +6,12 @@
  */
 
 import type { Op } from "../spine/op.types.js"
-import type { ActivityFlow, ActivityNode, ActivityNodeKind, EntityAttribute, EntityState, EntityTransition, FlowEdge, FunctionInteraction, Spine } from "../spine/spine.types.js"
+import type { ActivityFlow, ActivityNode, ActivityNodeKind, EntityAttribute, EntityState, EntityTransition, FlowEdge, FunctionInteraction, RequirementStatement, Spine } from "../spine/spine.types.js"
 import { IdAllocator, compactKey, entityKey, nameKey } from "./extracted-entities.js"
 import { foldText } from "./text-similarity.js"
 import { messageTypeOf } from "../spine/message-type.js"
 import { isVietnamese, normalizeCommonCategory } from "../render/labels.js"
+import { CONSTRAINT_KINDS, NFR_CATEGORIES } from "../spine/spine.schema.js"
 
 export interface BuiltEntity {
   entity: string
@@ -292,6 +293,21 @@ const activityOf = (ownerId: string, rawNodes: unknown, rawFlows: unknown, resol
 
 /** Động từ quan hệ hợp lệ của Spine (`relation_verbs`): tiếng Anh viết thường. */
 const RELATION_VERB = /^[a-z]+( [a-z]+)*$/
+
+/** Câu yêu cầu (29148) của một chức năng, id `<function id>-S<n>`; không có câu nào ⇒ không ghi field. */
+const functionStatements = (fnId: string, raw: unknown): { statements?: RequirementStatement[] } => {
+  const statements = (Array.isArray(raw) ? raw : [])
+    .map((s): Record<string, unknown> => (typeof s === "object" && s ? (s as Record<string, unknown>) : { text: s }))
+    .map((s) => ({ text: str(s.text ?? s.statement), condition: str(s.condition), constraint: str(s.constraint) }))
+    .filter((s) => s.text)
+    .map((s, i): RequirementStatement => ({
+      id: `${fnId}-S${i + 1}`,
+      text: s.text,
+      ...(s.condition ? { condition: s.condition } : {}),
+      ...(s.constraint ? { constraint: s.constraint } : {})
+    }))
+  return statements.length ? { statements } : {}
+}
 
 /**
  * Cụm quan hệ "động từ + Thực thể" (bảng ERD FlintFlow xuất ra: "teaches Schedule Slot") ⇒ thực thể có tên dài nhất
@@ -705,6 +721,7 @@ export const buildImportOps = (
         .filter((v) => v.statement),
       business_rule_ids: strList(f.value.business_rule_ids).map(resolveRule).filter((x): x is string => !!x),
       priority: priority("functions", f),
+      ...functionStatements(f.id!, f.value.statements),
       ...functionDiagramData(f.id!, f.value)
     })
   }
@@ -767,7 +784,7 @@ export const buildImportOps = (
     const statement = str(n.value.statement ?? n.value.description)
     const value: Record<string, unknown> = {
       id: n.id,
-      category: oneOf(n.value.category, ["interface", "usability", "reliability", "performance", "other"], "other"),
+      category: oneOf(n.value.category, NFR_CATEGORIES, "other"),
       statement,
       kind: oneOf(n.value.kind, ["quantitative", "descriptive"], /\d/.test(statement) ? "quantitative" : "descriptive"),
       priority: priority("nfrs", n)
@@ -835,6 +852,17 @@ export const buildImportOps = (
       ...opt("artifact"),
       ...opt("status"),
       ...opt("evidence")
+    })
+  }
+  // 29148: ràng buộc thiết kế / chuẩn / pháp lý (phần nhỏ `slot:constraints` / `slot:standards`)
+  for (const c of of("constraints").filter(skip(spine.constraints ?? []))) {
+    const statement = str(c.value.statement ?? c.value.description)
+    if (!statement) continue
+    add("constraints", {
+      id: c.id,
+      kind: oneOf(c.value.kind, CONSTRAINT_KINDS, "design"),
+      statement,
+      ...(str(c.value.source_ref) ? { source_ref: str(c.value.source_ref) } : {})
     })
   }
   // FLF-390: sơ đồ triển khai — nút (cha theo tên / mã, cha trước con) và đường truyền thông ghi trên nút (`links`)

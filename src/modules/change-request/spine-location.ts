@@ -47,7 +47,9 @@ export const LOCATION_ARRAYS = [
   "custom_sections",
   // FLF-365: mục IEEE 29148 (Mode 1)
   "references",
-  "verifications"
+  "verifications",
+  // 29148: ràng buộc thiết kế / chuẩn / pháp lý
+  "constraints"
 ] as const
 
 const ELEMENT = /^(\w+)\[id=([^\]]+)\]/
@@ -118,7 +120,11 @@ export const expandSlotTargets = (targets: readonly string[]): string[] => [
     targets.flatMap((t) => {
       const slot = t.startsWith("slot:") ? contentSlot(t) : undefined
       if (!slot) return [t]
-      if (slot.parents.length) return [...slot.parents]
+      // Phần nhỏ có mục cha mà mảng nuôi mục cha KHÔNG chứa dữ liệu của phần nhỏ (ràng buộc thiết kế ⇒ 4.2.4 nuôi bằng nfrs) ⇒
+      // thêm thẳng vào mảng của phần nhỏ, không thì CR thêm nhầm NFR
+      const parentFills = slot.parents.flatMap((p) => SECTION_FILL_ARRAYS[p] ?? [])
+      const ownData = slot.parents.length > 0 && parentFills.length > 0 && slot.targets.some((target) => !parentFills.includes(target))
+      if (slot.parents.length && !ownData) return [...slot.parents]
       return slot.targets.map((target) => (target === PROJECT_PATH ? PROJECT_PATH : `${target}[]`))
     })
   )

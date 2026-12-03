@@ -90,7 +90,7 @@ const slotOf = (spine: Spine, ref: UnitRef): { owner: Row; field: string } | nul
   }
   if (ref.group === "diagrams") return null
   const element = byId(spine[ref.group], ref.id)
-  const owner = element && ref.validation_id !== undefined ? byId(element.validations, ref.validation_id) : element
+  const owner = !element ? undefined : ref.validation_id !== undefined ? byId(element.validations, ref.validation_id) : ref.statement_id !== undefined ? byId(element.statements, ref.statement_id) : element
   return owner ? { owner, field: ref.field } : null
 }
 

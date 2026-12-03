@@ -28,8 +28,9 @@ describe("deterministic check qua HTTP", () => {
     // FLF-198: fixture có 14 màn `placeholder`, và một function nền chưa gắn use case ⇒ cờ VÀNG nhắc việc
     // (waive được, không chặn ký). Điều kiện M2 vẫn là: không cờ đỏ nào.
     // FLF-370: fixture có trước luật — Log In gắn thẳng 4 actor người, không có actor tổng quát ⇒ thêm một cờ vàng.
+    // 29148 §5.2.7: fixture có trước luật câu chữ - chữ của yêu cầu có từ tuyệt đối ⇒ thêm cờ vàng `absolute_claim` (waive được)
     expect(flags.filter((f) => f.level === "red")).toHaveLength(0)
-    expect([...new Set(flags.map((f) => f.rule_id))].sort()).toEqual(["actor_generalization_missing", "function_without_uc", "screen_placeholder"])
+    expect([...new Set(flags.map((f) => f.rule_id))].sort()).toEqual(["absolute_claim", "actor_generalization_missing", "function_without_uc", "screen_placeholder"])
 
     const progress = await client.get("/progress")
     expect(progress.status).toBe(200)
