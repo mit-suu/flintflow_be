@@ -37,6 +37,7 @@ import { STANDARD_GUIDANCE } from "./standard-guidance.js"
 import { knownGuidanceMatcher } from "../../shared/utils/instruction-text.js"
 import { TemplateProfile, type HeadingMapEntry, type ITemplateProfile } from "./template-profile.model.js"
 import { previewStructure } from "./structure-preview.js"
+import type { HeadingAlternative } from "./heading-alternative.js"
 import { applyDropToBlocks, applyDropToDom, cleanupDroppedPackage, planDrop, textRegions, validDropKeys } from "./drop-text.js"
 import { fileLanguageOf, isSkeletonOnly, skeletonLanguageView, skeletonTranslationTarget, skeletonUnits, type SkeletonLanguageView } from "./skeleton-language.js"
 import { skeletonTranslationCost, translateSkeleton } from "./skeleton-translate.js"
@@ -86,6 +87,13 @@ export const toImportDto = (doc: IImportedDocument): ImportedDocumentDto => ({
   updated_at: toIso(doc.updatedAt)!
 })
 
+/** Tối đa 3 gợi ý, điểm cao trước (dữ liệu cũ có thể chưa sắp). */
+export const topAlternatives = (alts: readonly HeadingAlternative[]): HeadingAlternative[] =>
+  [...alts]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map((a) => ({ section_id: a.section_id, score: a.score, matched_title: a.matched_title }))
+
 export const toProfileDto = (p: ITemplateProfile): TemplateProfileDto => ({
   doc_version: p.doc_version,
   heading_map: p.heading_map.map((h) => ({
@@ -101,7 +109,8 @@ export const toProfileDto = (p: ITemplateProfile): TemplateProfileDto => ({
     ...(h.guidance ? { guidance: h.guidance } : {}),
     ...(h.guidance_by ? { guidance_by: h.guidance_by } : {}),
     ...(h.guidance_blocks?.length ? { guidance_blocks: [...h.guidance_blocks] } : {}),
-    ...(h.number_label ? { number_label: h.number_label } : {})
+    ...(h.number_label ? { number_label: h.number_label } : {}),
+    ...(h.alternatives?.length ? { alternatives: topAlternatives(h.alternatives) } : {})
   })),
   table_map: p.table_map.map((t) => ({
     block_id: t.block_id,
