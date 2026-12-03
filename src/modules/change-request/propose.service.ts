@@ -40,7 +40,8 @@ import { reassignDuplicateIds } from "./new-ids.js"
 import { approvedBatch, proposeUseCaseBatch } from "./add-use-case.service.js"
 import { elementText } from "./location-display.js"
 import { directHit } from "./word-diff.js"
-import { crDocumentLanguage, documentLanguageText } from "./cr-language.js"
+import { chatLanguageText, crDocumentLanguage, crReplyLanguage, crRequesterText, documentLanguageText } from "./cr-language.js"
+import { accountLocaleOf } from "../user/account-locale.js"
 import { elementSchemasText } from "./element-schemas.js"
 import { loadOutOfScopeSections, outOfScopeKind, type OutOfScopeKind } from "./out-of-scope.js"
 import { COUNT_COLLECTIONS, type CountCollection } from "./count-mentions.js"
@@ -322,6 +323,7 @@ export const plainProposal = (out: ProposalOut): ProposalOut => ({
   reason: plain(out.reason),
   ...(out.comment_text !== undefined ? { comment_text: plain(out.comment_text) } : {}),
   assumptions: out.assumptions.map(plain),
+  ...(out.explanation !== undefined ? { explanation: plain(out.explanation) } : {}),
   ...(out.warning ? { warning: { text: plain(out.warning.text), reason: plain(out.warning.reason) } } : {})
 })
 
@@ -344,10 +346,14 @@ export const applyProposal = (loc: IChangeLocation, spine: Spine, rawOut: Propos
     new_text: conclusion === "edit" ? previewAfter(spine, loc.path, ops) : null,
     comment_text: conclusion === "comment" ? (warned ? `${out.warning!.text} ${out.warning!.reason}`.trim() : (out.comment_text ?? null)) : null,
     spine_ops: ops,
-    assumptions: conclusion === "not_related" ? [] : out.assumptions
+    assumptions: conclusion === "not_related" ? [] : out.assumptions,
+    // Cảnh báo thay cho đề xuất ⇒ câu giải thích của model (nói về bản sửa) không còn khớp
+    explanation: warned ? null : (out.explanation ?? null)
   }
   loc.kept_violations = []
   loc.verify = null
+  // AI soạn đề xuất mới ⇒ bản người dùng bỏ trước đó không còn để "Đưa lại"
+  loc.dropped_proposal = null
   // Đề xuất mới chụp nội dung hiện tại ⇒ xung đột cũ (nếu có, từ lần xác nhận trước) không còn ý nghĩa
   loc.conflict = null
 }
@@ -430,6 +436,8 @@ export const runPropose = async (cr: IChangeRequest, userId: string): Promise<vo
   const guidance = templateGuidanceBySection(await TemplateProfile.findOne({ projectId: cr.projectId }).select("heading_map layout").lean())
   // QLHS 11/11 bug #17: nói rõ ngôn ngữ tài liệu — thiếu dòng này model viết bước mới bằng tiếng Anh vào tài liệu tiếng Việt
   const documentLanguage = documentLanguageText(await crDocumentLanguage(String(cr.projectId), spine))
+  // Câu giải thích cho người yêu cầu nói theo ngôn ngữ họ đang chat, không theo tài liệu
+  const chatLanguage = chatLanguageText(crReplyLanguage(crRequesterText(cr), await accountLocaleOf(userId)))
   // FLF-473 (B14): số đúng sau CR cho vị trí mang câu đếm (`found_by: "count"`) — tính một lần, dùng cho mọi lô
   const countAfter = countAfterOf(cr, spine)
   let locations = await ChangeLocation.find({ projectId: cr.projectId, cr_id: cr.cr_id }).sort({ location_id: 1 })
@@ -483,6 +491,7 @@ export const runPropose = async (cr: IChangeRequest, userId: string): Promise<vo
           element_schemas: elementSchemasText(batch),
           glossary: glossaryText(spine),
           document_language: documentLanguage,
+          chat_language: chatLanguage,
           ...(diagramSlots ? { diagram_slots: diagramSlots } : {})
         })
         if (!result.ok) {
@@ -583,7 +592,8 @@ Analyst's instruction for ${loc.location_id} (${loc.owner_step ? `fix in owner s
     locations: promptOne,
     element_schemas: elementSchemasText([loc]),
     glossary: glossaryText(spine),
-    document_language: documentLanguageText(await crDocumentLanguage(String(cr.projectId), spine))
+    document_language: documentLanguageText(await crDocumentLanguage(String(cr.projectId), spine)),
+    chat_language: chatLanguageText(crReplyLanguage(`${crRequesterText(cr)}\n${instruction}`, await accountLocaleOf(userId)))
   })
   if (!result.ok) {
     // `manual_fix` không phải bước pause được (Flow 4/5 của CR chỉ ở clarifying/proposing/verifying) ⇒ báo lỗi, giữ nguyên

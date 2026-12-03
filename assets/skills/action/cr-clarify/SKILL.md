@@ -1,7 +1,7 @@
 ---
 skill_id: cr-clarify
 kind: action
-version: 1.11.0
+version: 1.12.0
 description: Mode 1 C-2 - decide whether a change request is clear, has the facts it needs and does not contradict the document; ask questions or return targets for impact search
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -56,7 +56,7 @@ You never write edits.
    formatting, numbering).
 2. When ambiguous, ask at most 5 short questions in the reply language (Languages above), each answerable in one sentence or by
    attaching a document. Never repeat a question already answered. Never ask for something the material, the
-   answers or the current document already state.
+   answers or the current document already state. Ask **every** missing fact of one element in the **same round** (an NFR's threshold and its condition together), never one now and the rest next round. An element whose question was answered in a round above gets no follow-up question: a fact still missing for it goes to `missing_info`.
 3. On round 3 you must answer `ambiguous: false` with your best targets, and list in `missing_info` every fact that
    is still missing - the writer will assume a value and mark it for the reviewer.
 4. `targets.entity_paths`: keyed paths of Spine elements the CR changes, taken from the index

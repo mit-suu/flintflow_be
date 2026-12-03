@@ -1235,3 +1235,41 @@ Additive:
 
 - `paused.reason` thêm giá trị **`credit_notice`** (`IMPORT_PAUSE_REASONS`): import `checking` dừng vì credit 1.9 thực tế (cấu trúc đích cuối, sau I-4 và I-5) lớn hơn số đã báo ở màn đọc khung. Trước đây BE đặt `user` (trùng lý do người dùng tự bấm Dừng). Ở trạng thái này #4 `credit_estimate` trả số mới (chỉ phần kiểm); #10 = xác nhận đúng số đó, không báo lại lần nữa. Client cũ không biết giá trị mới nên coi như một lý do dừng khác.
 - #10b `POST /import/pause` nhận cả `checking`: `check` đọc cờ Dừng trước mỗi lô và trước lượt kiểm chéo ⇒ lô chưa mở không gọi AI, không trừ credit; lượt đang gọi dở chạy xong như ở I-4.
+
+## FLF-522 (2026-12-04) — màn đọc file: ảnh thật, kết quả đọc từng ảnh, tổng đã tìm thấy không đếm trùng (chỉ thêm field + 1 endpoint)
+
+- `GET /projects/:id/import` → `extraction.found_total: [{ entity, count, names[≤3] }]`: tổng đã tìm thấy của **cả file**, mỗi phần tử
+  một lần theo (loại, mã) dù được nhắc ở nhiều mục (actor ở bảng actor và ở cột Actors của bảng use case; màn hình ở bảng mô tả màn và ở
+  mục chức năng). Cộng `found` của từng mục sẽ đếm trùng — FE hiện dòng "Đã tìm thấy" bằng field này.
+- `extraction.sections[].images: [{ block_id, kind }]`: ảnh AI đã đọc trong mục. `kind` = loại sơ đồ (`usecase`, `erd`, …), `other`
+  (không phải sơ đồ, bỏ qua) hoặc `unsupported` / `unavailable` / `failed` (không đọc được ⇒ nội dung trong hình không vào tài liệu).
+  Ảnh chưa tới lượt không có mặt.
+- `GET /projects/:id/import/source` → block ảnh thêm `image?: string` = part ảnh trong file gốc (`word/media/…`).
+- **Mới** `GET /projects/:id/import/source/image?import_id=&part=` (quyền như `GET /import/source`): bytes PNG / JPEG của part đó,
+  `Cache-Control: private, max-age=86400`. Chỉ part của một block ảnh thuộc **lần import đang có** (`import_id` khác lần mới nhất
+  hoặc part lạ ⇒ `404 IMAGE_NOT_FOUND`); định dạng không nhúng được (EMF / WMF…) ⇒ `415 MEDIA_NOT_EMBEDDABLE`; không tải được file
+  gốc ⇒ `503 IMAGE_UNAVAILABLE` (thử lại được); thiếu tham số ⇒ `400 VALIDATION_ERROR`.
+
+## FLF-522 (2026-12-04) — tin nhắn trong CR nhắm phần đang chọn (chỉ thêm field)
+
+- `POST …/change-requests/{crId}/messages` nhận thêm `location_id?` (mã vị trí, cùng dạng `locationIdSchema`): phần đề xuất người
+  dùng đang chọn (chip "Đang trả lời" ở ô chat). Có `location_id` và câu không phải câu hỏi ⇒ AI soạn lại đúng phần đó như
+  `POST …/locations/{locId}/owner-step-draft` ⇒ `message: { kind: "redrafted", location_id }`; câu hỏi vẫn ⇒ `{ kind: "answer", reply }`.
+  Không có `location_id` ⇒ như cũ (`amended` / `answer`). Client cũ không gửi field này, không đổi gì.
+- `CrLocation.proposal` thêm `explanation?: string | null`: câu AI giải thích đề xuất cho người yêu cầu, theo ngôn ngữ chat
+  (tiếng Việt / Anh theo chữ người yêu cầu viết, không theo ngôn ngữ tài liệu). Có cả với `not_related` (vì sao giữ nguyên).
+  `null` với đề xuất cũ, đề xuất tất định (đổi tên hệ thống, sơ đồ gốc), cảnh báo thay cho đề xuất, hoặc khi người dùng tự quyết
+  chỗ đó. `reason` giữ nguyên (ngôn ngữ tài liệu, cho bước kiểm tra). Client cũ bỏ qua field này.
+- `POST …/messages` (không đổi hình dạng): trong CR chỉ bước Làm rõ được hỏi. Tin không có động từ sửa mà AI trả lời muốn hỏi
+  lại (vd. "job phải có ngưỡng") ⇒ coi là nội dung cần sửa, gộp vào CR (outcome `amended`, bước Làm rõ hỏi tiếp bằng thẻ của nó).
+  CR không gộp được ⇒ outcome `answer`, câu hỏi in thành danh sách đánh số cuối `reply`.
+- `PATCH …/locations/:locationId`: `action` thêm `restore` ("Đưa lại"). Bỏ (`not_related`) một chỗ AI đã soạn đề xuất ⇒ BE giữ
+  bản đó riêng (không bước nào áp nó); `restore` chép về y nguyên (kể cả chữ cũ lúc soạn), không gọi AI, `manual = false`.
+  Không có bản đã bỏ ⇒ `409 CR_NOTHING_TO_RESTORE`. Chi tiết vị trí thêm `can_restore: boolean`. AI soạn đề xuất mới cho chỗ đó
+  ⇒ bản đã bỏ mất.
+- Endpoint mới `GET /projects/:projectId/flags/:flagId/related` ⇒ `{ flag_id, target, locations[{ path, section_id, is_target }] }`:
+  chỗ liên quan của một cờ **trước khi tạo CR**, cùng cách tìm của bước tìm vị trí (`findSpineLocations`, ý định "đổi tên",
+  tất định, không credit): phần tử bị cờ (`is_target`) + phần tử câu cờ nhắc mã (vd "ATT-003 and ATT-010", mã phải có trong
+  Spine) + chỗ nhắc tên / mã của chúng. `path` cùng dạng `entity_path` của tài liệu dựng ⇒ FE bôi các chỗ đó khi bấm cờ và
+  ghi "nhắc ở N chỗ". Cờ trỏ mục / khối ảnh và câu cờ không nhắc mã nào ⇒ `target: null`, `locations: []`.
+  Cờ không có ⇒ `404 FLAG_NOT_FOUND`. Chỉ dự án import.

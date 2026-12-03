@@ -232,6 +232,8 @@ export const reviewFieldSchema = z.object({
   entity_name: z.string().optional()
 })
 
+const foundGroupSchema = z.object({ entity: z.string(), count: z.number().int().min(1), names: z.array(z.string()).max(3) })
+
 export const extractionSectionSchema = z.object({
   section_id: z.string().min(1),
   status: z.enum(EXTRACTION_STATUSES),
@@ -241,7 +243,9 @@ export const extractionSectionSchema = z.object({
   /** AI đang đọc mục này (nhiều mục có thể đang đọc cùng lúc); dấu cũ của lần chạy đã chết ⇒ `false`. */
   reading: z.boolean(),
   /** Đã tìm thấy gì ở mục: đếm theo loại + tối đa 3 tên (không có nội dung đầy đủ). Rỗng khi chưa đọc gì. */
-  found: z.array(z.object({ entity: z.string(), count: z.number().int().min(1), names: z.array(z.string()).max(3) }))
+  found: z.array(foundGroupSchema),
+  /** Ảnh AI đã đọc trong mục: loại sơ đồ, `other` (không phải sơ đồ, bỏ qua) hoặc `unsupported` / `unavailable` / `failed` (không đọc được). Ảnh chưa tới lượt không có mặt. */
+  images: z.array(z.object({ block_id: blockId, kind: z.string() }))
 })
 
 /** `GET /projects/:id/import/source` — chữ gốc của file theo mục, tải một lần. */
@@ -252,7 +256,8 @@ export const importSourceResponseSchema = z.object({
       section_id: z.string().min(1),
       title: z.string(),
       level: z.number().int().min(0).max(9),
-      blocks: z.array(z.object({ block_id: blockId, kind: z.enum(DOC_BLOCK_KINDS), text: z.string() }))
+      /** `image`: part ảnh trong file gốc của block ảnh, tải qua `GET /import/source/image?import_id=&part=`. */
+      blocks: z.array(z.object({ block_id: blockId, kind: z.enum(DOC_BLOCK_KINDS), text: z.string(), image: z.string().optional() }))
     })
   )
 })
@@ -412,6 +417,8 @@ export const getImportResponseSchema = z.object({
   profile: templateProfileDtoSchema.nullable(),
   extraction: z.object({
     sections: z.array(extractionSectionSchema),
+    /** Tổng đã tìm thấy của cả file, mỗi phần tử một lần dù nhắc ở nhiều mục (cộng `found` của từng mục sẽ đếm trùng). */
+    found_total: z.array(foundGroupSchema),
     /**
      * Số chỗ sẽ thành cờ "Cần xem" trong workspace (BF §3.1, không còn bước xác nhận): field độ tin < 0.7 / đọc từ ảnh + đoạn
      * AI không chắc là chữ hướng dẫn. Ước tính lúc đọc, cờ thật dựng ở finalize (gộp theo ảnh, bỏ phần tử không vào Spine).

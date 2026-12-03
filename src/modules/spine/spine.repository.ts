@@ -387,6 +387,15 @@ export const versionHead = async (projectId: string): Promise<{ spine_version: n
 /** Cả lịch sử, đọc tăng dần (FLF-381, `change-log.ts`) — lượt đọc lại chỉ tải change mới. */
 const fullChangeLog = createChangeLog<Change>(null, (doc) => parseChange(doc))
 
+/**
+ * Change ghi vào đúng một path (vd `baseline_submission`), theo `seq` tăng dần. Đọc thẳng các change đó thay vì cả lịch sử:
+ * dự án import có vài nghìn change, tải hết chỉ để lọc vài dòng mất hàng chục giây qua Atlas.
+ */
+export const listChangesAt = async (projectId: string, path: string): Promise<Change[]> => {
+  const docs = await ChangeModel.find({ projectId, path }, null, { sort: { seq: 1 }, lean: true })
+  return docs.map(parseChange)
+}
+
 export const listChanges = async (projectId: string, range: ChangeRange = {}): Promise<Change[]> => {
   const seq: { $gte?: number; $lte?: number } = {}
   if (range.fromSeq !== undefined) seq.$gte = range.fromSeq

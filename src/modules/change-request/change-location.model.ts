@@ -30,8 +30,17 @@ export interface LocationProposal {
   spine_ops: unknown[]
   /** Mode 1 v3 phase 7: dữ kiện AI phải tự giả định (CR / câu trả lời / tài liệu không nói) — người duyệt cần xác nhận. */
   assumptions?: string[]
+  /** Câu AI giải thích đề xuất cho người yêu cầu, theo ngôn ngữ chat (`null` = đề xuất cũ / soạn tất định). */
+  explanation?: string | null
   /** FLF-375 (BF §3.2 màn 3 cột): thời điểm AI soạn đề xuất này. */
   proposed_at?: Date | null
+}
+
+/** Đề xuất AI người dùng vừa bỏ: giữ riêng để "Đưa lại" chép về y nguyên, không gọi AI. Không bước nào đọc nó để áp. */
+export interface DroppedProposal {
+  conclusion: LocationConclusion
+  reason: string | null
+  proposal: LocationProposal
 }
 
 export interface VerifyViolation {
@@ -92,6 +101,8 @@ export interface IChangeLocation extends Document {
   conclusion: LocationConclusion | null
   reason: string | null
   proposal: LocationProposal | null
+  /** Đề xuất người dùng bấm Bỏ (để "Đưa lại"); `null` khi chưa bỏ hoặc đã đưa lại. */
+  dropped_proposal?: DroppedProposal | null
   /** Người dùng đã tự quyết chỗ này (giữ nguyên / bỏ, hoặc gõ hướng sửa cho AI soạn lại) — AI không đè lên. */
   manual: boolean
   redo_count: number
@@ -133,12 +144,14 @@ const changeLocationSchema = new Schema<IChangeLocation>(
           comment_text: { type: String, default: null },
           spine_ops: { type: [Schema.Types.Mixed], default: [] },
           assumptions: { type: [String], default: [] },
+          explanation: { type: String, default: null },
           proposed_at: { type: Date, default: null }
         },
         opts
       ),
       default: null
     },
+    dropped_proposal: { type: Schema.Types.Mixed, default: null },
     manual: { type: Boolean, default: false },
     redo_count: { type: Number, default: 0, min: 0, max: MAX_REDO_PER_LOCATION },
     verify: {

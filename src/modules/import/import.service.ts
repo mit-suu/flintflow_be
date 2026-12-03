@@ -19,7 +19,7 @@ import { DocBlock } from "./doc-block.model.js"
 import { ExtractionDraft, type ExtractedField, type IExtractionDraft } from "./extraction-draft.model.js"
 import { contentSectionId } from "./extract-targets.js"
 import { needsConfirm, needsConfirmGuidance } from "./import.constants.js"
-import { isReading, summarizeFound } from "./import-live-summary.js"
+import { imageStatesOf, isReading, summarizeFound, summarizeFoundTotal } from "./import-live-summary.js"
 import type { GetImportResponse, ImportedDocumentDto, MappingPatchRequest, ReviewField, TemplateProfileDto } from "./import.dto.js"
 import { IMPORT_STATUS_LABELS, assertTransition, hasBaseline, type ImportStatus } from "./import.state.js"
 import { ImportedDocument, type IImportedDocument } from "./imported-document.model.js"
@@ -858,17 +858,19 @@ export const extractionSummary = async (importId: mongoose.Types.ObjectId | stri
     fields_needing_review: d.fields.filter(awaitingConfirm).length,
     error: d.error ?? null,
     reading: isReading(d.reading_since, active, now),
-    found: summarizeFound(d)
+    found: summarizeFound(d),
+    images: imageStatesOf(d)
   }))
   return {
     sections,
+    found_total: summarizeFoundTotal(drafts),
     needs_review_count: drafts.reduce((n, d) => n + d.fields.filter(awaitingConfirm).length + (d.guidance_blocks ?? []).filter((g) => !g.confirmed && needsConfirmGuidance(g)).length, 0)
   }
 }
 
 export const getImportView = async (projectId: string): Promise<GetImportResponse> => {
   const doc = await latestImport(projectId)
-  if (!doc) return { import: null, profile: null, extraction: { sections: [], needs_review_count: 0 }, blocks_count: 0 }
+  if (!doc) return { import: null, profile: null, extraction: { sections: [], found_total: [], needs_review_count: 0 }, blocks_count: 0 }
   const [profile, extraction, blocksCount] = await Promise.all([
     TemplateProfile.findOne({ projectId }),
     extractionSummary(doc._id as mongoose.Types.ObjectId),

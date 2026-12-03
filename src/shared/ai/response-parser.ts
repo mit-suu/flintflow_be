@@ -599,6 +599,8 @@ export const crProposeSchema = z.object({
         spine_ops: z.array(opSchema).default([]),
         /** Mode 1 v3 phase 7: dữ kiện model tự giả định khi viết đề xuất này. */
         assumptions: z.array(z.string().min(1)).max(10).default([]),
+        /** Câu AI nói với người yêu cầu trong chat (ngôn ngữ chat, khác `reason` viết theo ngôn ngữ tài liệu); thiếu / sai ⇒ bỏ qua. */
+        explanation: z.string().trim().min(1).max(800).optional().catch(undefined),
         /** C-4: yêu cầu không hợp lý ở chỗ này ⇒ cảnh báo + lý do (kết luận `comment`, chưa soạn) cho tới khi BA chọn "Vẫn làm". */
         warning: z.object({ text: z.string().trim().min(1), reason: z.string().trim().min(1) }).nullable().optional()
       })

@@ -93,6 +93,21 @@ router.get("/:projectId/change-requests/pending-sections", authMiddleware, crCon
 
 /**
  * @swagger
+ * /api/v1/projects/{projectId}/flags/{flagId}/related:
+ *   get:
+ *     tags: [Change request]
+ *     summary: Chỗ liên quan của một cờ trước khi tạo CR - phần tử bị cờ + chỗ tham chiếu / nhắc tên (tất định, không credit)
+ *     parameters:
+ *       - $ref: '#/components/parameters/Mode1ProjectId'
+ *       - { in: path, name: flagId, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "`{ flag_id, target, locations[{ path, section_id, is_target }] }`" }
+ *       404: { description: FLAG_NOT_FOUND }
+ */
+router.get("/:projectId/flags/:flagId/related", authMiddleware, crController.flagRelatedLocations)
+
+/**
+ * @swagger
  * /api/v1/projects/{projectId}/documents/{documentId}/extract:
  *   post:
  *     summary: FLF-338 §3.6.1 — AI rút danh sách yêu cầu từ tài liệu tham khảo (một lượt EXTRACT_REQUIREMENTS, báo credit trước ở FE)
@@ -368,9 +383,9 @@ router.post("/:projectId/change-requests/:crId/amend", authMiddleware, crControl
  *       required: true
  *       content:
  *         application/json:
- *           schema: { type: object, required: [text], properties: { text: { type: string }, language: { type: string, enum: [vi, en] } } }
+ *           schema: { type: object, required: [text], properties: { text: { type: string }, language: { type: string, enum: [vi, en] }, location_id: { type: string, description: "Phần đề xuất đang chọn: lệnh sửa ⇒ soạn lại đúng phần đó" } } }
  *     responses:
- *       200: { description: "CrDetail + message { kind: amended } | { kind: answer, reply }" }
+ *       200: { description: "CrDetail + message { kind: amended } | { kind: redrafted, location_id } | { kind: answer, reply } (AI muốn hỏi lại ⇒ gộp vào CR: amended)" }
  *       409: { description: CR_INVALID_TRANSITION (lệnh sửa khi CR không gộp được) }
  */
 router.post("/:projectId/change-requests/:crId/messages", authMiddleware, crController.message)
