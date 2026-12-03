@@ -171,6 +171,10 @@ export const VI_ENUM_LABELS = {
     usability: "tính khả dụng",
     reliability: "độ tin cậy",
     performance: "hiệu năng",
+    security: "bảo mật",
+    availability: "tính sẵn sàng",
+    maintainability: "khả năng bảo trì",
+    portability: "khả năng di chuyển",
     other: "khác"
   } satisfies Record<NfrCategory, string>,
   common_category: {
@@ -580,6 +584,37 @@ export const SLOT_TEXT = {
     verificationMethod: { test: "Test", analysis: "Analysis", inspection: "Inspection", demonstration: "Demonstration", other: "Other" } as Readonly<
       Record<string, string>
     >,
+    // 29148: đặc điểm người dùng (mục "User Characteristics") và giới hạn sản phẩm
+    characteristics: { actor: "User class", expertise: "Domain expertise", tech: "Technical proficiency", frequency: "Frequency of use", accessibility: "Accessibility needs" },
+    characteristicValue: {
+      novice: "Novice",
+      intermediate: "Intermediate",
+      expert: "Expert",
+      low: "Low",
+      medium: "Medium",
+      high: "High",
+      daily: "Daily",
+      weekly: "Weekly",
+      occasional: "Occasional",
+      rare: "Rare",
+      none_known: "None known"
+    } as Readonly<Record<string, string>>,
+    limitations: "Limitations",
+    // 29148: ràng buộc thiết kế / chuẩn / pháp lý
+    constraint: { id: "ID", kind: "Kind", statement: "Constraint", source: "Source" },
+    // 29148 §5.2.7-5.2.8: câu yêu cầu của chức năng (ô "Yêu cầu chức năng" của khung 29148)
+    requirementStatement: { id: "ID", statement: "Requirement statement", rationale: "Rationale", risk: "Risk", stability: "Stability" },
+    /** Nhóm cuối của mục chức năng khi in theo `org_groups`: chức năng không thuộc nhóm nào. */
+    otherGroup: "Other",
+    riskLevel: { low: "Low", medium: "Medium", high: "High" } as Readonly<Record<string, string>>,
+    stabilityValue: { stable: "Stable", volatile: "Volatile" } as Readonly<Record<string, string>>,
+    constraintKind: {
+      design: "Design",
+      standard: "Standard",
+      regulatory: "Regulatory",
+      hardware: "Hardware",
+      interface: "Interface"
+    } as Readonly<Record<string, string>>,
     formFactor: {
       web_app: "Web application",
       mobile_app: "Mobile application",
@@ -611,6 +646,33 @@ export const SLOT_TEXT = {
     verificationMethod: { test: "Kiểm thử", analysis: "Phân tích", inspection: "Rà soát", demonstration: "Trình diễn", other: "Khác" } as Readonly<
       Record<string, string>
     >,
+    characteristics: { actor: "Nhóm người dùng", expertise: "Chuyên môn nghiệp vụ", tech: "Mức dùng công nghệ", frequency: "Tần suất sử dụng", accessibility: "Nhu cầu tiếp cận" },
+    characteristicValue: {
+      novice: "Mới làm quen",
+      intermediate: "Trung bình",
+      expert: "Thành thạo",
+      low: "Thấp",
+      medium: "Trung bình",
+      high: "Cao",
+      daily: "Hằng ngày",
+      weekly: "Hằng tuần",
+      occasional: "Thỉnh thoảng",
+      rare: "Hiếm khi",
+      none_known: "Chưa ghi nhận nhu cầu"
+    } as Readonly<Record<string, string>>,
+    limitations: "Giới hạn",
+    constraint: { id: "Mã", kind: "Loại", statement: "Ràng buộc", source: "Nguồn" },
+    requirementStatement: { id: "Mã", statement: "Câu yêu cầu", rationale: "Lý do", risk: "Rủi ro", stability: "Độ ổn định" },
+    otherGroup: "Khác",
+    riskLevel: { low: "Thấp", medium: "Trung bình", high: "Cao" } as Readonly<Record<string, string>>,
+    stabilityValue: { stable: "Ổn định", volatile: "Hay thay đổi" } as Readonly<Record<string, string>>,
+    constraintKind: {
+      design: "Thiết kế",
+      standard: "Tiêu chuẩn",
+      regulatory: "Pháp lý",
+      hardware: "Phần cứng",
+      interface: "Giao diện"
+    } as Readonly<Record<string, string>>,
     formFactor: {
       web_app: "Ứng dụng web",
       mobile_app: "Ứng dụng di động",

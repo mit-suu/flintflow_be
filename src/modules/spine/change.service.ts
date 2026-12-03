@@ -423,7 +423,8 @@ const TARGET_COLLECTIONS = [
   "other_requirements",
   "glossary",
   "references",
-  "verifications"
+  "verifications",
+  "constraints"
 ] as const
 
 /** Số phần tử tối đa đưa vào prompt — không nạp cả Spine (coding-rules mục 3.6). */

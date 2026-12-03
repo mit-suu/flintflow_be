@@ -12,7 +12,7 @@
  * Không lưu status/số hiệu section — status là hàm tính (`section-status.ts`), số hiệu do assemble (T15).
  */
 
-import type { Spine } from "./spine.types.js"
+import type { NfrCategory, Spine } from "./spine.types.js"
 import { isRecord, parsePath } from "./path-resolver.js"
 
 export interface SectionDef {
@@ -143,9 +143,9 @@ export const FIELD_SECTION_MAP: readonly FieldSectionRow[] = Object.freeze([
   row("nfr_interface", "nfrs[category=interface]", ["fixed:4.1"]),
   row("deployment", "deployment_nodes[], deployment_links[]", ["fixed:4.1"], [], ["diagram:deployment"]),
   row("nfr_usability", "nfrs[category=usability]", ["fixed:4.2.1"]),
-  row("nfr_reliability", "nfrs[category=reliability]", ["fixed:4.2.2"]),
+  row("nfr_reliability", "nfrs[category=reliability|availability]", ["fixed:4.2.2"]),
   row("nfr_performance", "nfrs[category=performance]", ["fixed:4.2.3"]),
-  row("nfr_other", "nfrs[category=other]", ["fixed:4.2.4"]),
+  row("nfr_other", "nfrs[category=other|security|maintainability|portability]", ["fixed:4.2.4"]),
   row("br_detail", "business_rules[tier=detail]", ["fixed:5.1"], ["function:<rule>"]),
   row("common_requirements", "common_requirements[]", ["fixed:5.2"]),
   row("messages", "messages[]", ["fixed:5.3"]),
@@ -154,6 +154,8 @@ export const FIELD_SECTION_MAP: readonly FieldSectionRow[] = Object.freeze([
   // FLF-365: mục chỉ có ở mẫu IEEE 29148 (Mode 1, phần nhỏ không mục FPT cha)
   row("references", "references[]", ["slot:references"]),
   row("verifications", "verifications[]", ["slot:verification"], [], [], "đọc id yêu cầu"),
+  // 29148: ràng buộc thiết kế / chuẩn / pháp lý (phần nhỏ của mẫu IEEE, chia theo `kind`)
+  row("constraints", "constraints[]", ["slot:constraints", "slot:standards"]),
   row("release_apportioning", "functions[].release, nfrs[].release", ["slot:apportioning"]),
   row("changes", "changes[]", ["fixed:I"]),
   row("diagram_context", "diagrams[kind=context]", ["fixed:1"]),
@@ -170,11 +172,35 @@ export const FIELD_SECTION_MAP: readonly FieldSectionRow[] = Object.freeze([
 
 const ROW: Readonly<Record<string, FieldSectionRow>> = Object.fromEntries(FIELD_SECTION_MAP.map((r) => [r.key, r]))
 
-const NFR_ROW: Readonly<Record<string, string>> = {
+/**
+ * Mục in của từng nhóm NFR (§4). `Record<NfrCategory, …>`: thêm nhóm mà thiếu khoá ở đây là lỗi build. availability in cùng
+ * reliability (4.2.2); security / maintainability / portability in cùng nhóm "khác" (4.2.4).
+ */
+export const NFR_SECTION_BY_CATEGORY: Readonly<Record<NfrCategory, string>> = {
+  interface: "fixed:4.1",
+  usability: "fixed:4.2.1",
+  reliability: "fixed:4.2.2",
+  availability: "fixed:4.2.2",
+  performance: "fixed:4.2.3",
+  security: "fixed:4.2.4",
+  maintainability: "fixed:4.2.4",
+  portability: "fixed:4.2.4",
+  other: "fixed:4.2.4"
+}
+
+/** Nhóm NFR in vào mục `sectionId` (rỗng nếu mục không phải §4). */
+export const nfrCategoriesOf = (sectionId: string): NfrCategory[] =>
+  (Object.keys(NFR_SECTION_BY_CATEGORY) as NfrCategory[]).filter((c) => NFR_SECTION_BY_CATEGORY[c] === sectionId)
+
+const NFR_ROW: Readonly<Record<NfrCategory, string>> = {
   interface: "nfr_interface",
   usability: "nfr_usability",
   reliability: "nfr_reliability",
+  availability: "nfr_reliability",
   performance: "nfr_performance",
+  security: "nfr_other",
+  maintainability: "nfr_other",
+  portability: "nfr_other",
   other: "nfr_other"
 }
 
@@ -237,8 +263,8 @@ const matchRows = (t: Target): FieldSectionRow[] => {
     case "nfrs": {
       if (t.sub === "priority") return [] // như functions[].priority — cột MoSCoW, không đổi nội dung
       if (t.sub === "release") return rowsOf(["release_apportioning"])
-      const key = typeof el?.category === "string" ? NFR_ROW[el.category] : undefined
-      return key ? rowsOf([key]) : rowsOf(Object.values(NFR_ROW))
+      const key = typeof el?.category === "string" ? NFR_ROW[el.category as NfrCategory] : undefined
+      return key ? rowsOf([key]) : rowsOf([...new Set(Object.values(NFR_ROW))])
     }
     case "common_requirements":
       return rowsOf(["common_requirements"])
@@ -254,6 +280,8 @@ const matchRows = (t: Target): FieldSectionRow[] => {
       return rowsOf(["references"])
     case "verifications":
       return rowsOf(["verifications"])
+    case "constraints":
+      return rowsOf(["constraints"])
     case "diagrams": {
       const kind = typeof el?.kind === "string" ? el.kind : null
       return kind && ROW[`diagram_${kind}`] ? rowsOf([`diagram_${kind}`]) : []

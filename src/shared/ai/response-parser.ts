@@ -361,6 +361,8 @@ export const IMPORT_EXTRACT_ENTITIES = [
   // FLF-365: mẫu IEEE 29148
   "references",
   "verifications",
+  // 29148: ràng buộc thiết kế / chuẩn / pháp lý
+  "constraints",
   // FLF-390: nút triển khai đọc từ sơ đồ triển khai (skill `import-extract-diagram` đã mô tả; thiếu ở đây ⇒ mọi lần đọc
   // ảnh deployment trượt schema, QLHS 11/11 bug #11)
   "deployment_nodes"

@@ -8,6 +8,7 @@ import { localizeSpine, renderView } from "./localized-spine.js"
 import type { Block } from "./rendered-document.types.js"
 import { buildRecordOfChanges, crRecordUnits, goalLines, renderContentSlot, renderSection, sectionHeadingOf, type SectionRenderContext } from "./section-renderer.js"
 import { recordChangesHash } from "./cr-record.js"
+import { CONTENT_SLOTS } from "../import/content-slots.js"
 import type { CrRecordSummary } from "../change-request/change-request.model.js"
 
 const emptySpine = (): Spine => ({
@@ -45,6 +46,7 @@ const emptySpine = (): Spine => ({
   custom_sections: [],
   references: [],
   verifications: [],
+  constraints: [],
   deployment_nodes: [],
   deployment_links: [],
   diagrams: [],
@@ -1221,6 +1223,84 @@ describe("FLF-365 - phần nhỏ tham khảo / phân bổ / kiểm chứng (Mode
     expect(cells(ver.rows[0])).toEqual(["FN001", "Test", "TC-FN001", "not run", ""])
     expect(renderContentSlot(emptySpine(), "slot:references", ctx())).toEqual([])
     expect(renderContentSlot(emptySpine(), "slot:apportioning", ctx())).toEqual([])
+  })
+})
+
+describe("câu yêu cầu (29148) ở ô chức năng", () => {
+  const withStatements = (): Spine => {
+    const s = spine()
+    s.functions[0].statements = [
+      { id: "FN01-S1", text: "When the user logs in, the system shall verify the credentials.", rationale: "Goal G1" },
+      { id: "FN01-S2", text: "The system shall show an error after a wrong password." }
+    ]
+    s.functions[0].rationale = "Only account holders may enter."
+    s.functions[0].risk = "high"
+    s.functions[0].stability = "stable"
+    return s
+  }
+  const tables = (blocks: Block[]) =>
+    blocks.filter((b): b is Extract<Block, { type: "table" }> => b.type === "table").map((t) => ({ header: t.header.map((c) => c.map((x) => x.text).join("")), rows: t.rows.map((r) => r.map((c) => c.map((x) => x.text).join(""))) }))
+
+  it("khung 29148 in bảng câu yêu cầu: mã, câu, lý do (lý do chung của chức năng ở câu đầu), rủi ro, độ ổn định", () => {
+    const [, statements] = tables(renderContentSlot(withStatements(), "slot:functional_requirements", ctx({ ieee29148: true })))
+    expect(statements.header).toEqual(["ID", "Requirement statement", "Rationale", "Risk", "Stability"])
+    expect(statements.rows).toEqual([
+      ["FN01-S1", "When the user logs in, the system shall verify the credentials.", "Goal G1", "High", "Stable"],
+      ["FN01-S2", "The system shall show an error after a wrong password.", "", "", ""]
+    ])
+  })
+
+  it("tiếng Việt: nhãn cột theo ngôn ngữ tài liệu", () => {
+    const [, statements] = tables(renderContentSlot(withStatements(), "slot:functional_requirements", ctx({ ieee29148: true, language: "vi" })))
+    expect(statements.header).toEqual(["Mã", "Câu yêu cầu", "Lý do", "Rủi ro", "Độ ổn định"])
+    expect(statements.rows[0].slice(3)).toEqual(["Cao", "Ổn định"])
+  })
+
+  it("mẫu không phải 29148 (không đặt cờ) hoặc chưa có câu: ô chức năng in như cũ", () => {
+    expect(tables(renderContentSlot(withStatements(), "slot:functional_requirements", ctx()))).toHaveLength(1)
+    expect(tables(renderContentSlot(spine(), "slot:functional_requirements", ctx({ ieee29148: true })))).toHaveLength(1)
+  })
+})
+
+describe("ràng buộc thiết kế / chuẩn (29148)", () => {
+  const withConstraints = (): Spine => ({
+    ...emptySpine(),
+    constraints: [
+      { id: "CON-01", kind: "design", statement: "Must run on PostgreSQL" },
+      { id: "CON-02", kind: "standard", statement: "Follow ISO 27001", source_ref: "ISO 27001" },
+      { id: "CON-03", kind: "regulatory", statement: "Comply with decree 13" }
+    ]
+  })
+  const rowsOf = (blocks: Block[]) => blocks.filter((b): b is Extract<Block, { type: "table" }> => b.type === "table").flatMap((t) => t.rows.map((r) => r.map((c) => c.map((x) => x.text).join(""))))
+
+  it("slot:constraints in ràng buộc thiết kế, slot:standards in chuẩn + pháp lý; rỗng => không in", () => {
+    const spine = withConstraints()
+    expect(rowsOf(renderContentSlot(spine, "slot:constraints", ctx())).map((r) => r[0])).toEqual(["CON-01"])
+    expect(rowsOf(renderContentSlot(spine, "slot:standards", ctx())).map((r) => r[0])).toEqual(["CON-02", "CON-03"])
+    expect(renderContentSlot(emptySpine(), "slot:constraints", ctx())).toEqual([])
+    expect(renderContentSlot(emptySpine(), "slot:standards", ctx())).toEqual([])
+  })
+
+  it("mọi phần nhỏ trong CONTENT_SLOTS dựng được mà không throw (Spine rỗng và Spine có dữ liệu)", () => {
+    for (const slot of CONTENT_SLOTS) {
+      expect(() => renderContentSlot(emptySpine(), slot.id, ctx()), slot.id).not.toThrow()
+      expect(() => renderContentSlot(withConstraints(), slot.id, ctx({ language: "vi" })), slot.id).not.toThrow()
+    }
+  })
+
+  it("NFR theo từng mục 4.x: security / maintainability / portability vào 4.2.4, availability vào 4.2.2", () => {
+    const spine: Spine = {
+      ...emptySpine(),
+      nfrs: (["security", "availability", "maintainability", "portability"] as const).map((category, i) => ({
+        id: `NFR${i + 1}`, category, statement: `stmt-${category}`, kind: "descriptive" as const, priority: null
+      }))
+    }
+    const text = (id: string) => JSON.stringify(renderSection(spine, id, ctx()))
+    expect(text("fixed:4.2.2")).toContain("stmt-availability")
+    for (const c of ["security", "maintainability", "portability"]) {
+      expect(text("fixed:4.2.4")).toContain(`stmt-${c}`)
+      expect(text("fixed:4.2.2")).not.toContain(`stmt-${c}`)
+    }
   })
 })
 

@@ -19,7 +19,7 @@ import { REQUIRED_FIXED_SECTION_IDS, stepsOf } from "../spine/section-registry.j
 import { sectionHasData } from "../spine/deterministic-check.js"
 import { sectionTitle } from "./section-catalog.js"
 import type { LayoutEntry } from "./template-profile.model.js"
-import { isContentSlot, slotHasData } from "./content-slots.js"
+import { isContentSlot, isIeee29148Layout, slotHasData } from "./content-slots.js"
 import { templateWrapperIds } from "./template-wrappers.js"
 import { displayHeading } from "./heading-label.js"
 import { templateSectionOwnerSteps } from "./template-step-headings.js"
@@ -135,6 +135,7 @@ const fileSections = (
   const has = (id: string) => !emptied.has(id) && hasContent(spine, id, withContent)
   const seen = new Set<string>()
   const wrappers = templateWrapperIds(layout)
+  const ieee29148 = isIeee29148Layout(layout.map((e) => e.section_id))
   const ordered = [...layout].sort((a, b) => a.order - b.order)
   /** Heading đang mở có nhãn Ngoài phạm vi (tự động hoặc tay): mục riêng nằm dưới nó (cấp sâu hơn) thừa hưởng nhãn, nhãn tay của mục con thắng. */
   const scopeStack: { level: number; out: boolean }[] = []
@@ -167,7 +168,7 @@ const fileSections = (
     const present = emptied.has(entry.section_id) ? false : own || childHasContent(ordered, i, spine, withContent)
     // Bìa / mục lục / heading chỗ điền của mẫu còn trống không phải mục cần soạn (FLF-378, FLF-411)
     if (!present && isNonDraftHeading(entry.section_id, entry.heading_text)) continue
-    sections.push({ section_id: entry.section_id, title: titleOf(entry.section_id, layout), status: present ? "present" : "missing", owner_steps: templateSectionOwnerSteps(entry.section_id, spine) })
+    sections.push({ section_id: entry.section_id, title: titleOf(entry.section_id, layout), status: present ? "present" : "missing", owner_steps: templateSectionOwnerSteps(entry.section_id, spine, { ieee29148, heading: entry.heading_text }) })
   }
   return sections
 }

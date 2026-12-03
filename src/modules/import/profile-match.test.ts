@@ -378,7 +378,7 @@ describe("mẫu IEEE 830 + D6 (FLF-183) - FLF-363 khớp theo ngân hàng phần
     expect(at("2.3. User characteristics")).toEqual(["fixed:2.1", 1])
     expect(at("3.1. External interface requirements")).toEqual(["fixed:4.1", 1])
     expect(at("3.1.1. User interfaces")).toEqual(["fixed:3.1.2", 1])
-    expect(at("3.4. Design constraints")).toEqual(["fixed:4.2.4", 1])
+    expect(at("3.4. Design constraints")).toEqual(["slot:constraints", 1])
     // nhiều mục IEEE cùng một section FPT
     expect(at("3.5.1. Reliability")).toEqual(["fixed:4.2.2", 1])
     expect(at("3.5.2. Availability")).toEqual(["fixed:4.2.2", 1])
@@ -514,6 +514,49 @@ describe("FLF-363 - ngân hàng phần chung FPT + IEEE 29148", () => {
       Verification: "slot:verification",
       Appendixes: "group:5"
     })
+  })
+
+  it("Design Constraints / Standards Compliance dưới chương Requirements của mẫu 29148 ⇒ phần nhỏ riêng; không có mục khác nhận 4.2.4 / 5.4", () => {
+    const rows: [number, string][] = [
+      [1, "Introduction"], [2, "Document Purpose"], [2, "References"],
+      [1, "Product Overview"], [2, "Product Functions"], [2, "User Characteristics"],
+      [1, "Requirements"], [2, "External Interfaces"], [2, "Functional"], [3, "Course enrollment"],
+      [2, "Quality of Service"], [3, "Performance"],
+      [2, "Design Constraints"], [2, "Standards Compliance"],
+      [1, "Verification"], [1, "Appendixes"]
+    ]
+    expect(detectTemplateFamily(outline(rows))).toBe("ieee29148")
+    expect(sections(rows)).toMatchObject({
+      "Design Constraints": "slot:constraints",
+      "Standards Compliance": "slot:standards",
+      Performance: "fixed:4.2.3",
+      Verification: "slot:verification"
+    })
+  })
+
+  it("mục 4.2.4 đã có Product Constraints ⇒ Design Constraints vẫn có ô ràng buộc riêng (dữ liệu khác nhau)", () => {
+    const rows: [number, string][] = [
+      [1, "Introduction"], [2, "Document Purpose"], [2, "References"],
+      [1, "Product Overview"], [2, "Product Functions"], [2, "Product Constraints"], [2, "User Characteristics"],
+      [1, "Requirements"], [2, "External Interfaces"], [2, "Functional"], [3, "Course enrollment"],
+      [2, "Quality of Service"], [3, "Performance"],
+      [2, "Design Constraints"], [2, "Standards Compliance"],
+      [1, "Verification"], [1, "Appendixes"]
+    ]
+    const map = sections(rows)
+    expect(map["Product Constraints"]).toBe("fixed:4.2.4")
+    expect(map["Design Constraints"]).toBe("slot:constraints")
+  })
+
+  it("tên FPT gốc không đổi đích: Compliance giữ fixed:5.4; Design and Implementation giữ fixed:5.4; Maintainability giữ fixed:4.2.4", () => {
+    const rows: [number, string][] = [
+      [1, "Introduction"], [2, "Document Purpose"], [2, "References"],
+      [1, "Product Overview"], [2, "Product Functions"], [2, "User Characteristics"],
+      [1, "Requirements"], [2, "External Interfaces"], [2, "Quality of Service"], [3, "Performance"], [2, "Compliance"],
+      [2, "Design and Implementation"], [3, "Maintainability"],
+      [1, "Verification"], [1, "Appendixes"]
+    ]
+    expect(sections(rows)).toMatchObject({ Compliance: "fixed:5.4", "Design and Implementation": "fixed:5.4", Maintainability: "fixed:4.2.4" })
   })
 
   it("file trộn FPT + IEEE ⇒ khớp từng heading theo cả ngân hàng, nhãn mixed", () => {

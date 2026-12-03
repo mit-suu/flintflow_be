@@ -21,8 +21,8 @@ const FIXTURE = load("spine-fixture-19-screens.json")
 
 describe("REFERENCE_FIELDS", () => {
   it("đủ 24 field của srs-spine.md §4.1, không trùng", () => {
-    expect(REFERENCE_FIELDS).toHaveLength(39)
-    expect(new Set(REFERENCE_FIELDS.map((f) => f.path)).size).toBe(39)
+    expect(REFERENCE_FIELDS).toHaveLength(40)
+    expect(new Set(REFERENCE_FIELDS.map((f) => f.path)).size).toBe(40)
   })
 
   it("mọi field đều được iterate trên fixture đầy đủ (trừ flags rỗng)", () => {
@@ -32,6 +32,7 @@ describe("REFERENCE_FIELDS", () => {
       if (p === "progress.screen_queue[]") continue // fixture ở S-9, queue rỗng
       if (p === "actors[].parent_id") continue // fixture không có generalization — test riêng bên dưới
       if (p.startsWith("functions[].component_interactions")) continue // FLF-418: fixture mức system — `component-interactions.test.ts`
+      if (p.startsWith("project.org_groups")) continue // 29148: fixture không có nhóm in — test riêng bên dưới
       expect(seen.has(p), p).toBe(true)
     }
   })
@@ -93,5 +94,16 @@ describe("sectionKeyExists", () => {
     expect(sectionKeyExists(index, "custom:CS99")).toBe(false)
     expect(sectionKeyWellFormed("custom:CS99")).toBe(true)
     expect(sectionKeyWellFormed("custom:")).toBe(false)
+  })
+})
+
+describe("project.org_groups[].function_ids (29148 §9.6)", () => {
+  const withGroups = (ids: string[]) => ({ ...FIXTURE, project: { ...FIXTURE.project, req_organization: "mode" as const, org_groups: [{ key: "G1", label: "Online", function_ids: ids }] } })
+
+  it("id trỏ function có thật thì được duyệt; trỏ function không có thì là khoá chết", () => {
+    const real = FIXTURE.functions[0].id
+    expect([...iterateReferences(withGroups([real]))].map((h) => h.refPath)).toContain(`project.org_groups[key=G1].function_ids[=${real}]`)
+    expect(findDeadReferences(withGroups([real]))).toEqual([])
+    expect(findDeadReferences(withGroups([real, "FN-NOPE"])).map((h) => h.refPath)).toEqual(["project.org_groups[key=G1].function_ids[=FN-NOPE]"])
   })
 })

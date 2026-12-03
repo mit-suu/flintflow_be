@@ -74,7 +74,8 @@ export const CASCADE_POLICY: Readonly<Record<string, CascadePolicy>> = Object.fr
   "use_cases[].activity_flows[].to": "remove_owner",
   "deployment_nodes[].parent_id": "null",
   "deployment_links[].from": "remove_owner",
-  "deployment_links[].to": "remove_owner"
+  "deployment_links[].to": "remove_owner",
+  "project.org_groups[].function_ids[]": "pull"
 })
 
 // ─── removed ids ─────────────────────────────────────────────────

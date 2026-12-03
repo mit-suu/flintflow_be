@@ -18,7 +18,7 @@ import { MAPPING_CONFIDENCE_THRESHOLD, UNMAPPED_SECTION, type HeadingDetector, t
 import type { ParsedBlock } from "./parse.service.js"
 import { PROVISIONAL_SECTION, isContentSection, provisionalFeatureId, provisionalFunctionId } from "./section-catalog.js"
 import { TABLE_ENTITIES, matchTable } from "./table-header-dictionary.js"
-import { SLOT_SUGGESTION_CONFIDENCE, bindFixedTemplateHeadings, isContentSlot, slotParents, suggestSlot } from "./content-slots.js"
+import { OWN_DATA_SLOTS, SLOT_SUGGESTION_CONFIDENCE, bindFixedTemplateHeadings, isContentSlot, slotParents, suggestSlot } from "./content-slots.js"
 import {
   guidanceVerdict,
   isCertainGuidance,
@@ -345,7 +345,11 @@ const matchBankHeadings = (headings: MatchHeading[], guidance: ReadonlyMap<strin
   const slotOf = new Map<number, string>()
   for (const [h, hit] of [...assigned.entries()].sort((a, b) => a[0] - b[0])) {
     const slot = hit.part.slot
-    if (!slot || takenBy.has(slot) || slotParents(slot).some((p) => takenBy.has(p))) continue
+    if (!slot || takenBy.has(slot)) continue
+    // Ràng buộc thiết kế: heading ghi đúng tên (29148 / bản Việt) luôn có ô riêng, kể cả khi heading khác (Limitations, Security,
+    // Maintainability) đã nhận 4.2.4 — hai bên không chung dữ liệu (4.2.4 in nfrs + limitations, ô này in constraints[]).
+    const ownsSlot = OWN_DATA_SLOTS.has(slot) && hit.score >= STRONG_TITLE
+    if (!ownsSlot && slotParents(slot).some((p) => takenBy.has(p))) continue
     slotOf.set(h, slot)
     takenBy.add(slot)
   }

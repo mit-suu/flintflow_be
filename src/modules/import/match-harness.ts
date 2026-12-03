@@ -12,9 +12,9 @@ import { parseDocument } from "./parse.service.js"
 import { autoConfirmMapping, matchProfile } from "./profile-match.service.js"
 import type { HeadingMapEntry } from "./template-profile.model.js"
 import { splitHeadingNumber } from "./text-similarity.js"
-import { HARNESS_OUTLINE, HARNESS_VARIANTS, NEGATIVE_VARIANTS, buildNegative, buildVariant, type OutlineEntry } from "./testing/match-variants.js"
+import { HARNESS_OUTLINE, HARNESS_VARIANTS, IEEE_HARNESS_OUTLINE, NEGATIVE_VARIANTS, buildNegative, buildVariant, type OutlineEntry } from "./testing/match-variants.js"
 
-export { HARNESS_OUTLINE, HARNESS_VARIANTS, NEGATIVE_VARIANTS, buildNegative, buildVariant }
+export { HARNESS_OUTLINE, HARNESS_VARIANTS, IEEE_HARNESS_OUTLINE, NEGATIVE_VARIANTS, buildNegative, buildVariant }
 
 const kindOf = (section: string): string => (section.startsWith("feature:@") ? "feature" : section.startsWith("function:@") ? "function" : section)
 

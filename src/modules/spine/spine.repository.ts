@@ -75,6 +75,7 @@ export const createEmptySpine = (init: SpineInit = {}): Spine => ({
   glossary: [],
   references: [],
   verifications: [],
+  constraints: [],
   deployment_nodes: [],
   deployment_links: [],
   addendum: [],
