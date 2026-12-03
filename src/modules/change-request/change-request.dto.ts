@@ -217,7 +217,8 @@ export const changeGroupDtoSchema = z.object({
  */
 export const createChangeRequestSchema = z.strictObject({
   title: text(200),
-  description: text(5000),
+  /** FLF-519: CR tạo từ cờ (`flag_ids`) được để trống — mô tả lấy từ nội dung cờ; không có cờ thì bắt buộc như cũ. */
+  description: z.string().trim().max(5000).default(""),
   source: crSourceSchema.extend({ kind: z.enum(NEW_CR_SOURCE_KINDS) }),
   requester: text(200),
   preview_id: z.string().trim().min(1).max(100).optional(),
@@ -227,7 +228,7 @@ export const createChangeRequestSchema = z.strictObject({
   materials: z.array(z.strictObject({ name: text(200), text: text(CR_MATERIAL_MAX_CHARS * 2) })).max(5).optional(),
   /** FLF-445: nhóm cờ CR này sửa (cờ mở, cùng project). Phần tử / mục của các cờ thành đích C-3. */
   flag_ids: z.array(z.string().trim().min(1).max(100)).min(1).max(CR_MAX_FLAG_IDS).optional()
-})
+}).refine((b) => b.description.length > 0 || (b.flag_ids?.length ?? 0) > 0, { path: ["description"], message: "Too small: expected string to have >=1 characters" })
 
 /** `GET /projects/:id/change-requests?status=` */
 export const listChangeRequestsQuerySchema = z.object({ status: crStatusSchema.optional() })

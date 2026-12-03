@@ -320,7 +320,8 @@ export const createCr = async (projectId: string, userId: string, body: CreateCr
     projectId,
     cr_id: formatCrId(counter.seq),
     title: body.title,
-    description: body.description,
+    // FLF-519: CR từ cờ để trống mô tả ⇒ lấy nội dung cờ (chữ người dùng gõ, nếu có, đứng trước)
+    description: body.description || fromFlags?.description || body.title,
     source: body.source,
     requester: body.requester,
     seed: internal.seed ?? mergeSeeds(body.preview_id ? seedFromPreview(projectId, userId, body.preview_id) : null, fromFlags?.seed ?? null),

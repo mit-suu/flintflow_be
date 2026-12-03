@@ -524,10 +524,17 @@ export const crClarifySchema = z
     suggestions: z.array(z.array(z.string().min(1)).max(4)).max(5).default([]),
     /**
      * FLF-367: CR mâu thuẫn với nội dung đang có (Spine mọi section, đoạn văn giữ nguyên) ⇒ câu hỏi trích cả hai phía +
-     * lựa chọn (đổi theo CR và sửa chỗ cũ / giữ như cũ). Không tính vào `ambiguous`, không bị giới hạn số vòng.
+     * lựa chọn (đổi theo CR và sửa chỗ cũ / giữ như cũ). Không tính vào `ambiguous`. FLF-519: `refs` = mã phần tử hai bên
+     * (khoá quyết định, chống hỏi lại khi diễn đạt khác); output cũ không có / sai hình ⇒ bỏ (code dùng mã trong câu).
      */
     contradictions: z
-      .array(z.object({ question: z.string().trim().min(1), suggestions: z.array(z.string().min(1)).max(4).default([]) }))
+      .array(
+        z.object({
+          question: z.string().trim().min(1),
+          suggestions: z.array(z.string().min(1)).max(4).default([]),
+          refs: z.array(z.string().trim().min(1)).max(10).optional().catch(undefined)
+        })
+      )
       .max(5)
       .default([]),
     /**
