@@ -132,7 +132,9 @@ export const headingMapEntrySchema = z.object({
   guidance_by: z.enum(["brackets", "brackets+format"]).optional(),
   guidance_blocks: z.array(z.string()).optional(),
   /** FLF-362: nhãn số Word tự đánh của heading ("2.1", "II.") — không nằm trong `heading_text`; hiển thị = nhãn + tiêu đề. */
-  number_label: z.string().optional()
+  number_label: z.string().optional(),
+  /** Gợi ý mục thay thế của heading đang đoán (`auto_confirmed`), điểm giảm dần, tối đa 3 - "Suggestions" của Move to… ở màn đọc khung. */
+  alternatives: z.array(z.object({ section_id: z.string().min(1), score: z.number(), matched_title: z.string() })).max(3).optional()
 })
 
 /** Nhãn họ mẫu của tài liệu upload (FLF-363: `fpt` · `ieee29148` · `mixed`, tính sau khi khớp — chỉ để báo cáo). */
@@ -375,9 +377,15 @@ export const structurePreviewSchema = z.object({
       block_id: z.string().optional(),
       uncertain: z.boolean().optional(),
       matched_title: z.string().optional(),
-      scope_label: z.enum(["out_of_scope", "in_scope"]).optional()
+      scope_label: z.enum(["out_of_scope", "in_scope"]).optional(),
+      /** Mục chuẩn file không có (không `block_id`): heading của file mà mục đứng ngay sau; `null` = đầu tài liệu. */
+      after_block_id: z.string().nullable().optional()
     })
   ),
+  /** Heading của file theo thứ tự (cây "Your document"); bản sơ bộ cũ không có. */
+  headings: z
+    .array(z.object({ block_id: z.string(), title: z.string(), level: z.number().int().min(1).max(9), number_label: z.string().optional(), section_id: z.string() }))
+    .optional(),
   resolved_mode: z.union([z.literal(1), z.literal(3), z.literal(4)]),
   intent: z.enum(["fixed", "free"]),
   computed_at: isoDateTime
