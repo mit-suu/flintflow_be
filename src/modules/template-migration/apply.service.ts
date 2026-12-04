@@ -194,6 +194,8 @@ const planInput = (doc: ITemplateMigration, spine?: Pick<Spine, "functions" | "u
   groups: doc.groups,
   decisions: decisions ?? doc.decisions.map((d) => ({ id: d.id, choice: d.choice })),
   targetIsSnapshot: doc.direction === "reverse" && !!doc.reverse_of,
+  direction: doc.direction,
+  needsTranslation: doc.needs_translation,
   ...(doc.analysis?.target_numbering ? { numbering: doc.analysis.target_numbering } : {})
 })
 
