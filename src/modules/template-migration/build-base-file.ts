@@ -280,7 +280,11 @@ interface CustomPlan {
 const TABLE_CONFLICTS = new Set(["table_columns", "record_of_changes"])
 
 /** Phần của đầu vào đủ để lập kế hoạch đặt mục (không cần file). */
-export type PlanInput = Pick<BuildBaseFileInput, "targetHeadings" | "oldHeadings" | "pairing" | "groups" | "decisions" | "targetIsSnapshot" | "hasSpineElements" | "numbering">
+export type PlanInput = Pick<BuildBaseFileInput, "targetHeadings" | "oldHeadings" | "pairing" | "groups" | "decisions" | "targetIsSnapshot" | "hasSpineElements" | "numbering" | "needsTranslation"> &
+  Partial<Pick<BuildBaseFileInput, "direction">>
+
+/** Đổi xuôi sang mẫu khác ngôn ngữ: mọi mục dựng từ Spine (chữ đã dịch), không chép khối file cũ. */
+const allFromSpine = (input: PlanInput): boolean => input.direction !== "reverse" && !!input.needsTranslation
 
 const relatedIds = (a: string, b: string): boolean => a === b || overlapsOf(a).includes(b) || overlapsOf(b).includes(a)
 
@@ -380,9 +384,13 @@ const planOf = (input: PlanInput): { byNew: Map<string, Placement[]>; customs: C
   // heading nhóm ⇒ mỗi phần giữ heading cũ ở cấp đích + 1, cuối cây con. Mục chữ tự do luôn giữ heading của nó.
   const partsOf = new Map<string, number>()
   for (const m of moves) partsOf.set(m.newKey, (partsOf.get(m.newKey) ?? 0) + 1)
+  const spineOnly = allFromSpine(input)
   for (const m of moves) {
     const target = targetByKey.get(m.newKey)!
-    if (filled.has(m.newKey) && relatedIds(oldSection.get(m.oldKey) ?? "", target.section_id)) {
+    const movedId = oldSection.get(m.oldKey) ?? ""
+    // FLF-526: dựng từ Spine mà mục đích mang đúng id của phần chuyển vào ("High-Level Business Rules" `fixed:1` ⇒ "2.1 Góc nhìn sản phẩm"
+    // `fixed:1`): dữ liệu in một lần dưới mục đích (writer lấy lần đầu của id) ⇒ heading cũ chèn thêm luôn trống, không tạo
+    if ((filled.has(m.newKey) && relatedIds(movedId, target.section_id)) || (spineOnly && movedId !== UNMAPPED_SECTION && movedId === target.section_id)) {
       add(m.newKey, { oldKey: m.oldKey, tableAction: "none", notes: [...m.notes, "Dữ liệu đã in từ Spine ở mục đích: không chép lần hai"], moved: true, skip: true })
       continue
     }
