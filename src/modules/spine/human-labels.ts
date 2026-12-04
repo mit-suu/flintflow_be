@@ -368,6 +368,7 @@ export const RULE_LABELS: Readonly<Record<string, string>> = {
   orphan_entity: "Thực thể tách khỏi ERD",
   verification_orphan: "Kiểm chứng trỏ yêu cầu không có",
   orphan_entity_at_baseline: "ERD chưa liên kết thành một khối",
+  usecase_actor_no_permission: "Tác nhân của use case không có quyền trên màn",
   unresolved_many_to_many: "Quan hệ nhiều–nhiều chưa tách thực thể trung gian",
   template_section_absent: "Mẫu bắt buộc không có mục này",
   template_section_empty: "Mục của mẫu chưa có nội dung",

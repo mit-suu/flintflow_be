@@ -56,6 +56,8 @@ export const RULES: readonly RuleDef[] = Object.freeze([
   rule("screen_pending_at_baseline", "red", false, true),
   rule("orphan_screen_at_baseline", "red", false, true),
   rule("orphan_entity_at_baseline", "red", false, true),
+  // Actor của use case không có quyền nào trên màn của chức năng mà use case dùng (ma trận quyền và use case nói ngược nhau)
+  rule("usecase_actor_no_permission", "red", false, true),
   // Tầng 3 theo luật (business-flow §2 bảng "Ai kiểm"): Code bắt chắc chắn nên đỏ, không waive
   rule("duplicate_name", "red", false),
   rule("vague_wording", "red", false),
@@ -947,6 +949,63 @@ const orphanScreenAtBaseline = (spine: Spine): FlagCandidate[] =>
         : `Màn hình "${screen.name}" không nằm trong luồng nào, chưa chốt bản được: ${why}`,
     remediation_step: cause === "no_actor" ? "S-4.3" : "S-4.2"
   }))
+
+/**
+ * Actor người của use case phải có ít nhất một quyền (`permissions[]`) trên màn của mỗi chức năng use case dùng, qua role gắn
+ * actor đó, actor con (thừa kế use case của cha) hoặc actor cha (role của cha áp cho con). Bỏ qua khi ma trận quyền còn trống
+ * (`array_empty` lo), chức năng không có màn, hay actor không có role nào (không có dữ liệu để kiểm). Một cờ mỗi
+ * (use case, actor, màn); `target_id` = use case.
+ */
+export const usecaseActorNoPermission = (spine: Spine): FlagCandidate[] => {
+  if (spine.permissions.length === 0) return []
+  const actorById = new Map(spine.actors.map((a) => [a.id, a]))
+  const related = (actorId: string): Set<string> => {
+    const out = new Set<string>([actorId])
+    // actor cha (đi lên), có chặn vòng
+    for (let cur = actorById.get(actorId)?.parent_id ?? null; cur && !out.has(cur); cur = actorById.get(cur)?.parent_id ?? null) out.add(cur)
+    // actor con (đi xuống)
+    const queue = [actorId]
+    while (queue.length > 0) {
+      const id = queue.shift()!
+      for (const a of spine.actors) if (a.parent_id === id && !out.has(a.id)) { out.add(a.id); queue.push(a.id) }
+    }
+    return out
+  }
+  const rolesOfActor = (actorIds: Set<string>) => new Set(spine.roles.filter((r) => r.actor_id && actorIds.has(r.actor_id)).map((r) => r.id))
+  const screenRoles = new Map<string, Set<string>>()
+  for (const p of spine.permissions) screenRoles.set(p.screen_id, (screenRoles.get(p.screen_id) ?? new Set()).add(p.role_id))
+  const fnById = new Map(spine.functions.map((f) => [f.id, f]))
+  const screenById = new Map(spine.screens.map((s) => [s.id, s]))
+
+  const out: FlagCandidate[] = []
+  const seen = new Set<string>()
+  for (const uc of spine.use_cases) {
+    for (const actorId of uc.actor_ids) {
+      const actor = actorById.get(actorId)
+      if (!actor || actor.kind !== "human") continue
+      const roles = rolesOfActor(related(actorId))
+      if (roles.size === 0) continue
+      for (const fnId of uc.function_ids) {
+        const screenId = fnById.get(fnId)?.screen_id
+        const screen = screenId ? screenById.get(screenId) : undefined
+        if (!screen) continue
+        const key = `${uc.id}|${actorId}|${screen.id}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        if ([...(screenRoles.get(screen.id) ?? [])].some((r) => roles.has(r))) continue
+        out.push({
+          level: "red",
+          rule_id: "usecase_actor_no_permission",
+          section_id: "fixed:3.1.3",
+          target_id: uc.id,
+          message: `Use case "${uc.name}" có tác nhân "${actor.name}", nhưng phân quyền không cho vai trò nào của "${actor.name}" dùng màn hình "${screen.name}" của use case này. Thêm quyền trên màn, hoặc bỏ tác nhân khỏi use case.`,
+          remediation_step: "S-4.3"
+        })
+      }
+    }
+  }
+  return out
+}
 
 // ─── yellow ──────────────────────────────────────────────────────
 
@@ -2289,7 +2348,7 @@ export const runDeterministicCheck = (
     ...requirementWording(spine, gate, options.ruleProfile?.sectionSegments),
     ...contentTypeMissing(spine, gate),
     ...useCaseRelations(spine),
-    ...(atBaseline ? [...unconfirmedAssumption(spine), ...sectionsAtBaseline(spine, changes), ...screenPendingAtBaseline(spine), ...orphanScreenAtBaseline(spine), ...orphanEntityAtBaseline(spine)] : []),
+    ...(atBaseline ? [...unconfirmedAssumption(spine), ...sectionsAtBaseline(spine, changes), ...screenPendingAtBaseline(spine), ...orphanScreenAtBaseline(spine), ...orphanEntityAtBaseline(spine), ...usecaseActorNoPermission(spine)] : []),
     ...screenPlaceholder(spine, atBaseline),
     ...derivedFromChangedAssumption(spine, changes),
     ...statementStale(spine, changes),

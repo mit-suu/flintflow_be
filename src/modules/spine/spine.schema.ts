@@ -538,6 +538,8 @@ export const flagSchema = z.strictObject({
   target_id: id.nullable().optional(),
   // FLF-449: tên lens của cờ AI `ai_review`; thiếu với mọi cờ khác
   lens: z.string().min(1).nullable().optional(),
+  // FLF-528: câu trích đã kiểm của cờ AI mâu thuẫn (cờ đỏ: hai phía) - nhận diện cờ giữa các lượt + biết một phía đã sửa
+  quotes: z.array(z.string().min(1)).max(2).nullable().optional(),
   message: z.string(),
   remediation_step: z.string().min(1),
   opened_at_version: z.number().int().min(1),
