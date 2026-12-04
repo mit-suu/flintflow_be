@@ -13,14 +13,11 @@
  */
 import { randomUUID } from "node:crypto"
 import mongoose from "mongoose"
-import { ChangeRequest } from "../change-request/change-request.model.js"
-import type { CrStatus } from "../change-request/change-request.state.js"
 import { revertTemplateMigrationChanges, writeTemplateMigrationOps } from "../change-request/write.service.js"
 import { docFileStore } from "../doc-version/doc-file.store.js"
 import { latestDocVersion } from "../doc-version/doc-version.service.js"
 import { systemChangeActor } from "../doc-version/doc-version.constants.js"
 import { recordSystemChange } from "../doc-version/system-change.service.js"
-import { ChangeLocation } from "../change-request/change-location.model.js"
 import { stripRecord } from "../import/check.service.js"
 import { carriedMissingSections, mode1RuleProfileFor, type CarryProfile } from "../import/mode1-guard.js"
 import { analyzeTemplateFile, findVersion, createProjectVersion, discardProjectVersion, toColumns, type TemplateActor } from "../import/org-template-versions.service.js"
@@ -41,9 +38,10 @@ import type { TranslationUnit } from "../translation/translation-units.js"
 import type { TranslateDocumentExecutor } from "../translation/translation-run.service.js"
 import { toUserLocale } from "../../shared/i18n/locale.js"
 import { ApiError } from "../../shared/utils/api-error.js"
-import { addCustomOps, affectedSectionIds, customIdAllocator, migrationTxn, ownerKeysOf, selectReverseChanges, violationTarget, withSnapshotContinuations } from "./apply-plan.js"
+import { addCustomOps, customIdAllocator, migrationTxn, ownerKeysOf, selectReverseChanges, violationTarget, withSnapshotContinuations } from "./apply-plan.js"
 import { BuildBaseFileError, buildBaseFile, planLayout, sourceOf, type PlannedLayout } from "./build-base-file.js"
 import { DROP_FROM_PRINT, missingAfterMoves, readChoice } from "./classify.js"
+import { openCrConflicts, openCrError } from "./open-cr-conflicts.js"
 import { composeProfile } from "./compose-profile.js"
 import { editedSections, sectionKeyResolver } from "./edited-since.js"
 import {
@@ -135,8 +133,6 @@ const bounceToDecisions = async (ctx: MigrationContext, doc: ITemplateMigration,
   throw stale(reason)
 }
 
-const OPEN_CR_EXCLUDED: CrStatus[] = ["written", "released", "rejected", "cancelled"]
-
 const recheck = async (ctx: MigrationContext, doc: ITemplateMigration): Promise<void> => {
   const spine = await loadReadySpine(ctx.projectId)
   const [project, profile, head] = await Promise.all([getProjectById(ctx.projectId, ctx.orgId), loadProfile(ctx.projectId), spineRepository.versionHead(ctx.projectId)])
@@ -147,15 +143,9 @@ const recheck = async (ctx: MigrationContext, doc: ITemplateMigration): Promise<
   }
   if (doc.direction === "reverse" && (head?.content_seq ?? 0) !== doc.base_content_seq) await bounceToDecisions(ctx, doc, "Tài liệu có thay đổi mới kể từ lúc chuẩn bị.")
 
-  // CR đang mở mà vị trí của nó nằm ở mục sắp bị xoá / chuyển đi ⇒ áp dụng xong CR mất đích
-  const affected = affectedSectionIds(doc, doc.from.headings, doc.groups.structure_only_dropped)
-  if (affected.size) {
-    const open = await ChangeRequest.find({ projectId: ctx.projectId, status: { $nin: OPEN_CR_EXCLUDED } }, { cr_id: 1 }).lean()
-    if (open.length) {
-      const hit = await ChangeLocation.exists({ projectId: ctx.projectId, cr_id: { $in: open.map((c) => c.cr_id) }, section_id: { $in: [...affected] } })
-      if (hit) await bounceToDecisions(ctx, doc, "Có change request đang mở chạm vào mục sắp bị xoá hoặc chuyển.")
-    }
-  }
+  // CR đang mở mà vị trí của nó nằm ở mục sắp bị xoá / chuyển đi ⇒ áp dụng xong CR mất đích. Dữ liệu ghim vẫn đúng ⇒ giữ `ready` (FLF-527)
+  const conflicts = await openCrConflicts(ctx.projectId, doc)
+  if (conflicts.length) throw openCrError(conflicts)
 }
 
 // ─── kế hoạch ghi Spine ──────────────────────────────────────────
