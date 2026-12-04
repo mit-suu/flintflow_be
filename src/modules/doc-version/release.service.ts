@@ -19,6 +19,7 @@ import { snapshotBaseline } from "../pipeline/s9/baseline.service.js"
 import { ChangeRequest } from "../change-request/change-request.model.js"
 import { Project } from "../project/project.model.js"
 import * as flagsService from "../spine/flags.service.js"
+import { blockingFlags } from "../spine/flag-blocking.js"
 import * as spineRepository from "../spine/spine.repository.js"
 import type { Baseline as BaselineEntry } from "../spine/spine.types.js"
 import { docFileStore } from "./doc-file.store.js"
@@ -30,6 +31,7 @@ import { buildReleaseTracked } from "./release-tracked.js"
 import { assertPackageUnchangedSinceSubmit } from "./review-package.service.js"
 import { proposeTemplateFromBaseline } from "../import/template-skeleton.service.js"
 import { resolveRecordLanguage, summarizeRecordRows } from "./record-summary.service.js"
+import { assertSuspectedAcknowledged, consumeAcknowledgements } from "../spine/flag-acknowledgement.service.js"
 
 export interface ReleaseResult {
   version: IDocVersion
@@ -53,8 +55,11 @@ export const release = async (projectId: string, userId: string, baseVersion: nu
   await assertPackageUnchangedSinceSubmit(projectId, before.baseline_submission)
   // 6.1 "cờ đỏ = 0" gồm cả luật S-9 (giả định chưa xác nhận) — như ký baseline của mode 2
   const checked = await flagsService.recompute(projectId, { by: userId, ruleProfile: await mode1RuleProfileFor(projectId), atBaseline: true })
-  const red = checked.flags.filter((f) => f.level === "red" && f.resolved_at === null)
+  const red = blockingFlags(checked.flags)
   if (red.length) throw new Mode1Error("RELEASE_RED_FLAGS_OPEN", `Còn ${red.length} cờ đỏ - xử lý qua change request rồi release`, { flags: red })
+  // Nghi sai nghiệp vụ: Lead xác nhận từng cờ trước khi phát hành gói (business-flow §2)
+  const afterCheck = await spineRepository.get(projectId)
+  const acknowledged = afterCheck ? await assertSuspectedAcknowledged(projectId, stripRecord(afterCheck)) : []
 
   // FLF-466: số major kế tiếp cấp nguyên tử (cùng khoá với CR / thay đổi hệ thống) — không ra `2.0` hai lần, không ra `1.4` sau `2.0`
   const { version, baseline, crIds, fileRef, spineVersion } = await withVersionSlot(projectId, "major", async ({ latest, next }) => {
@@ -132,6 +137,7 @@ export const release = async (projectId: string, userId: string, baseVersion: nu
     return { version, baseline, crIds, fileRef, spineVersion }
   })
   // FLF-466 (BF §4): CR nằm trong bản phát hành ⇒ "đã phát hành" (không đặt ở settleAfterRelease: Lead tự phát hành thì hàm đó thoát sớm)
+  if (acknowledged.length > 0) await consumeAcknowledgements(projectId, version.version)
   if (crIds.length) await ChangeRequest.updateMany({ projectId, cr_id: { $in: crIds }, status: { $ne: "released" } }, { $set: { status: "released" } })
   // FLF-395 (D12): khung đổi ở lần phát hành này ⇒ bản mới của mẫu khung tự lưu (lỗi không chặn phát hành)
   await proposeTemplateFromBaseline(projectId, userId, fileRef)

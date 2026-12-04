@@ -35,6 +35,7 @@ import { stripRecord } from "../import/check.service.js"
 import { captureTemplateSourceBinding } from "./template-source-binding.js"
 import { estimateRecordSummaryCredits, resolveRecordLanguage } from "./record-summary.service.js"
 import { userIdentities, type UserIdentity } from "../user/user-identity.js"
+import { blockingFlags } from "../spine/flag-blocking.js"
 
 export interface PackageActor {
   projectId: string
@@ -130,7 +131,7 @@ export const getPackage = async (projectId: string): Promise<ReviewPackageDto> =
   const crs = crIds.length ? await ChangeRequest.find({ projectId, cr_id: { $in: crIds } }).lean<IChangeRequest[]>() : []
   const byId = new Map(crs.map((c) => [c.cr_id, c]))
   const submission = record.baseline_submission ?? null
-  const redOpen = record.flags.filter((f) => f.level === "red" && f.resolved_at === null).length
+  const redOpen = blockingFlags(record.flags).length
   const status: ReviewPackageDto["status"] = submission?.status === "pending" ? "pending" : submission?.status === "rejected" ? "changes_requested" : "drafting"
   const rounds = await previousRounds(projectId, submission)
   const people = await userIdentities([...crs.map((c) => String(c.created_by)), ...systemChanges.map((s) => s.created_by)])
@@ -213,7 +214,7 @@ export const submitPackage = async (actor: PackageActor, baseVersion: number): P
 
   // BR-04: cờ đỏ = 0 — quét lại đúng như lúc release để Lead chắc chắn duyệt được
   const checked = await flagsService.recompute(actor.projectId, { by: actor.userId, ruleProfile: await mode1RuleProfileFor(actor.projectId), atBaseline: true })
-  const red: Flag[] = checked.flags.filter((f) => f.level === "red" && f.resolved_at === null)
+  const red: Flag[] = blockingFlags(checked.flags)
   if (red.length) throw new Mode1Error("RELEASE_RED_FLAGS_OPEN", `Còn ${red.length} cờ đỏ - xử lý qua change request rồi gửi duyệt`, { flags: red })
 
   const submission: BaselineSubmission = {

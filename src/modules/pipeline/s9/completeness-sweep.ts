@@ -23,6 +23,7 @@ import { computeSectionStates, readiness, type Readiness } from "../../spine/sec
 import { stepsOf } from "../../spine/section-registry.js"
 import type { Assumption, Spine, SpineRecord } from "../../spine/spine.types.js"
 import { ApiError } from "../../../shared/utils/api-error.js"
+import { isBlockingFlag } from "../../spine/flag-blocking.js"
 
 /** Section glossary — suy dẫn, do S-8.1 sở hữu. */
 export const GLOSSARY_SECTION = "fixed:5.5"
@@ -78,7 +79,7 @@ export const completenessSweep = async (projectId: string, userId: string): Prom
 
   return {
     checked_at_version: checked.checked_at_version,
-    red_open: open.filter((f) => f.level === "red" && !f.waived_by_user).length,
+    red_open: open.filter(isBlockingFlag).length,
     yellow_open: open.filter((f) => f.level === "yellow" && !f.waived_by_user).length,
     waived: open.filter((f) => f.waived_by_user).length,
     opened: checked.opened,

@@ -68,7 +68,8 @@ describe("hồ sơ luật mode 1", () => {
       else expect(hit?.level, r.rule_id).toBe(r.level)
     }
     // giữ đỏ: dead_reference, render_error, diagram_stale, unconfirmed_assumption, duplicate_name, vague_wording, nfr_missing_number
-    // (luật chất lượng chạy cả chế độ 1), original_text_mentions_changed, template_section_empty (gồm mục thiếu sau đổi mẫu, chỉ sinh khi hồ sơ mang mẫu)
+    // (luật chất lượng chạy cả chế độ 1), original_text_mentions_changed, template_section_empty (gồm mục thiếu sau đổi mẫu, chỉ sinh khi hồ sơ mang mẫu),
+    // usecase_actor_no_permission (FLF-528: chế độ 1 giữ luật chất lượng)
     expect(out.filter((c) => c.level === "red").map((c) => c.rule_id).sort()).toEqual([
       "dead_reference",
       "diagram_stale",
@@ -78,6 +79,7 @@ describe("hồ sơ luật mode 1", () => {
       "render_error",
       "template_section_empty",
       "unconfirmed_assumption",
+      "usecase_actor_no_permission",
       "vague_wording"
     ])
   })

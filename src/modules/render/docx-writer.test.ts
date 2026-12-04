@@ -158,7 +158,7 @@ describe("writeDocx - biến thể", () => {
     expect(headerXml(docx)).not.toContain("v:textpath")
     expect(documentXml).not.toContain("WORKING DRAFT")
     expect(documentXml).not.toContain("NFR-P02 has no numeric threshold")
-    expect(documentXml).toContain("Waived Flags")
+    expect(documentXml).toContain("Conflicts and Flags Kept or Acknowledged")
   })
 
   it("ảnh rộng hơn trang được thu nhỏ theo chiều rộng, giữ tỉ lệ", async () => {

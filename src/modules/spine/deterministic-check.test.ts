@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { describe, it, expect } from "vitest"
 import { spineSchema } from "./spine.schema.js"
 import type { Change, Spine, StepStatus } from "./spine.types.js"
-import { NON_WAIVABLE_RULES, RULES, checkTableStructure, checkUseCaseName, isAccountAccessUseCase, runDeterministicCheck, useCaseNameIssues, type FlagCandidate, type RuleProfile } from "./deterministic-check.js"
+import { NON_WAIVABLE_RULES, RULES, checkTableStructure, checkUseCaseName, isAccountAccessUseCase, runDeterministicCheck, useCaseNameIssues, usecaseActorNoPermission, type FlagCandidate, type RuleProfile } from "./deterministic-check.js"
 import { buildIdIndex, sectionKeyExists } from "./reference-fields.js"
 import { segmentHash } from "./segment-hash.js"
 import { renderedDiagramHash } from "./source-hash.js"
@@ -30,8 +30,9 @@ const withSystemNameStep = (s: Spine, status: StepStatus): void => {
 }
 
 describe("RULES", () => {
-  it("16 luật đỏ + 38 luật vàng (luật câu chữ 29148: loophole, absolute_claim, tbd_left, must_not_shall, compound_requirement, statement_stale; tầng 3 theo luật: duplicate_name, vague_wording, source_missing; tầng 2: content_type_missing; mục mẫu chuẩn thiếu: standard_section_missing; theo flow 18/11: template_section_empty và original_text_mentions_changed đỏ, section_stale_at_baseline và section_awaiting_reaccept vàng; FLF-428: screen_no_actor; FLF-418: sequence_component_missing; FLF-278: template_section_absent / _empty; FLF-365: verification_orphan; FLF-366: original_text_mentions_changed; FLF-370: actor_generalization_missing; FLF-483: actor_no_usecase); mọi luật đỏ không waive được (FLF-329)", () => {
-    expect(RULES.filter((r) => r.level === "red")).toHaveLength(16)
+  it("17 luật đỏ + 38 luật vàng (luật câu chữ 29148: loophole, absolute_claim, tbd_left, must_not_shall, compound_requirement, statement_stale; tầng 3 theo luật: duplicate_name, vague_wording, source_missing; tầng 2: content_type_missing; mục mẫu chuẩn thiếu: standard_section_missing; theo flow 18/11: template_section_empty và original_text_mentions_changed đỏ, section_stale_at_baseline và section_awaiting_reaccept vàng; FLF-428: screen_no_actor; FLF-418: sequence_component_missing; FLF-278: template_section_absent / _empty; FLF-365: verification_orphan; FLF-366: original_text_mentions_changed; FLF-370: actor_generalization_missing; FLF-483: actor_no_usecase); mọi luật đỏ không waive được (FLF-329)", () => {
+    // FLF-528: usecase_actor_no_permission (actor use case không có quyền trên màn, chỉ lúc ký bản)
+    expect(RULES.filter((r) => r.level === "red")).toHaveLength(17)
     // FLF-177: thêm screen_placeholder (BUG-03), function_without_uc (BUG-12),
     // derived_from_changed_assumption (BUG-14); mode 1 §4.13: original_diagram_stale;
     // FLF-225: orphan_entity, unresolved_many_to_many (ERD); actor_generalization_invalid, actor_generalization_children_unlisted; screen_actor_ambiguous đã bỏ cùng làn của luồng màn;
@@ -1588,5 +1589,76 @@ describe("luật câu chữ 29148 §5.2.7 (đều vàng, waive được)", () =>
     const flags = onDescription("loophole", "Export as appropriate.")
     expect(flags[0].message).not.toMatch(/FPT|—/)
     expect(flags[0].message).not.toContain(fnId)
+  })
+})
+
+describe("usecase_actor_no_permission (đỏ, chỉ lúc ký bản)", () => {
+  const base = (): Spine => {
+    const s = createEmptySpine({ name: "P" })
+    s.actors = [
+      { id: "A01", name: "User", kind: "human", description: "d", parent_id: null },
+      { id: "A02", name: "Academic Staff", kind: "human", description: "d", parent_id: "A01" },
+      { id: "A03", name: "System Administrator", kind: "human", description: "d", parent_id: null },
+      { id: "A04", name: "Payment Gateway", kind: "system", description: "d" }
+    ] as never
+    s.roles = [
+      { id: "R01", name: "Staff", actor_id: "A02" },
+      { id: "R02", name: "Admin", actor_id: "A03" }
+    ] as never
+    s.screens = [{ id: "S01", name: "Curriculum Management", feature_id: "F1", description: "d", tabs: [] }] as never
+    s.functions = [{ id: "FN013", screen_id: "S01", feature_id: "F1", name: "Manage Curriculum" }, { id: "FN020", screen_id: null, feature_id: "F1", name: "Nightly Sync" }] as never
+    s.permissions = [{ screen_id: "S01", role_id: "R02", action: "view" }] as never
+    s.use_cases = [{ id: "UC55", name: "Update curriculum", actor_ids: ["A02"], function_ids: ["FN013"], description: "d" }] as never
+    return s
+  }
+  const ids = (s: Spine) => usecaseActorNoPermission(s).map((c) => `${c.target_id}`)
+
+  it("actor không có quyền trên màn của chức năng ⇒ một cờ đỏ, nêu tên actor và màn, không mã nội bộ", () => {
+    const out = usecaseActorNoPermission(base())
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ level: "red", rule_id: "usecase_actor_no_permission", target_id: "UC55" })
+    expect(out[0]!.message).toContain("Academic Staff")
+    expect(out[0]!.message).toContain("Curriculum Management")
+    expect(out[0]!.message).not.toMatch(/UC55|FN013|S01|\u2014/)
+  })
+
+  it("có quyền (trực tiếp, qua actor con, qua actor cha) ⇒ không cờ", () => {
+    const direct = base()
+    direct.permissions.push({ screen_id: "S01", role_id: "R01", action: "update" } as never)
+    expect(ids(direct)).toEqual([])
+    const viaChild = base()
+    viaChild.use_cases[0]!.actor_ids = ["A01"]
+    viaChild.permissions.push({ screen_id: "S01", role_id: "R01", action: "view" } as never)
+    expect(ids(viaChild)).toEqual([])
+    const viaParent = base()
+    viaParent.roles.push({ id: "R03", name: "Member", actor_id: "A01" } as never)
+    viaParent.permissions.push({ screen_id: "S01", role_id: "R03", action: "view" } as never)
+    expect(ids(viaParent)).toEqual([])
+  })
+
+  it("bỏ qua: ma trận quyền trống, actor system, actor không có role, chức năng không màn", () => {
+    const empty = base()
+    empty.permissions = []
+    expect(ids(empty)).toEqual([])
+    const system = base()
+    system.use_cases[0]!.actor_ids = ["A04"]
+    expect(ids(system)).toEqual([])
+    const noRole = base()
+    noRole.roles = noRole.roles.filter((r) => r.actor_id !== "A02")
+    expect(ids(noRole)).toEqual([])
+    const noScreen = base()
+    noScreen.use_cases[0]!.function_ids = ["FN020"]
+    expect(ids(noScreen)).toEqual([])
+  })
+
+  it("chỉ chạy lúc ký bản; fixture 19 màn không phát sinh cờ", () => {
+    const s = structuredClone(FIXTURE)
+    const fn = s.functions.find((f) => f.screen_id)!
+    const role = s.roles[0]!
+    s.permissions = s.permissions.filter((p) => p.screen_id !== fn.screen_id || p.role_id !== role.id)
+    s.use_cases.push({ ...s.use_cases[0]!, id: "UC99", name: "Probe use case", actor_ids: [role.actor_id!], function_ids: [fn.id], includes: [], extends: [] } as never)
+    expect(runDeterministicCheck(s).some((c) => c.rule_id === "usecase_actor_no_permission")).toBe(false)
+    expect(runDeterministicCheck(s, [], { atBaseline: true }).some((c) => c.rule_id === "usecase_actor_no_permission")).toBe(true)
+    expect(usecaseActorNoPermission(structuredClone(FIXTURE))).toEqual([])
   })
 })
