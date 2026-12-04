@@ -60,6 +60,7 @@ import { recordColumnOfHeader } from "../import/legacy-record.js"
 import { numberingOfHeadings, type HeadingNumbering } from "./numbering.js"
 import { buildOutline, type OutlineEntry } from "./outline.js"
 import { alignTargetHeadings } from "./build-base-file.js"
+import { introducedByMigration, settleReverseGroups, withIntroducedUnpaired } from "./reverse-introduced.js"
 import { loadStandardTemplate, STANDARD_TEMPLATE_NAME } from "./standard-template.js"
 import { brokenLinks, revertability, type BrokenLink, type RevertBlockReason } from "./precheck.js"
 import { editedSince, sectionKeyResolver, type EditedSection } from "./edited-since.js"
@@ -410,16 +411,21 @@ const prepare = async (projectId: string, spine: Spine, profile: ITemplateProfil
   const { to, buffer, version } = await snapshotTarget(previous, target, targetBuffer, targetVersion)
   const [oldTables, newSide, headingStyles] = await Promise.all([oldTablesOf(projectId, profile), newTablesOf(buffer, version), headingStylesOfDocx(buffer)])
   const neu = newSide.levels ? to.headings.map((h, i) => ({ ...h, level: newSide.levels![i] })) : to.headings
-  const pairing = pairSections(from.headings, neu, elementOptions(spine))
+  let pairing = pairSections(from.headings, neu, elementOptions(spine))
   let edited: EditedSection[] | null = null
+  let introduced = new Set<string>()
   const warnings = newSide.warning ? [newSide.warning] : []
   if (previous?.applied_at) {
     const result = await editedSince(projectId, previous.applied_at, sectionKeyResolver(from.headings, pairing.followers))
     edited = result.sections
     if (result.unattributed) warnings.push(`${result.unattributed} thay đổi sau lần đổi mẫu trước không gắn được vào mục nào của tài liệu - kiểm tra lại khi áp dụng.`)
+    // Mục do chính lần đổi mẫu đang đảo thêm vào (BA chưa sửa): ghép lại không có chúng, rồi bỏ khỏi tài liệu cũ
+    introduced = introducedByMigration(await spineRepository.listChanges(projectId), String(previous._id), from.headings, new Set(edited.map((e) => e.key)))
+    if (introduced.size) pairing = withIntroducedUnpaired(pairSections(from.headings.filter((h) => !introduced.has(h.key)), neu, elementOptions(spine)), introduced, from.headings)
   }
   const analysis: MigrationAnalysis = { old_tables: toRecord(oldTables), new_tables: toRecord(newSide.tables), edited, ...spineInputsOf(spine, from.headings, neu), ...(newSide.preHeadingRecord ? { pre_heading_record: true } : {}), ...(newSide.numbering ? { target_numbering: newSide.numbering } : {}) }
-  const groups = classify({ old: from.headings, neu, pairing, oldTables, newTables: newSide.tables, edited, ...classifyExtras(analysis) })
+  const classified = classify({ old: from.headings, neu, pairing, oldTables, newTables: newSide.tables, edited, ...classifyExtras(analysis) })
+  const groups = previous ? settleReverseGroups(classified, introduced, previous.to.headings, new Set((edited ?? []).map((e) => e.key))) : classified
   return { to: { ...to, headings: neu, ...(headingStyles.length ? { heading_styles: headingStyles } : {}) }, pairing, analysis, groups, warnings, direction: previous ? "reverse" : "forward", reverse_of: previous ? (previous._id as mongoose.Types.ObjectId) : null }
 }
 
