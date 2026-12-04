@@ -675,6 +675,23 @@ export const alignHeadingKeys = (fileTexts: readonly string[], source: Pick<Base
   return matched * 2 > texts.length ? keys : null
 }
 
+/**
+ * Heading của file mẫu đích theo thứ tự `targetHeadings` khi số heading lệch: khớp theo chữ như `alignHeadingKeys`. Chỉ nhận khi **mọi**
+ * heading đích tìm được trong file — heading thừa của file (heading con mà import đã gộp vào mục cha, vd "Function trigger") không là
+ * ranh giới mục, thân của nó đi theo mục đứng trước. Thiếu heading nào ⇒ `null`.
+ */
+export const alignTargetHeadings = <T extends { text: string }>(fileHeadings: readonly T[], targetHeadings: readonly { key: string; heading_text: string }[]): T[] | null => {
+  const keys = alignHeadingKeys(
+    fileHeadings.map((h) => h.text),
+    { headingKeys: targetHeadings.map((h) => h.key), headingTexts: targetHeadings.map((h) => h.heading_text) }
+  )
+  if (!keys) return null
+  const byKey = new Map<string, T>()
+  keys.forEach((k, i) => k && !byKey.has(k) && byKey.set(k, fileHeadings[i]))
+  const out = targetHeadings.map((h) => byKey.get(h.key))
+  return out.every((b): b is T => !!b) ? out : null
+}
+
 /** `anchorKeys`: heading làm ranh giới vùng chép (mục khung / mục riêng + phần tử đã dời theo mục cha). */
 const loadSource = async (source: BaseFileSource, anchorKeys: ReadonlySet<string>): Promise<{ view: SourceView | null; warning?: string }> => {
   const pkg = await DocxPackage.load(source.buffer)
@@ -858,9 +875,12 @@ const buildOnce = async (input: BuildBaseFileInput, forced: ReadonlySet<string>,
 
   const tgt = await DocxPackage.load(input.target)
   const tgtBlocks = await readBlocks(tgt)
-  const tgtHeadingBlocks = tgtBlocks.filter((b) => b.kind === "heading" && b.level !== null && !b.tail)
-  if (tgtHeadingBlocks.length !== targetHeadings.length) {
-    throw new BuildBaseFileError("target_headings_mismatch", `File mẫu có ${tgtHeadingBlocks.length} heading nhưng mapping có ${targetHeadings.length}`)
+  const fileHeadingBlocks = tgtBlocks.filter((b) => b.kind === "heading" && b.level !== null && !b.tail)
+  // Đổi ngược: bản chụp là file import gốc, còn heading con import đã gộp vào mục cha ⇒ nhiều heading hơn layout, khớp theo chữ
+  const tgtHeadingBlocks =
+    fileHeadingBlocks.length === targetHeadings.length ? fileHeadingBlocks : input.targetIsSnapshot ? alignTargetHeadings(fileHeadingBlocks, targetHeadings) : null
+  if (!tgtHeadingBlocks) {
+    throw new BuildBaseFileError("target_headings_mismatch", `File mẫu có ${fileHeadingBlocks.length} heading nhưng mapping có ${targetHeadings.length}`)
   }
   const headingEls = tgtHeadingBlocks.map((b) => b.element)
   const headingSet = new Set<Element>(headingEls)
