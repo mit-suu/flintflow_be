@@ -41,7 +41,7 @@ import type { TranslationUnit } from "../translation/translation-units.js"
 import type { TranslateDocumentExecutor } from "../translation/translation-run.service.js"
 import { toUserLocale } from "../../shared/i18n/locale.js"
 import { ApiError } from "../../shared/utils/api-error.js"
-import { addCustomOps, affectedSectionIds, customIdAllocator, migrationTxn, ownerKeysOf, selectReverseChanges, withSnapshotContinuations } from "./apply-plan.js"
+import { addCustomOps, affectedSectionIds, customIdAllocator, migrationTxn, ownerKeysOf, selectReverseChanges, violationTarget, withSnapshotContinuations } from "./apply-plan.js"
 import { BuildBaseFileError, buildBaseFile, planLayout, sourceOf, type PlannedLayout } from "./build-base-file.js"
 import { DROP_FROM_PRINT, missingAfterMoves, readChoice } from "./classify.js"
 import { composeProfile } from "./compose-profile.js"
@@ -66,7 +66,7 @@ import {
   type MigrationDto
 } from "./template-migration.service.js"
 import { resolveAiChoices, type ResolveExecutor, type ResolveResult } from "./resolve-step.js"
-import { translateForMigration, type TranslateStepResult } from "./translate-step.js"
+import { rejectedTranslationPaths, translateForMigration, type TranslateStepResult } from "./translate-step.js"
 
 export type ApplyStepName = "claimed" | "translated" | "snapshot" | "file" | "spine" | "profile" | "version"
 
@@ -197,15 +197,36 @@ const planInput = (doc: ITemplateMigration, spine?: Pick<Spine, "functions" | "u
   ...(doc.analysis?.target_numbering ? { numbering: doc.analysis.target_numbering } : {})
 })
 
-const rejected = (doc: ITemplateMigration, err: TransactionRejectedError): ApiError =>
+const rejected = (doc: ITemplateMigration, err: TransactionRejectedError, spine: Spine): ApiError =>
   new ApiError(
     409,
     doc.direction === "reverse"
       ? "Bỏ các sửa này làm gãy liên kết giữa các phần của tài liệu. Sửa các liên kết bên dưới (hoặc giữ lại các sửa đó) rồi áp dụng lại."
       : "Dữ liệu hiện tại không ghi được theo lần đổi mẫu này. Kiểm tra lại các mục bên dưới.",
     doc.direction === "reverse" ? "TEMPLATE_MIGRATION_LINKS_BROKEN" : "TEMPLATE_MIGRATION_SPINE_REJECTED",
-    { violations: err.violations.map((v) => ({ rule: v.rule, path: v.path ?? null, message: v.message })) }
+    // FLF-526: kèm phần tử (nhóm, id, tên, field) để FE hiện theo tên thay cho đường dẫn máy
+    { violations: err.violations.map((v) => ({ rule: v.rule, path: v.path ?? null, message: v.message, target: violationTarget(spine, v.path) })) }
   )
+
+/**
+ * FLF-526: bản dịch làm lô bị kiểm schema từ chối (chữ dịch không hợp field — vd có `,` `[` `]` ở `event` / `message`) ⇒ bỏ riêng op dịch
+ * đó, giữ chữ gốc, ghi key vào `untranslated_keys` (báo BA như đơn vị không dịch được — FLF-471) thay vì hỏng cả lượt áp dụng. Vi
+ * phạm không do op dịch ⇒ giữ nguyên, lượt chạy khô sau báo 409 như cũ.
+ */
+const dropRejectedTranslations = (spine: Spine, baseOps: Op[], translation: TranslateStepResult): TranslateStepResult => {
+  if (!translation.ops.length) return translation
+  try {
+    planTransaction(spine, { base_version: spine.spine_version, ops: [...baseOps, ...translation.ops], by: "template-migration", step_id: null }, { startSeq: 1 })
+    return translation
+  } catch (err) {
+    if (!(err instanceof TransactionRejectedError)) throw err
+    const drop = rejectedTranslationPaths(spine, translation.ops, err.violations)
+    if (!drop) return translation
+    console.warn(`[TemplateMigration] bỏ ${drop.size} bản dịch không hợp schema Spine, giữ chữ gốc:`, [...drop].slice(0, 10).join(", "))
+    const keys = [...new Set([...translation.untranslated_keys, ...drop])]
+    return { ...translation, ops: translation.ops.filter((o) => !drop.has(o.path)), units: translation.units.filter((u) => !drop.has(u.key)), untranslated: keys.length, untranslated_keys: keys }
+  }
+}
 
 /**
  * Lập kế hoạch Spine: Change cần đảo (đổi ngược) + op (xoá mục riêng, mục riêng trống, chữ dịch) và chạy khô cả hai trên bản sao.
@@ -229,7 +250,7 @@ export const planSpineWork = async (wc: WorkContext, translate: TranslateRunner,
     try {
       return fn()
     } catch (err) {
-      if (err instanceof TransactionRejectedError) throw rejected(doc, err)
+      if (err instanceof TransactionRejectedError) throw rejected(doc, err, wc.spine)
       throw err
     }
   }
@@ -248,6 +269,7 @@ export const planSpineWork = async (wc: WorkContext, translate: TranslateRunner,
     const resolve = sectionKeyResolver(doc.from.headings, doc.pairing.followers)
     const filter = doc.direction === "reverse" ? (u: TranslationUnit): boolean => ownerKeysOf(afterRevert, u.key, resolve).some((k) => keepKeys.has(k)) : undefined
     translation = await translate(afterRevert, filter)
+    if (translation && options.dryRun !== false) translation = dropRejectedTranslations(afterRevert, baseOps, translation)
   }
   const ops = [...baseOps, ...(translation?.ops ?? [])]
   const planned = options.dryRun === false ? afterRevert : dry(afterRevert, ops)
