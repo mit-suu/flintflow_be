@@ -62,6 +62,7 @@ import { loadStandardTemplate, STANDARD_TEMPLATE_NAME } from "./standard-templat
 import { brokenLinks, revertability, type BrokenLink, type RevertBlockReason } from "./precheck.js"
 import { editedSince, sectionKeyResolver, type EditedSection } from "./edited-since.js"
 import { aiChoiceCounts, estimateMigrationCredits, loadMigrationUnitCosts, type MigrationCreditEstimate } from "./migration-credit.js"
+import { openCrConflicts, openCrError } from "./open-cr-conflicts.js"
 import {
   applyPairEdits,
   normalizeElementId,
@@ -855,6 +856,9 @@ export const markReady = async (ctx: MigrationContext, id: string): Promise<Migr
     settleDecisions(doc.groups, doc.decisions).decisions.map((d) => ({ id: d.id, choice: d.choice, at: d.at, by: d.by })),
     (itemId, choice) => ({ id: itemId, choice, at: now, by })
   )
+  // FLF-527: CR đang mở chạm mục sắp xoá / chuyển ⇒ chặn ngay ở đây (trước chỉ kiểm lúc áp dụng, BA đi hết các bước mới bị đẩy về)
+  const conflicts = await openCrConflicts(ctx.projectId, { groups: doc.groups, decisions, from: doc.from })
+  if (conflicts.length) throw openCrError(conflicts)
   return toDto(await transition(ctx, id, REVIEW_STATES, "ready", { decisions, ready_at: now, prepared_spine_version: spine.spine_version, prepared_source_sha256: current.source_sha256 }, doc.updatedAt), spine)
 }
 
