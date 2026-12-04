@@ -68,7 +68,7 @@ import { spineSchema } from "./spine.schema.js"
 import type { Change, Flag, Spine } from "./spine.types.js"
 import * as repo from "./spine.repository.js"
 import { applyTransaction } from "./op-engine.js"
-import { filterFlags, keep, planFlagOps, recompute, waive } from "./flags.service.js"
+import { filterFlags, keep, keptReasonLapsed, planFlagOps, recompute, touchesFlagForLens, waive } from "./flags.service.js"
 import { countRedOpen } from "./section-status.js"
 import type { FlagCandidate } from "./deterministic-check.js"
 
@@ -214,6 +214,76 @@ describe("FLF-449: cờ ai_review (model-owned) không bị recompute đóng hay
     expect(rows.map((x) => x.lens).sort()).toEqual(["ambiguity", "requirement_conflict"])
     expect(result.resolved).not.toContain("FL901")
     expect(result.resolved).not.toContain("FL902")
+  })
+})
+
+describe("cờ đỏ do AI đã giữ nguyên: lý do hết hiệu lực khi một phía đổi", () => {
+  const change = (seq: number, path: string, value: unknown = "x"): Change => ({
+    projectId: PROJECT, seq, txn: `t${seq}`, op: "set", path, before: null, value, reason: null, at: "2026-12-04T00:00:00.000Z", by: USER, step_id: null
+  })
+  const keptRed = (over: Partial<Flag> = {}): Flag =>
+    flag({ level: "red", rule_id: "ai_review", lens: "requirement_conflict", section_id: "function:FN001", target_id: "FN001", remediation_step: "S-9.2", kept_reason: REASON, kept_by: USER, kept_at: "2026-12-01T00:00:00.000Z", ...over })
+  const keepRow = change(10, "flags[id=FL001].kept_reason", REASON)
+
+  it("sửa đích sau lúc giữ ⇒ bỏ kept_*, cờ chặn lại", () => {
+    const plan = planFlagOps(withFlags([keptRed()]), [], new Date(), { changes: [keepRow, change(11, "functions[id=FN001].normal")] })
+    expect(plan.reopened).toEqual(["FL001"])
+    expect(plan.ops.map((o) => [o.path, o.value])).toEqual(
+      expect.arrayContaining([["flags[id=FL001].kept_reason", null], ["flags[id=FL001].kept_by", null], ["flags[id=FL001].kept_at", null]])
+    )
+  })
+
+  it("sửa phía kia theo lens (quyết định, business rule) ⇒ hết hiệu lực; sửa chỗ không liên quan ⇒ giữ", () => {
+    const decision = keptRed({ lens: "decision_conflict" })
+    expect(keptReasonLapsed(withFlags([decision]), decision, [keepRow, change(11, "decisions[id=D3].answer")])).toBe(true)
+    const red = keptRed()
+    expect(keptReasonLapsed(withFlags([red]), red, [keepRow, change(11, "business_rules[id=BR02].statement")])).toBe(true)
+    expect(keptReasonLapsed(withFlags([red]), red, [keepRow, change(11, "progress.current_step"), change(12, "glossary[id=G1].definition")])).toBe(false)
+  })
+
+  it("sửa trước lúc giữ, cờ Code đỏ giữ nguyên, cờ vàng giữ nguyên, hay không có changes[] ⇒ không đụng", () => {
+    const red = keptRed()
+    expect(keptReasonLapsed(withFlags([red]), red, [change(9, "functions[id=FN001].normal"), keepRow])).toBe(false)
+    const codeRed = keptRed({ rule_id: "diagram_stale", lens: null })
+    expect(keptReasonLapsed(withFlags([codeRed]), codeRed, [keepRow, change(11, "functions[id=FN001].normal")])).toBe(false)
+    const yellow = keptRed({ level: "yellow" })
+    expect(keptReasonLapsed(withFlags([yellow]), yellow, [keepRow, change(11, "functions[id=FN001].normal")])).toBe(false)
+    expect(planFlagOps(withFlags([red]), []).ops).toEqual([])
+  })
+
+  describe("cờ lưu câu trích: hết hiệu lực theo câu trích, không theo change", () => {
+    const sideA = () => FIXTURE.business_rules[0]!.statement
+    const sideB = () => FIXTURE.nfrs[0]!.statement
+    const quoted = (over: Partial<Flag> = {}) => keptRed({ quotes: [sideA(), sideB()], ...over })
+
+    it("câu trích còn nguyên ⇒ giữ, dù có change chạm đích hay ghi priority (S-9.4)", () => {
+      const red = quoted()
+      const spine = withFlags([red])
+      spine.functions[0]!.priority = "must" as never
+      expect(keptReasonLapsed(spine, red, [keepRow, change(11, "functions[id=FN001].normal"), change(12, `functions[id=${spine.functions[0]!.id}].priority`)])).toBe(false)
+      expect(planFlagOps(spine, [], new Date(), { changes: [keepRow, change(11, "functions[id=FN001].normal")] }).reopened).toEqual([])
+    })
+
+    it("một phía bị sửa (câu trích không còn) ⇒ hết hiệu lực, kể cả không có changes[]", () => {
+      const red = quoted()
+      const spine = withFlags([red])
+      spine.business_rules[0]!.statement = "A completely different rule now."
+      expect(keptReasonLapsed(spine, red, undefined)).toBe(true)
+      expect(planFlagOps(spine, []).reopened).toEqual(["FL001"])
+    })
+
+    it("hai cờ đỏ AI đã giữ cùng đích (khác lens) ⇒ xét cả hai", () => {
+      const a = quoted({ id: "FL001" })
+      const b = quoted({ id: "FL002", lens: "decision_conflict", quotes: [sideB()] })
+      const spine = withFlags([a, b])
+      spine.nfrs[0]!.statement = "Changed NFR statement."
+      expect(planFlagOps(spine, []).reopened.sort()).toEqual(["FL001", "FL002"])
+    })
+  })
+
+  it("touchesFlagForLens: dòng ghi flags[] không bao giờ tính", () => {
+    const red = keptRed({ lens: "decision_conflict" })
+    expect(touchesFlagForLens(withFlags([red]), red, change(11, "flags[id=FL002].message"))).toBe(false)
   })
 })
 

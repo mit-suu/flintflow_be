@@ -521,21 +521,23 @@ export const FLAG_TEXT = {
     status: "Working Draft Status",
     open: "Open red flags",
     stale: "Stale sections",
-    waivedCount: "Waived flags",
+    waivedCount: "Conflicts and flags kept or acknowledged",
     openHeading: "Open Red Flags",
-    waivedHeading: "Waived Flags",
+    waivedHeading: "Conflicts and Flags Kept or Acknowledged",
     header: ["ID", "Rule", "Section", "Message"],
-    reason: "Waive reason"
+    reason: "Reason",
+    acknowledged: "Acknowledged by the Lead"
   },
   vi: {
     status: "Tình trạng bản làm việc",
     open: "Lỗi đỏ đang mở",
     stale: "Mục cần xem lại",
-    waivedCount: "Cờ đã bỏ qua",
+    waivedCount: "Mâu thuẫn và cờ đã giữ nguyên hoặc đã xác nhận",
     openHeading: "Lỗi đỏ đang mở",
-    waivedHeading: "Cờ đã bỏ qua",
+    waivedHeading: "Mâu thuẫn và cờ đã giữ nguyên hoặc đã xác nhận",
     header: ["Mã", "Loại lỗi", "Mục", "Nội dung"],
-    reason: "Lý do bỏ qua"
+    reason: "Lý do",
+    acknowledged: "Lead đã xác nhận"
   }
 } as const
 

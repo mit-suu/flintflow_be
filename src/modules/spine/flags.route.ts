@@ -151,6 +151,50 @@ router.post("/:projectId/flags/:flagId/keep", authMiddleware, flagsController.ke
 
 /**
  * @swagger
+ * /api/v1/projects/{projectId}/flags/{flagId}/acknowledge:
+ *   post:
+ *     summary: Lead xác nhận một cờ nghi sai nghiệp vụ trước khi duyệt baseline / phát hành (không có bản xác nhận tất cả)
+ *     description: |
+ *       Nhóm nghi sai nghiệp vụ = cờ vàng do AI ở lens mâu thuẫn hoặc `security_risk`. Xác nhận hết hiệu lực khi cờ đóng, khi
+ *       đích của cờ đổi sau lúc xác nhận, hoặc khi một lượt ký / phát hành đã dùng nó.
+ *     tags: [Spine]
+ *     security:
+ *       - BearerAuth: []
+ *     parameters:
+ *       - { in: path, name: projectId, required: true, schema: { type: string } }
+ *       - { in: path, name: flagId, required: true, schema: { type: string } }
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               note: { type: string, maxLength: 1000, nullable: true }
+ *     responses:
+ *       200: { description: "{ flag_id, user_id, note, message, at }" }
+ *       400: { description: "VALIDATION_ERROR · FLAG_NOT_ACKNOWLEDGEABLE (cờ không thuộc nhóm nghi sai nghiệp vụ hoặc đã đóng)" }
+ *       403: { description: "ORG_ROLE_FORBIDDEN - chỉ Lead" }
+ *       404: { description: FLAG_NOT_FOUND }
+ */
+router.post("/:projectId/flags/:flagId/acknowledge", authMiddleware, requireRole("lead"), flagsController.acknowledgeFlag)
+
+/**
+ * @swagger
+ * /api/v1/projects/{projectId}/flag-acknowledgements:
+ *   get:
+ *     summary: Xác nhận cờ nghi sai nghiệp vụ còn hiệu lực của phiên duyệt hiện tại
+ *     tags: [Spine]
+ *     security:
+ *       - BearerAuth: []
+ *     parameters:
+ *       - { in: path, name: projectId, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "Acknowledgement[] { flag_id, user_id, note, message, at }" }
+ */
+router.get("/:projectId/flag-acknowledgements", authMiddleware, flagsController.listAcknowledgements)
+
+/**
+ * @swagger
  * /api/v1/projects/{projectId}/flags/{flagId}/keep-guidance:
  *   post:
  *     summary: Cờ Cần xem của đoạn nghi chữ hướng dẫn của mẫu - Giữ nguyên (đoạn là nội dung), không cần lý do, đóng cờ

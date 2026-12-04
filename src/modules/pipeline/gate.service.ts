@@ -10,7 +10,7 @@
  *
  * FLF-177 BUG-01: Accept ở S-9.5 **ký baseline luôn** (trước đây gate chỉ đánh dấu step accepted, còn
  * `POST /baseline` không được client nào gọi ở mode FlintFlow ⇒ `baselines: []` sau khi đi hết quy trình).
- * Còn cờ đỏ chưa waive ⇒ `BaselineBlockedError` (422 BASELINE_BLOCKED kèm danh sách cờ), step giữ nguyên
+ * Còn cờ đang chặn (`flag-blocking.ts`) ⇒ `BaselineBlockedError` (422 BASELINE_BLOCKED kèm danh sách cờ), step giữ nguyên
  * trạng thái để user xử lý cờ rồi Accept lại.
  *
  * B7 (F6, review T13): step đã `accepted` được PHÉP quay lại qua `revision`/`regenerate` — chuyển
