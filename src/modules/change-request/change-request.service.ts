@@ -30,7 +30,7 @@ import { ApiError } from "../../shared/utils/api-error.js"
 import { unlockPaths } from "./lock.service.js"
 import { checkBeforeWrite, crOwnerLabel, othersPending, pendingSections } from "./concurrent-edit.js"
 import { userIdentities, userIdentity, type UserIdentity } from "../user/user-identity.js"
-import { changedProjectFields, elementText, locationDisplay } from "./location-display.js"
+import { changedProjectFields, conflictTexts, locationDisplay } from "./location-display.js"
 import { LARGE_CR_LOCATIONS, previewAfter, proposeEstimate, type ProposeEstimate } from "./propose.service.js"
 import { hasPendingWarning, recheckBeforeWrite } from "./verify.service.js"
 import { getActionCost } from "../../shared/ai/credit-reservation.service.js"
@@ -151,7 +151,11 @@ export const toDetail = async (cr: IChangeRequest): Promise<ChangeRequestDetail>
   const spine = record ? stripRecord(record) : null
   const docLang = spine ? await crDocumentLanguage(String(cr.projectId), spine) : undefined
   const pending = await othersPending(cr.projectId, cr.cr_id, locations.map((l) => l.path))
-  const asText = (json: string | null | undefined) => (json ? elementText(parseJson(json)) : "")
+  // So sánh 3 cột: chữ chính + field khác mà ba bản khác nhau (actor, độ ưu tiên…) — không thì ba dòng có thể giống hệt
+  const conflictDto = (c: { at_proposal_text: string; current_text: string; proposal_text?: string | null }) => {
+    const [at_proposal, current, proposal] = conflictTexts([c.at_proposal_text, c.current_text, c.proposal_text ?? null])
+    return { at_proposal: at_proposal ?? "", current: current ?? "", proposal }
+  }
   return {
     change_request: { ...toCrDto(cr), ...ownerFields(await userIdentity(String(cr.created_by))) },
     locations: locations.map((l) => {
@@ -201,9 +205,7 @@ export const toDetail = async (cr: IChangeRequest): Promise<ChangeRequestDetail>
         ),
         conflict: l.conflict
           ? {
-              at_proposal: asText(l.conflict.at_proposal_text),
-              current: asText(l.conflict.current_text),
-              proposal: l.conflict.proposal_text ? asText(l.conflict.proposal_text) : null,
+              ...conflictDto(l.conflict),
               changed_by: l.conflict.changed_by,
               changed_at: toIso(l.conflict.changed_at),
               proposed_at: toIso(l.conflict.proposed_at),

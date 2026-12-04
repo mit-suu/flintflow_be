@@ -39,8 +39,8 @@ export const diagramPreviewQuerySchema = z.object({
   part: z.coerce.number().int().min(0).max(50).default(0),
   /** FLF-511: khoá chỗ `<custom_id>:<thứ tự>` (lấy từ `diagram_slots` của vị trí). Không có ⇒ khối đầu tiên khớp (loại, chủ) như cũ. */
   slot: z.string().trim().min(1).max(200).optional(),
-  /** `after` = sơ đồ FlintFlow sau CR (mặc định); `original` = ảnh gốc của file đang giữ ở chỗ đó */
-  variant: z.enum(["after", "original"]).default("after")
+  /** `after` = sơ đồ FlintFlow sau CR (mặc định); `original` = ảnh gốc của file đang giữ ở chỗ đó; `at_proposal` / `current` = hình lúc AI soạn / hiện tại cho so sánh 3 cột khi hai người sửa cùng lúc */
+  variant: z.enum(["after", "original", "at_proposal", "current"]).default("after")
 })
 
 /** Lý do từ chối group / đóng / huỷ — đủ dài để có nghĩa khi đọc lại lịch sử. */
