@@ -656,7 +656,7 @@ export const toDto = async (doc: ITemplateMigration, spineHint?: Spine | null): 
     credit_estimate: await estimateOf(doc, spine),
     warnings: doc.warnings,
     broken_links: await brokenLinks(doc),
-    outline: buildOutline({ old: doc.from.headings, neu: doc.to.headings, pairing: doc.pairing, groups: doc.groups, decisions: doc.decisions, spine: outlineSpine, targetIsSnapshot: doc.direction === "reverse" && !!doc.reverse_of, ...(doc.analysis?.target_numbering ? { numbering: doc.analysis.target_numbering } : {}) }),
+    outline: buildOutline({ old: doc.from.headings, neu: doc.to.headings, pairing: doc.pairing, groups: doc.groups, decisions: doc.decisions, spine: outlineSpine, targetIsSnapshot: doc.direction === "reverse" && !!doc.reverse_of, direction: doc.direction, needsTranslation: doc.needs_translation, ...(doc.analysis?.target_numbering ? { numbering: doc.analysis.target_numbering } : {}) }),
     ...(await revertFields(doc)),
     previous_template: await previousTemplateOf(doc),
     previous_standard: previousIsStandard(doc),

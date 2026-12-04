@@ -510,6 +510,38 @@ describe("planLayout — mục khung chuyển vào heading mẫu chưa có cặp
   })
 })
 
+describe("planLayout — FLF-526: chuyển vào mục đích cùng id khi đổi mẫu có dịch (FAP → jam01)", () => {
+  const pair = (old_key: string, new_key: string | null) => ({ old_key, new_key, by: new_key ? ("overlap" as const) : null, score: 1, needs_review: false })
+  // "1 Product Overview" (mục riêng) ghép "2.1 Góc nhìn sản phẩm" (`fixed:1`); "High-Level Business Rules" (`fixed:1` cũ) BA chọn chuyển vào 2.1
+  const base = {
+    targetHeadings: [
+      { key: "n0", heading_text: "1.1 Mục đích tài liệu", section_id: "slot:vision", level: 2 },
+      { key: "n1", heading_text: "2.1 Góc nhìn sản phẩm", section_id: "fixed:1", level: 2 },
+      { key: "n2", heading_text: "2.2 Chức năng sản phẩm", section_id: "fixed:2.2.1", level: 2 }
+    ],
+    oldHeadings: [
+      { key: "custom:CS01", heading_text: "1 Product Overview", level: 1, section_id: "custom:CS01" },
+      { key: "fixed:1", heading_text: "High-Level Business Rules", level: 2, section_id: "fixed:1" },
+      { key: "fixed:2.2.1", heading_text: "2.2.1 Use Case Diagram", level: 3, section_id: "fixed:2.2.1" }
+    ],
+    pairing: { pairs: [pair("custom:CS01", "n1"), pair("fixed:1", "n0"), pair("fixed:2.2.1", "n2")], followers: [], ignored_new: [], split: [] },
+    groups: emptyGroups(),
+    decisions: [{ id: "c:placement:fixed:1", choice: "move_to:n1" }]
+  }
+  const ids = (layout: ReturnType<typeof planLayout>) => layout.entries.map((e) => [e.heading_text, e.section_id, e.kind])
+
+  it("dựng toàn bộ từ Spine (đổi xuôi có dịch) ⇒ không chèn heading cũ trùng id mục đích (luôn trống), dữ liệu in dưới 2.1", () => {
+    const layout = planLayout({ ...base, direction: "forward", needsTranslation: true }, () => "CSx")
+    expect(ids(layout)).not.toContainEqual(["High-Level Business Rules", "fixed:1", "moved"])
+    expect(layout.entries.filter((e) => e.section_id === "fixed:1")).toHaveLength(1)
+  })
+
+  it("chép khối từ file (không dịch) hoặc đổi ngược ⇒ giữ heading cũ như trước (khối chép có nội dung)", () => {
+    expect(ids(planLayout({ ...base, direction: "forward" }, () => "CSx"))).toContainEqual(["High-Level Business Rules", "fixed:1", "moved"])
+    expect(ids(planLayout({ ...base, direction: "reverse", needsTranslation: true }, () => "CSx"))).toContainEqual(["High-Level Business Rules", "fixed:1", "moved"])
+  })
+})
+
 describe("planLayout — cấp phần tử / mục riêng theo cấp mẫu đích (test tay 11/11)", () => {
   it("mẫu đích sâu hơn một cấp ⇒ tính năng, chức năng, mục riêng giữ lại cùng dịch một cấp", () => {
     const pair = (old_key: string, new_key: string | null) => ({ old_key, new_key, by: new_key ? ("section_id" as const) : null, score: 1, needs_review: false })
