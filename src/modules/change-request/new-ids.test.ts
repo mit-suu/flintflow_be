@@ -73,3 +73,38 @@ describe("reassignDuplicateIds", () => {
     expect(JSON.stringify(ops)).toBe(before)
   })
 })
+
+describe("reassignDuplicateIds - mã chức năng theo nhóm tính năng", () => {
+  const fap = (): Spine => {
+    const s = createEmptySpine({ name: "FAP" })
+    s.functions.push(
+      ...([
+        ["FR-3.6.1", "F-3.6"],
+        ["FR-3.6.4", "F-3.6"],
+        ["FR-3.9.12", "F-3.9"]
+      ].map(([id, feature_id]) => ({ id, feature_id, name: id, validations: [] })) as never[])
+    )
+    return s
+  }
+
+  it("chức năng mới của F-3.6 mà model đặt FR-3.9.13 ⇒ FR-3.6.5, tham chiếu ở op set / add lồng đổi theo", () => {
+    const fn = loc("L071", [
+      { op: "add", path: "functions[]", value: { id: "FR-3.9.13", feature_id: "F-3.6", name: "Open Class Section" } },
+      { op: "add", path: "functions[]", value: { id: "FR-3.9.14", feature_id: "F-3.6", name: "Drop Class" } }
+    ])
+    const uc = loc("L005", [{ op: "add", path: "use_cases[id=UC27].function_ids[]", value: "FR-3.9.13" }])
+    const uc2 = loc("L007", [{ op: "set", path: "use_cases[id=UC29].function_ids", value: ["FR-3.9.14"] }])
+    const msg = loc("L076", [{ op: "add", path: "messages[]", value: { id: "MSG-9", function_ids: ["FR-3.9.14"] } }])
+    reassignDuplicateIds(fap(), [fn, uc, uc2, msg])
+    const ids = fn.proposal!.spine_ops.map((o) => (o as { value: { id: string } }).value.id)
+    expect(ids).toEqual(["FR-3.6.5", "FR-3.6.6"])
+    expect((uc.proposal!.spine_ops[0] as { value: unknown }).value).toBe("FR-3.6.5")
+    expect((uc2.proposal!.spine_ops[0] as { value: unknown }).value).toEqual(["FR-3.6.6"])
+    expect((msg.proposal!.spine_ops[0] as { value: { function_ids: string[] } }).value.function_ids).toEqual(["FR-3.6.6"])
+  })
+
+  it("đã đúng nhóm và chưa dùng ⇒ giữ nguyên", () => {
+    const fn = loc("L001", [{ op: "add", path: "functions[]", value: { id: "FR-3.6.5", feature_id: "F-3.6", name: "Drop Class" } }])
+    expect(reassignDuplicateIds(fap(), [fn])).toEqual([])
+  })
+})

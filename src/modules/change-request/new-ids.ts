@@ -27,6 +27,22 @@ const remap = (value: unknown, mapping: ReadonlyMap<string, string>): unknown =>
   return value
 }
 
+/**
+ * Chức năng mới phải mang mã của nhóm tính năng của nó: tài liệu đánh `FR-3.6.1…FR-3.6.4` cho F-3.6 mà model đặt
+ * `FR-3.9.13` (số kế tiếp của nhóm cuối) ⇒ trả `FR-3.6.5`. `null` khi đã đúng nhóm, không có nhóm, hoặc tài liệu không
+ * đánh mã theo nhóm (không chức năng nào của nhóm có dạng `<tiền tố><số nhóm>.<n>`).
+ */
+const featureFunctionId = (spine: Spine, value: Rec, id: string, taken: ReadonlySet<string>): string | null => {
+  if (typeof value.feature_id !== "string") return null
+  const own = spine.functions.filter((f) => f.feature_id === value.feature_id).map((f) => f.id)
+  const m = own.map((x) => /^(.*?)(\d+(?:\.\d+)*)\.(\d+)$/.exec(x)).find(Boolean)
+  if (!m) return null
+  const prefix = `${m[1]}${m[2]}.`
+  if (!own.every((x) => x.startsWith(prefix))) return null
+  if (id.startsWith(prefix) && /^\d+$/.test(id.slice(prefix.length)) && !taken.has(id)) return null
+  return nextIdIn([...taken].filter((x) => x.startsWith(prefix)), { prefix, width: 1 })
+}
+
 type IdLocation = Pick<IChangeLocation, "location_id" | "conclusion" | "proposal">
 
 /**
@@ -52,6 +68,8 @@ export const reassignDuplicateIds = <L extends IdLocation>(spine: Spine, locatio
   }
 
   const mapping = new Map<string, string>()
+  // Mã mới model tự đặt sai nhóm (chưa từng tồn tại) ⇒ đổi theo ở MỌI op của CR, kể cả set/add lồng (`use_cases[id=UC27].function_ids[]`)
+  const freshRenames = new Map<string, string>()
   const edits = locations.filter((l) => l.conclusion === "edit" && l.proposal?.spine_ops.length)
   const renamed = new Set<object>()
   for (const l of edits) {
@@ -62,7 +80,13 @@ export const reassignDuplicateIds = <L extends IdLocation>(spine: Spine, locatio
       let id: string = value.id
       if (isPlaceholderId(id)) continue
       const ids = takenIn(collection)
-      if (ids.has(id)) {
+      const grouped = collection === "functions" ? featureFunctionId(spine, value, id, ids) : null
+      if (grouped) {
+        freshRenames.set(id, grouped)
+        mapping.set(id, grouped)
+        value.id = id = grouped
+        renamed.add(value)
+      } else if (ids.has(id)) {
         const fresh = nextIdIn([...ids], formatFor([...ids], ID_FORMATS[collection]))
         mapping.set(id, fresh)
         value.id = id = fresh
@@ -77,6 +101,14 @@ export const reassignDuplicateIds = <L extends IdLocation>(spine: Spine, locatio
   for (const l of edits) {
     let touched = false
     const ops = l.proposal!.spine_ops.map((op) => {
+      if (freshRenames.size && isRecord(op) && !addCollection(op) && "value" in op) {
+        const next = remap(op.value, freshRenames)
+        if (JSON.stringify(next) !== JSON.stringify(op.value)) {
+          touched = true
+          return { ...op, value: next }
+        }
+        return op
+      }
       if (!addCollection(op) || !isRecord((op as Rec).value)) return op
       // `id` của chính phần tử không remap (phần tử khác có thể vừa được đổi *khỏi* id này); field khác (`flow_to`,
       // `screen_id`, `extends`…) nhắc phần tử mới khác thì đổi theo
