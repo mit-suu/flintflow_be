@@ -4,6 +4,7 @@
  *  B. Có Change sau lần đổi mẫu ⇒ hoàn tác bị chặn (409), đổi ngược chạy được, giữ CR; Giữ hết / Hoàn tác hết.
  *  C. Lỗi giả lập ở từng bước áp dụng ⇒ trạng thái nhất quán (cũ hoặc mới); tiến trình chết ⇒ job phục hồi dọn.
  *  D. Dữ liệu đổi giữa `ready` và áp dụng ⇒ 409, quay về bước phân nhóm.
+ *  F. CR đang mở chạm mục sắp bỏ / chuyển ⇒ 409 OPEN_CR kèm danh sách, chặn từ bước sẵn sàng.
  *  E. Dịch đè (D9): VI → EN và EN → VI, có credit; version 1.0 đã phát hành giữ nguyên chữ + ngôn ngữ cũ.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest"
@@ -22,6 +23,7 @@ import { DocxPackage, readBlocks } from "../../../src/modules/docx-ooxml/index.j
 import { DocVersion } from "../../../src/modules/doc-version/doc-version.model.js"
 import { systemChangeActor } from "../../../src/modules/doc-version/doc-version.constants.js"
 import { ChangeRequest } from "../../../src/modules/change-request/change-request.model.js"
+import { ChangeLocation } from "../../../src/modules/change-request/change-location.model.js"
 import { TemplateProfile } from "../../../src/modules/import/template-profile.model.js"
 import { acceptLatest, uploadImport } from "../../../src/modules/import/import.service.js"
 import { finalizeImport } from "../../../src/modules/import/finalize.service.js"
@@ -378,6 +380,56 @@ describe("đổi mẫu — áp dụng / hoàn tác", () => {
     expect(res.body.error.code).toBe("TEMPLATE_MIGRATION_STALE")
     const m = (await TemplateMigration.findById(ready.id).lean())!
     expect(m).toMatchObject({ state: "decisions", prepared_spine_version: null })
+    expect(await Change.countDocuments({ projectId, txn: { $regex: `^${TEMPLATE_MIGRATION_TXN_PREFIX}` } })).toBe(0)
+  })
+
+  it("F. CR đang mở chạm mục sắp bỏ / chuyển ⇒ 409 OPEN_CR kèm CR + tên mục, chặn từ bước sẵn sàng; áp dụng giữ nguyên ready (FLF-527)", async () => {
+    const lead = await seedFixture("minimal", { balance: 1000 })
+    const projectId = await baselinedProject(lead, await makeSrsDocx({ extraBody: LEGACY }))
+    const templateId = await publishTemplate(lead, lead.orgId, "Mẫu mới", await makeSrsDocx({ extraBody: EXTRA }))
+    const legacy = (await spineRepository.get(projectId))!.custom_sections.find((c) => /Legacy/.test(c.heading))!
+    const openCr = async (status: string): Promise<void> => {
+      await ChangeRequest.updateOne(
+        { projectId, cr_id: "CR-777" },
+        { $set: { title: "Đổi cổng legacy", description: "Sửa mục Legacy Gateway", source: { kind: "verbal" }, requester: "BA", status } },
+        { upsert: true }
+      )
+      await ChangeLocation.updateOne(
+        { projectId, cr_id: "CR-777", location_id: "L001" },
+        { $set: { path: `custom_sections[id=${legacy.id}].body`, section_id: `custom:${legacy.id}`, found_by: ["keyword"], owner_step: "S-7.5" } },
+        { upsert: true }
+      )
+    }
+    const dropLegacy = (_id: string, safe: string[]): string => (safe.includes("drop_from_print") ? "drop_from_print" : safe[0])
+
+    // Bước sẵn sàng: chặn ngay, nói rõ CR nào chạm mục nào; lần đổi mẫu vẫn ở bước phân nhóm
+    await openCr("manual_fix")
+    const started = await request(app).post(url(projectId)).set(H(lead.token)).send({ template_id: templateId, version: 1 })
+    const id = started.body.data.id as string
+    expect((await request(app).post(url(projectId, id, "/confirm-mapping")).set(H(lead.token))).status).toBe(200)
+    const dto = (await request(app).get(url(projectId, id)).set(H(lead.token))).body.data as MigrationDto
+    const decisions = [...dto.groups.extra, ...dto.groups.conflict].map((i) => ({ id: i.id, choice: dropLegacy(i.id, i.choices.filter((c) => !i.ai_choices.includes(c) && !c.startsWith("move_to:"))) }))
+    expect((await request(app).patch(url(projectId, id, "/decisions")).set(H(lead.token)).send({ decisions })).status).toBe(200)
+    const blocked = await request(app).post(url(projectId, id, "/ready")).set(H(lead.token))
+    expect(blocked.status).toBe(409)
+    expect(blocked.body.error.code).toBe("TEMPLATE_MIGRATION_OPEN_CR")
+    expect(blocked.body.error.message).toContain("CR-777")
+    expect(blocked.body.meta.open_crs).toEqual([
+      { cr_id: "CR-777", title: "Đổi cổng legacy", status: "manual_fix", sections: [{ section_id: `custom:${legacy.id}`, heading: expect.stringMatching(/Legacy Gateway/) }] }
+    ])
+    expect((await TemplateMigration.findById(id).lean())!.state).toBe("decisions")
+
+    // CR đã huỷ không chặn ⇒ sẵn sàng được
+    await openCr("cancelled")
+    const ready = await request(app).post(url(projectId, id, "/ready")).set(H(lead.token))
+    expect(ready.status, JSON.stringify(ready.body.error)).toBe(200)
+
+    // CR mở lại giữa ready và áp dụng ⇒ cùng lỗi, lần đổi mẫu vẫn ready (dữ liệu ghim còn đúng), chưa ghi gì
+    await openCr("verifying")
+    const apply = await request(app).post(url(projectId, id, "/apply")).set(H(lead.token))
+    expect(apply.status).toBe(409)
+    expect(apply.body.error.code).toBe("TEMPLATE_MIGRATION_OPEN_CR")
+    expect((await TemplateMigration.findById(id).lean())!).toMatchObject({ state: "ready" })
     expect(await Change.countDocuments({ projectId, txn: { $regex: `^${TEMPLATE_MIGRATION_TXN_PREFIX}` } })).toBe(0)
   })
 
