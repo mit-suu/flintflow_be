@@ -15,7 +15,7 @@ import {
   emptyGroups,
   forwardPlan
 } from "./base-file-fixtures.test-helper.js"
-import { alignHeadingKeys, buildBaseFile, planLayout, sourceOf, type BuildBaseFileInput, type BuildBaseFileResult } from "./build-base-file.js"
+import { alignHeadingKeys, alignTargetHeadings, buildBaseFile, planLayout, sourceOf, type BuildBaseFileInput, type BuildBaseFileResult } from "./build-base-file.js"
 import { ApiError } from "../../shared/utils/api-error.js"
 import { validateDocxStructure } from "./ooxml-transplant.js"
 
@@ -255,6 +255,12 @@ describe("buildBaseFile — file nền có heading không nằm trong layout (E2
     expect(alignHeadingKeys(["1 Intro"], { headingKeys: ["a"] })).toBeNull()
   })
 
+  it("alignTargetHeadings: heading con thừa của file bỏ qua; thiếu một heading đích ⇒ null", () => {
+    const file = [{ text: "1 Intro" }, { text: "Function trigger" }, { text: "2 Scope" }]
+    expect(alignTargetHeadings(file, [{ key: "n0", heading_text: "1 Intro" }, { key: "n1", heading_text: "2 Scope" }])).toEqual([file[0], file[2]])
+    expect(alignTargetHeadings(file, [{ key: "n0", heading_text: "1 Intro" }, { key: "n1", heading_text: "2 Scope" }, { key: "n2", heading_text: "3 Missing" }])).toBeNull()
+  })
+
   it("một mục không điền được từ Spine ⇒ chỉ mục đó cờ vàng + `unwritten`, mục khác vẫn có nội dung", async () => {
     const broken: RenderedSection = { id: "fixed:4.1", number: "", heading: "3. Edited", level: 1, blocks: [{ type: "image", png: Buffer.from("not a png") }] }
     const result = await buildBaseFile(
@@ -351,6 +357,52 @@ describe("buildBaseFile — v2 về v1 (đổi ngược)", () => {
     const before = await regions(snapshot)
     const after = await regions(result.buffer)
     after.forEach((r, i) => expect(r.xml).toBe(before[i].xml))
+  })
+
+  it("bản chụp là file import còn heading con (nhiều heading hơn layout) ⇒ khớp theo chữ, heading con + thân đi theo mục cha, giữ nguyên văn", async () => {
+    const snapshot = await buildV1Source({ subHeading: true })
+    const render = vi.fn(async () => renderedDoc([section("fixed:4.1", "4 Edited", "Edited after migration")]))
+    const result = await buildBaseFile({
+      target: snapshot,
+      targetIsSnapshot: true,
+      targetHeadings: V1_HEADINGS.map((h, i) => ({ key: `n${i}`, heading_text: h.heading_text, section_id: h.section_id })),
+      oldHeadings: V1_HEADINGS,
+      pairing: { pairs: V1_HEADINGS.map((h, i) => ({ old_key: h.key, new_key: `n${i}`, by: "section_id" as const, score: 1, needs_review: false })), followers: [], ignored_new: [], split: [] },
+      groups: {
+        ...emptyGroups(),
+        edited_since: [{ id: "s:fixed:4.1", old_key: "fixed:4.1", heading_text: "4 Edited", changes: 1, last_at: "2026-11-01T00:00:00.000Z", chars: 10, choices: ["keep", "discard"], default: "keep" }]
+      },
+      decisions: [],
+      direction: "reverse",
+      source: null,
+      renderFromSpine: render
+    })
+    expect(result.problems).toEqual([])
+    const before = await regions(snapshot)
+    const after = await regions(result.buffer)
+    expect(after.map((r) => r.heading)).toEqual(before.map((r) => r.heading))
+    // Overview + heading con "Overview detail" (không nằm trong layout) nguyên văn, mục đã sửa dựng từ Spine
+    const at = (name: string) => after.findIndex((r) => r.heading === name)
+    for (const name of ["1 Introduction", "2 Overview", "Overview detail", "3 Extra Notes"]) expect(after[at(name)].xml).toBe(before[at(name)].xml)
+    expect(after[at("4 Edited")].xml).toContain("Edited after migration")
+  })
+
+  it("bản chụp thiếu heading của layout ⇒ vẫn báo target_headings_mismatch", async () => {
+    const snapshot = await buildV1Source({ subHeading: true })
+    const headings = [...V1_HEADINGS.map((h, i) => ({ key: `n${i}`, heading_text: h.heading_text, section_id: h.section_id })), { key: "n98", heading_text: "8 Not In File", section_id: "fixed:8.8" }, { key: "n99", heading_text: "9 Not In File", section_id: "fixed:9.9" }]
+    await expect(
+      buildBaseFile({
+        target: snapshot,
+        targetIsSnapshot: true,
+        targetHeadings: headings,
+        oldHeadings: V1_HEADINGS,
+        pairing: { pairs: [], followers: [], ignored_new: [], split: [] },
+        groups: emptyGroups(),
+        decisions: [],
+        direction: "reverse",
+        source: null
+      })
+    ).rejects.toMatchObject({ code: "target_headings_mismatch" })
   })
 })
 
