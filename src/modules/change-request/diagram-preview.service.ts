@@ -21,8 +21,13 @@ import { elementValue } from "./spine-location.js"
 
 export const DIAGRAM_PREVIEW_FAILED = "DIAGRAM_PREVIEW_FAILED"
 
-/** `after` = sơ đồ FlintFlow vẽ từ dữ liệu sau CR; `original` = ảnh gốc của file đang giữ ở chỗ đó. */
-export type DiagramPreviewVariant = "after" | "original"
+/**
+ * `after` = sơ đồ FlintFlow vẽ từ dữ liệu sau CR; `original` = ảnh gốc của file đang giữ ở chỗ đó.
+ * So sánh 3 cột của "hai người sửa cùng lúc" (BF §3.2) — mỗi cột là đúng hình người dùng thấy ở bản đó:
+ * `at_proposal` = hình của chỗ đó lúc AI soạn (ảnh gốc theo bản chụp trong xung đột), `current` = hình hiện tại (ảnh gốc nếu
+ * còn, đã thành chỗ vẽ lại thì sơ đồ FlintFlow vẽ từ dữ liệu hiện tại). `slot` của hai variant này đếm theo khối của chính bản đó.
+ */
+export type DiagramPreviewVariant = "after" | "original" | "at_proposal" | "current"
 
 export interface DiagramPreview {
   image: Buffer
@@ -78,22 +83,66 @@ export const diagramPreview = async (
   const locations = await ChangeLocation.find({ projectId: cr.projectId, cr_id: cr.cr_id })
   const loc = locations.find((l) => l.location_id === locationId)
   const custom = loc && isDiagramLocation(loc) ? (elementValue(spine, loc.path) as CustomSection | undefined) : undefined
+
+  if (options.variant === "at_proposal") {
+    const snapshot = loc && isDiagramLocation(loc) ? parseSection(loc.conflict?.at_proposal_text) : undefined
+    const block = snapshot ? findPreviewBlock({ custom_sections: [snapshot] }, snapshot, kind, ownerId, options.slot) : undefined
+    // Lúc AI soạn chỗ này đã là chỗ vẽ lại (không còn ảnh gốc): dữ liệu lúc đó không còn để vẽ lại ⇒ FE in chữ thay ảnh
+    return originalImage(projectId, block, deps)
+  }
+  if (options.variant === "current") {
+    // Không có `slot`: chỗ đã thành chỗ vẽ lại (bỏ ảnh) không còn là "hình gốc" ⇒ tìm theo khối hình cùng loại, cùng chủ
+    const block = custom
+      ? (findPreviewBlock(spine, custom, kind, ownerId, options.slot) ??
+        (options.slot ? undefined : custom.blocks.find((b) => b.kind === "image" && b.diagram?.kind === kind && (b.diagram.owner_id ?? null) === ownerId)))
+      : undefined
+    if (!block) throw new Mode1Error("CR_LOCATION_NOT_FOUND", "Chỗ này không giữ hình gốc loại sơ đồ đó")
+    if (block.image_ref) return originalImage(projectId, block, deps)
+    return renderPreview(projectId, spine, kind, ownerId, options.part, options.slot, deps)
+  }
+
   const block = custom ? findPreviewBlock(spine, custom, kind, ownerId, options.slot) : undefined
   // Chỗ mới chèn (hoặc chỗ chỉ còn là giữ chỗ) chưa có trong Spine hiện tại: chỉ xem được hình sau CR
   const slotInAfter = options.slot && options.variant !== "original" && custom ? originalSlots(spineAfterAllLocations(spine, locations), kind).some((s) => s.key === options.slot && s.customId === custom.id) : false
   if (!block && !slotInAfter) throw new Mode1Error("CR_LOCATION_NOT_FOUND", "Chỗ này không giữ hình gốc loại sơ đồ đó")
 
-  if (options.variant === "original") {
-    const image = block?.image_ref ? await deps.loadOriginalImage(projectId, block.image_ref) : null
-    if (!image) throw new ApiError(404, "Không đọc được ảnh gốc của tài liệu", DIAGRAM_PREVIEW_FAILED)
-    return { image: Buffer.from(image.data, "base64"), mime: image.mime === "image/jpeg" ? "image/jpeg" : "image/png", parts: 1 }
-  }
+  if (options.variant === "original") return originalImage(projectId, block, deps)
 
   // Có `slot`: áp cả đề xuất của vị trí sơ đồ (khối giữ chỗ / chỗ mới) rồi lấy đúng phần của chỗ đó
   const after = options.slot ? spineAfterAllLocations(spine, locations) : spineAfterCr(spine, locations)
-  const rendered = partsOfSlot(renderKind(after, kind, ownerId, await deps.renderContext(projectId)), options.slot)
-  const chosen = rendered[options.part ?? 0]
-  if (!chosen) throw new ApiError(404, "Sơ đồ này không có dữ liệu để vẽ sau change request", DIAGRAM_PREVIEW_FAILED)
+  return renderPreview(projectId, after, kind, ownerId, options.part, options.slot, deps)
+}
+
+const parseSection = (text: string | null | undefined): CustomSection | undefined => {
+  if (!text) return undefined
+  try {
+    const value = JSON.parse(text) as CustomSection
+    return Array.isArray(value?.blocks) ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Ảnh gốc của file ở khối `block` (không có ảnh / không đọc được ⇒ 404). */
+const originalImage = async (projectId: string, block: CustomBlock | undefined, deps: DiagramPreviewDeps): Promise<DiagramPreview> => {
+  const image = block?.image_ref ? await deps.loadOriginalImage(projectId, block.image_ref) : null
+  if (!image) throw new ApiError(404, "Không đọc được ảnh gốc của tài liệu", DIAGRAM_PREVIEW_FAILED)
+  return { image: Buffer.from(image.data, "base64"), mime: image.mime === "image/jpeg" ? "image/jpeg" : "image/png", parts: 1 }
+}
+
+/** Sơ đồ FlintFlow vẽ từ `source` (phần `part`, chỉ phần của chỗ `slot` khi có). */
+const renderPreview = async (
+  projectId: string,
+  source: Spine,
+  kind: OriginalDiagramKind,
+  ownerId: string | null,
+  part: number | undefined,
+  slot: string | undefined,
+  deps: DiagramPreviewDeps
+): Promise<DiagramPreview> => {
+  const rendered = partsOfSlot(renderKind(source, kind, ownerId, await deps.renderContext(projectId)), slot)
+  const chosen = rendered[part ?? 0]
+  if (!chosen) throw new ApiError(404, "Sơ đồ này không có dữ liệu để vẽ", DIAGRAM_PREVIEW_FAILED)
   const compiled = chosen.format === "svg" ? await compileSvg(chosen, deps) : await compileWithFix(kind, chosen.source, deps)
   if (!compiled.ok) throw new ApiError(422, "Chưa vẽ được hình xem trước - máy chủ vẽ hình chưa sẵn sàng hoặc sơ đồ lỗi bố cục", DIAGRAM_PREVIEW_FAILED)
   try {

@@ -53,7 +53,9 @@ const docIdOf = (value: Row): string =>
 
 const blockText = (b: CustomBlock): string => {
   if (b.kind === "table") return (b.rows ?? []).map((r) => r.join(" | ")).join("\n")
-  if (b.kind === "image") return b.text ? `[${b.text}]` : "[hình]"
+  // Chỗ hình gốc đã bỏ ảnh để in sơ đồ FlintFlow vẽ lại (`image_ref` rỗng, còn `diagram`) phải khác chữ với ảnh gốc —
+  // không thì so sánh 3 cột của "hai người sửa cùng lúc" in "[hình]" ở cả ba dòng, không thấy hình nào bị đổi
+  if (b.kind === "image") return !b.image_ref && b.diagram ? "[hình vẽ lại từ dữ liệu]" : b.text ? `[${b.text}]` : "[hình]"
   return b.text ?? ""
 }
 
@@ -94,7 +96,81 @@ export const elementText = (value: unknown): string => {
   return [main, ...flows].filter(Boolean).join("\n")
 }
 
-const elementLabel = (value: unknown): string => {
+/** Field `elementText` đã in (hoặc không mang nghĩa với người đọc) — không in lại ở phần "field khác đã đổi". */
+const TEXT_SHOWN_FIELDS = new Set<string>([
+  ...BODY_FIELDS, ...DETAIL_FIELDS, ...STEP_LIST_FIELDS,
+  "id", "code", "blocks", "validations", "flow_lines",
+  "source_ref", "source_quote", "statement_vi", "queue_order", "order", "detail_status", "context"
+])
+
+/** Nhãn người đọc của field ngoài chữ chính (mã field là tên nội bộ, không in lên UI). */
+const EXTRA_FIELD_LABELS: Readonly<Record<string, string>> = {
+  actor_ids: "Actor",
+  feature_ids: "Tính năng",
+  feature_id: "Tính năng",
+  function_ids: "Chức năng",
+  primary_function_id: "Chức năng chính",
+  screen_id: "Màn hình",
+  role_id: "Vai trò",
+  action: "Hành động",
+  priority: "Độ ưu tiên",
+  category: "Nhóm",
+  kind: "Loại",
+  type: "Loại",
+  includes: "Include",
+  extends: "Extend",
+  release: "Đợt phát hành",
+  required: "Bắt buộc",
+  attributes: "Thuộc tính",
+  relations: "Quan hệ",
+  states: "Trạng thái",
+  transitions: "Chuyển trạng thái",
+  tier: "Mức",
+  stability: "Độ ổn định",
+  risk: "Rủi ro",
+  platforms: "Nền tảng",
+  is_popup: "Dạng popup",
+  flow_to: "Chuyển tới",
+  flows_in: "Luồng vào",
+  flows_out: "Luồng ra",
+  parent_id: "Thuộc",
+  tabs: "Tab"
+}
+
+/** Giá trị một field ngoài chữ chính, dạng câu: danh sách nối ", ", phần tử con theo chữ chính của nó. */
+const fieldValueText = (value: unknown): string => {
+  if (value === null || value === undefined || value === "") return "-"
+  if (typeof value === "string") return value
+  if (typeof value === "boolean") return value ? "có" : "không"
+  if (typeof value === "number") return String(value)
+  if (Array.isArray(value)) return value.length ? value.map((v) => (typeof v === "string" ? v : elementText(v) || elementLabel(v) || "…")).join(", ") : "-"
+  return elementText(value) || elementLabel(value) || "…"
+}
+
+/**
+ * Chữ ba bản của màn so sánh 3 cột (BF §3.2 "hai người sửa cùng lúc"): chữ chính (`elementText`) + mỗi field ngoài chữ chính
+ * mà ba bản khác nhau một dòng "Nhãn: giá trị". Không có phần này thì người khác đổi actor / độ ưu tiên / màn liên kết… vẫn
+ * chặn ghi đúng mà ba dòng giống hệt nhau, người dùng không thấy khác ở đâu. Bản không có (`null`) giữ `null`.
+ */
+export const conflictTexts = (versions: readonly (string | null | undefined)[]): (string | null)[] => {
+  const values = versions.map((v) => (v ? parse(v) : undefined))
+  const rows = values.map((v) => (isRow(v) && !Array.isArray(v.blocks) ? v : null))
+  const keys = [...new Set(rows.flatMap((r) => (r ? Object.keys(r) : [])))].filter((k) => !TEXT_SHOWN_FIELDS.has(k))
+  const differing = keys.filter((k) => {
+    const shown = rows.filter((r): r is Row => r !== null).map((r) => JSON.stringify(r[k] ?? null))
+    return new Set(shown).size > 1
+  })
+  return versions.map((text, i) => {
+    if (text === null || text === undefined) return null
+    const base = text ? elementText(values[i]) : ""
+    const row = rows[i]
+    if (!row || !differing.length) return base
+    const extra = differing.map((k) => `${EXTRA_FIELD_LABELS[k] ?? "Thông tin khác"}: ${fieldValueText(row[k])}`)
+    return [base, ...extra].filter(Boolean).join("\n")
+  })
+}
+
+const elementLabel =(value: unknown): string => {
   if (!isRow(value)) return ""
   if (Array.isArray(value.blocks)) {
     const blocks = value.blocks as CustomBlock[]
