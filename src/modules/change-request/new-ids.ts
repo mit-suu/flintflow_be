@@ -54,7 +54,15 @@ type IdLocation = Pick<IChangeLocation, "location_id" | "conclusion" | "proposal
  * `retired` (FLF-474): mã đã từng bị xoá của dự án (`spine/change-log.ts` `retiredIds`) — model nhìn Spine hiện tại
  * nên rất hay tự đặt đúng mã vừa bị xoá (lớn nhất trong khuôn); coi mã đó cũng là "đã dùng" để không bị cấp lại.
  */
-export const reassignDuplicateIds = <L extends IdLocation>(spine: Spine, locations: readonly L[], retired: RetiredIds = new Map()): L[] => {
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+/** Thay mã cũ đứng riêng (không dính chữ số / dấu chấm, nên FR-3.9.1 không ăn vào FR-3.9.13) trong chuỗi JSON của op. */
+const renameFreshIds = (json: string, renames: ReadonlyMap<string, string>): string => {
+  let out = json
+  for (const [from, to] of renames) out = out.replace(new RegExp(`(?<![\\w.])${escapeRe(from)}(?![\\d.]*\\d)`, "g"), to)
+  return out
+}
+
+export const reassignDuplicateIds =<L extends IdLocation>(spine: Spine, locations: readonly L[], retired: RetiredIds = new Map()): L[] => {
   const taken = new Map<string, Set<string>>()
   const takenIn = (collection: string): Set<string> => {
     let set = taken.get(collection)
@@ -101,11 +109,13 @@ export const reassignDuplicateIds = <L extends IdLocation>(spine: Spine, locatio
   for (const l of edits) {
     let touched = false
     const ops = l.proposal!.spine_ops.map((op) => {
-      if (freshRenames.size && isRecord(op) && !addCollection(op) && "value" in op) {
-        const next = remap(op.value, freshRenames)
-        if (JSON.stringify(next) !== JSON.stringify(op.value)) {
+      if (freshRenames.size && isRecord(op) && !addCollection(op)) {
+        // đổi cả đường dẫn (`functions[id=FR-3.9.13].validations[]`) lẫn mã con (`FR-3.9.13-V1`) theo mã mới
+        const before = JSON.stringify(op)
+        const after = renameFreshIds(before, freshRenames)
+        if (after !== before) {
           touched = true
-          return { ...op, value: next }
+          return JSON.parse(after) as typeof op
         }
         return op
       }

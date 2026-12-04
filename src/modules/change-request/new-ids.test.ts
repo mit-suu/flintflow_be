@@ -103,6 +103,17 @@ describe("reassignDuplicateIds - mã chức năng theo nhóm tính năng", () =>
     expect((msg.proposal!.spine_ops[0] as { value: { function_ids: string[] } }).value.function_ids).toEqual(["FR-3.6.6"])
   })
 
+  it("op lồng theo đường dẫn chức năng mới (`functions[id=FR-3.9.13].validations[]`) đổi cả đường dẫn lẫn mã con", () => {
+    const fn = loc("L063", [
+      { op: "add", path: "functions[]", value: { id: "FR-3.9.13", feature_id: "F-3.6", name: "Open Class Section" } },
+      { op: "add", path: "functions[id=FR-3.9.13].validations[]", value: { id: "FR-3.9.13-V1", statement: "x" } }
+    ])
+    const other = loc("L010", [{ op: "set", path: "use_cases[id=UC05].function_ids", value: ["FR-3.9.1"] }])
+    reassignDuplicateIds(fap(), [fn, other])
+    expect(fn.proposal!.spine_ops[1]).toMatchObject({ path: "functions[id=FR-3.6.5].validations[]", value: { id: "FR-3.6.5-V1" } })
+    expect((other.proposal!.spine_ops[0] as { value: unknown }).value).toEqual(["FR-3.9.1"])
+  })
+
   it("đã đúng nhóm và chưa dùng ⇒ giữ nguyên", () => {
     const fn = loc("L001", [{ op: "add", path: "functions[]", value: { id: "FR-3.6.5", feature_id: "F-3.6", name: "Drop Class" } }])
     expect(reassignDuplicateIds(fap(), [fn])).toEqual([])
