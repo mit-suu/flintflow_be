@@ -28,7 +28,7 @@ describe("mục khung thiếu không đo được", () => {
   const run = (templateFilled: string[]) =>
     runDeterministicCheck({ ...base, custom_sections: [] }, [], {
       ruleProfile: { exclude: new Set(), downgrade: new Set(), templateLayout: new Set(["fixed:4.2.4", "fixed:5.5"]), templateMissing: new Set(["fixed:4.2.4", "fixed:5.5", "fixed:9.9"]), templateFilled: new Set(templateFilled) }
-    }).filter((f) => f.rule_id === "template_section_migration_missing").map((f) => f.section_id)
+    }).filter((f) => f.rule_id === "template_section_empty").map((f) => f.section_id)
 
   it("mục viết được qua mảng riêng (4.2.4, 5.5) cờ đỏ tới khi được đánh dấu đã viết; mục không có đường viết (9.9) không bắn (không có cách xoá cờ)", () => {
     expect(run([])).toEqual(["fixed:4.2.4", "fixed:5.5"])

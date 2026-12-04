@@ -30,12 +30,12 @@ const withSystemNameStep = (s: Spine, status: StepStatus): void => {
 }
 
 describe("RULES", () => {
-  it("17 luật đỏ + 38 luật vàng (luật câu chữ 29148: loophole, absolute_claim, tbd_left, must_not_shall, compound_requirement, statement_stale; tầng 3 theo luật: duplicate_name, vague_wording, source_missing; tầng 2: content_type_missing; mục mẫu chuẩn thiếu: standard_section_missing; theo flow 18/11: template_section_empty và original_text_mentions_changed đỏ, section_stale_at_baseline và section_awaiting_reaccept vàng; FLF-428: screen_no_actor; FLF-418: sequence_component_missing; FLF-278: template_section_absent / _empty; FLF-365: verification_orphan; FLF-366: original_text_mentions_changed; FLF-370: actor_generalization_missing; FLF-483: actor_no_usecase); mọi luật đỏ không waive được (FLF-329)", () => {
-    expect(RULES.filter((r) => r.level === "red")).toHaveLength(17)
+  it("16 luật đỏ + 38 luật vàng (luật câu chữ 29148: loophole, absolute_claim, tbd_left, must_not_shall, compound_requirement, statement_stale; tầng 3 theo luật: duplicate_name, vague_wording, source_missing; tầng 2: content_type_missing; mục mẫu chuẩn thiếu: standard_section_missing; theo flow 18/11: template_section_empty và original_text_mentions_changed đỏ, section_stale_at_baseline và section_awaiting_reaccept vàng; FLF-428: screen_no_actor; FLF-418: sequence_component_missing; FLF-278: template_section_absent / _empty; FLF-365: verification_orphan; FLF-366: original_text_mentions_changed; FLF-370: actor_generalization_missing; FLF-483: actor_no_usecase); mọi luật đỏ không waive được (FLF-329)", () => {
+    expect(RULES.filter((r) => r.level === "red")).toHaveLength(16)
     // FLF-177: thêm screen_placeholder (BUG-03), function_without_uc (BUG-12),
     // derived_from_changed_assumption (BUG-14); mode 1 §4.13: original_diagram_stale;
     // FLF-225: orphan_entity, unresolved_many_to_many (ERD); actor_generalization_invalid, actor_generalization_children_unlisted; screen_actor_ambiguous đã bỏ cùng làn của luồng màn;
-    // FLF-370: actor_generalization_missing; FLF-365: verification_orphan; FLF-366: original_text_mentions_changed; đổi mẫu: template_section_migration_missing (đỏ) + section_reference_after_migration (vàng)
+    // FLF-370: actor_generalization_missing; FLF-365: verification_orphan; FLF-366: original_text_mentions_changed; đổi mẫu: mục thiếu dùng chung template_section_empty (đỏ) + section_reference_after_migration (vàng)
     // FLF-418: sequence_component_missing
     // FLF-428: screen_no_actor
     expect(RULES.filter((r) => r.level === "yellow")).toHaveLength(38)

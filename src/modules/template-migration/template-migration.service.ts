@@ -74,6 +74,7 @@ import {
   type PairOptions,
   type PairingResult
 } from "./pair-sections.js"
+import { changedPlacements, placementItemIds, reclaimChoices, revertPairs } from "./revert-placement.js"
 import {
   TemplateMigration,
   stateUpdate,
@@ -486,6 +487,7 @@ export const startMigration = async (ctx: MigrationContext, input: StartInput): 
       from,
       to: prepared.to,
       pairing: prepared.pairing,
+      pairing_initial: prepared.pairing,
       analysis: prepared.analysis,
       groups: prepared.groups,
       decisions: [],
@@ -556,6 +558,8 @@ export interface MigrationDto {
   decisions: { id: string; choice: string }[]
   /** Mục bắt buộc chọn mà chưa có quyết định — phải rỗng mới `ready` được. */
   undecided: string[]
+  /** Mục cũ (old_key) BA đã đổi chỗ so với gợi ý ban đầu — chỉ các mục này "trả về gợi ý ban đầu" được (`POST …/placements/revert`). */
+  placement_changed: string[]
   language: { source: string; target: string; needs_translation: boolean; /** Chỉ đổi ngôn ngữ tài liệu (dự án mode 2 / chuyển từ FPT): không dịch Spine, không credit. */ switches_document_language: boolean }
   /** D9 (FLF-471): đơn vị dịch không ra chữ hợp lệ dù đã thử lại — tài liệu giữ chữ gốc ở đúng các mục này. `null` = chưa áp dụng / không cần dịch. */
   translation_summary: { translated: number; untranslated: number; sections: { section_id: string; title: string }[] } | null
@@ -646,6 +650,7 @@ export const toDto = async (doc: ITemplateMigration, spineHint?: Spine | null): 
     groups: missingAfterMoves(doc.groups, doc.decisions),
     decisions: doc.decisions.map((d) => ({ id: d.id, choice: readChoice(doc.groups, d.id, d.choice) })),
     undecided: settleDecisions(doc.groups, doc.decisions).undecided,
+    placement_changed: changedPlacements(doc.pairing_initial ?? doc.pairing, doc.pairing, doc.groups, doc.decisions),
     language: { source: doc.from.language, target: toUserLocale(doc.to.language) ?? "en", needs_translation: doc.needs_translation, switches_document_language: doc.language_switch_only },
     translation_summary: translationSummaryOf(doc, spine),
     credit_estimate: await estimateOf(doc, spine),
@@ -735,6 +740,35 @@ export const patchPairs = async (ctx: MigrationContext, id: string, edits: reado
     if (err instanceof PairEditError) throw badRequest(err.message, "pairs", edits.map((e) => e.old_key))
     throw err
   }
+  return savePairing(doc, pairing, new Set())
+}
+
+/**
+ * Trả các mục cũ về chỗ hệ thống gợi ý lúc chuẩn bị: cặp / mục bị tách của `pairing_initial` (mục mẫu mới đã có mục khác thì không giành
+ * lại), bỏ quyết định đặt chỗ của chúng (dòng đoán lại thành chưa chắc). Bản ghi cũ không có `pairing_initial` ⇒ chỉ bỏ quyết định.
+ */
+export const revertPlacements = async (ctx: MigrationContext, id: string, oldKeys: readonly string[]): Promise<MigrationDto> => {
+  const doc = await load(ctx, id)
+  if (!REVIEW_STATES.includes(doc.state)) throw invalidState(doc.state, REVIEW_STATES)
+  const known = new Set(doc.pairing.pairs.map((p) => p.old_key))
+  const unknown = oldKeys.filter((k) => !known.has(k))
+  if (unknown.length) throw badRequest("Có mục không thuộc danh sách ghép của lần đổi mẫu này.", "old_keys", unknown)
+  const keys = new Set(oldKeys)
+  const initial = doc.pairing_initial ?? doc.pairing
+  const pairing = revertPairs(doc.pairing, initial, keys)
+  return savePairing(doc, pairing, keys, { choices: reclaimChoices(initial, pairing, keys), by: new mongoose.Types.ObjectId(ctx.actor.userId) })
+}
+
+/**
+ * Ghi cặp mới + phân nhóm lại (không AI); quyết định còn hợp lệ được giữ, trừ quyết định đặt chỗ của `clearFor`. `seed`: quyết định đặt sẵn
+ * theo mục cũ (old_key ⇒ lựa chọn), chỉ khi lựa chọn có trong nhóm mới. Về `mapping_review`.
+ */
+const savePairing = async (
+  doc: ITemplateMigration,
+  pairing: PairingResult,
+  clearFor: ReadonlySet<string>,
+  seed?: { choices: ReadonlyMap<string, string>; by: mongoose.Types.ObjectId }
+): Promise<MigrationDto> => {
   const groups = classify({
     old: doc.from.headings,
     neu: doc.to.headings,
@@ -744,7 +778,16 @@ export const patchPairs = async (ctx: MigrationContext, id: string, edits: reado
     edited: doc.analysis.edited,
     ...classifyExtras(doc.analysis)
   })
-  const decisions = settleDecisions(groups, doc.decisions).decisions.map((d) => ({ id: d.id, choice: d.choice, at: d.at, by: d.by }))
+  const cleared = new Set([...placementItemIds(doc.groups, clearFor), ...placementItemIds(groups, clearFor)])
+  const kept = doc.decisions.filter((d) => !cleared.has(d.id))
+  if (seed?.choices.size) {
+    const now = new Date()
+    for (const e of groups.extra) {
+      const choice = seed.choices.get(e.old_key)
+      if (choice && e.choices.includes(choice)) kept.push({ id: e.id, choice, at: now, by: seed.by })
+    }
+  }
+  const decisions = settleDecisions(groups, kept).decisions.map((d) => ({ id: d.id, choice: d.choice, at: d.at, by: d.by }))
   const updated = await TemplateMigration.findOneAndUpdate(
     { _id: doc._id, state: { $in: ["mapping_review", "decisions"] }, updatedAt: doc.updatedAt },
     { $set: stateUpdate("mapping_review", { pairing, groups, decisions, resolved_items: [] }) },
@@ -796,7 +839,7 @@ export const patchMapping = async (ctx: MigrationContext, id: string, edits: rea
   const decisions = settleDecisions(prepared.groups, doc.decisions).decisions.map((d) => ({ id: d.id, choice: d.choice, at: d.at, by: d.by }))
   const updated = await TemplateMigration.findOneAndUpdate(
     { _id: doc._id, state: "mapping_review", updatedAt: doc.updatedAt },
-    { $set: { to: prepared.to, pairing: prepared.pairing, analysis: prepared.analysis, groups: prepared.groups, warnings: prepared.warnings, decisions, resolved_items: [] } },
+    { $set: { to: prepared.to, pairing: prepared.pairing, pairing_initial: prepared.pairing, analysis: prepared.analysis, groups: prepared.groups, warnings: prepared.warnings, decisions, resolved_items: [] } },
     { returnDocument: "after" }
   )
   if (!updated) throw new ApiError(409, "Lần đổi mẫu vừa được người khác cập nhật. Tải lại rồi thử lại.", "TEMPLATE_MIGRATION_CONFLICT")

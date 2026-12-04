@@ -61,7 +61,7 @@ describe("version đã phát hành không phụ thuộc lần đổi mẫu sau �
 })
 
 describe("mục để trống sau đổi mẫu chặn phát hành", () => {
-  it("cờ đỏ cho tới khi mục có chữ thật; không kèm template_section_empty", async () => {
+  it("cờ đỏ template_section_empty (một cờ cho mục) cho tới khi mục có chữ thật", async () => {
     const { projectId } = await importedProject()
     await addCustomSection(projectId, null)
     await simulateMigration(projectId)
@@ -72,8 +72,7 @@ describe("mục để trống sau đổi mẫu chặn phát hành", () => {
 
     const blocked = await flagsService.recompute(projectId, { by: "test", ruleProfile: await mode1RuleProfileFor(projectId), atBaseline: true })
     const open = blocked.flags.filter((f) => f.resolved_at === null)
-    expect(open.filter((f) => f.rule_id === "template_section_migration_missing").map((f) => [f.level, f.section_id])).toEqual([["red", MISSING]])
-    expect(open.some((f) => f.rule_id === "template_section_empty" && f.section_id === MISSING)).toBe(false)
+    expect(open.filter((f) => f.rule_id === "template_section_empty").map((f) => [f.level, f.section_id])).toEqual([["red", MISSING]])
 
     // Viết nội dung thật vào mục ⇒ recompute đóng cờ
     const spine = (await spineRepository.get(projectId))!
@@ -83,7 +82,7 @@ describe("mục để trống sau đổi mẫu chặn phát hành", () => {
       ops: [{ op: "add", path: "custom_sections[id=CSMISS].blocks[]", value: { kind: "paragraph", text: "Phạm vi gồm đăng nhập và báo cáo.", rows: null, image_ref: null } }]
     })
     const cleared = await flagsService.recompute(projectId, { by: "test", ruleProfile: await mode1RuleProfileFor(projectId), atBaseline: true })
-    expect(cleared.flags.some((f) => f.rule_id === "template_section_migration_missing" && f.resolved_at === null)).toBe(false)
+    expect(cleared.flags.some((f) => f.rule_id === "template_section_empty" && f.resolved_at === null)).toBe(false)
   })
 })
 
@@ -105,7 +104,7 @@ describe("heading nhóm của mẫu đích không chặn phát hành (test tay 1
     const profile = (await ruleProfileOf(projectId))!
     expect([...(profile.templateMissing ?? [])]).toEqual([MISSING])
     const recomputed = await flagsService.recompute(projectId, { by: "test", ruleProfile: await mode1RuleProfileFor(projectId), atBaseline: true })
-    const red = recomputed.flags.filter((f) => f.resolved_at === null && f.rule_id === "template_section_migration_missing").map((f) => f.section_id)
+    const red = recomputed.flags.filter((f) => f.resolved_at === null && f.rule_id === "template_section_empty").map((f) => f.section_id)
     expect(red).toEqual([MISSING])
   })
 })

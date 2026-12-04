@@ -46,6 +46,32 @@ router.post("/:id/template-migrations", authMiddleware, editor, controller.recei
 router.get("/:id/template-migrations", authMiddleware, editor, controller.list)
 router.get("/:id/template-migrations/:migrationId", authMiddleware, editor, controller.get)
 router.patch("/:id/template-migrations/:migrationId/pairs", authMiddleware, editor, controller.patchPairs)
+/**
+ * @swagger
+ * /api/v1/projects/{projectId}/template-migrations/{migrationId}/placements/revert:
+ *   post:
+ *     summary: "FLF-525 - Trả mục cũ về chỗ hệ thống gợi ý ban đầu (kéo thẻ về cột mục cũ / bấm × trên chip)"
+ *     tags: [Template migration]
+ *     security:
+ *       - BearerAuth: []
+ *     parameters:
+ *       - { in: path, name: projectId, required: true, schema: { type: string } }
+ *       - { in: path, name: migrationId, required: true, schema: { type: string } }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [old_keys]
+ *             properties:
+ *               old_keys: { type: array, items: { type: string }, minItems: 1, maxItems: 1000 }
+ *     responses:
+ *       200: { description: "MigrationDto - placement_changed liệt kê mục cũ còn khác gợi ý ban đầu (mục mẫu mới ban đầu đã có mục khác ⇒ chưa trả về được)" }
+ *       400: { description: "VALIDATION_ERROR - old_key không thuộc lần đổi mẫu" }
+ *       409: { description: "TEMPLATE_MIGRATION_INVALID_STATE, TEMPLATE_MIGRATION_CONFLICT" }
+ */
+router.post("/:id/template-migrations/:migrationId/placements/revert", authMiddleware, editor, controller.revertPlacements)
 router.patch("/:id/template-migrations/:migrationId/mapping", authMiddleware, editor, controller.patchMapping)
 router.post("/:id/template-migrations/:migrationId/confirm-mapping", authMiddleware, editor, controller.confirmMapping)
 router.patch("/:id/template-migrations/:migrationId/decisions", authMiddleware, editor, controller.patchDecisions)

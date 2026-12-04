@@ -1,7 +1,7 @@
 /**
  * deterministic-check.ts
  * ─────────────────────────────────────────────────────────────────
- * 17 luật cờ đỏ (srs-spine.md §7, tầng 3 theo luật: trùng tên, từ mơ hồ, thiếu nguồn; mục của mẫu bắt buộc còn trống; đoạn nguyên
+ * 16 luật cờ đỏ (srs-spine.md §7, tầng 3 theo luật: trùng tên, từ mơ hồ, thiếu nguồn; mục của mẫu bắt buộc còn trống; đoạn nguyên
  * văn nhắc phần tử đã đổi) + 30 luật vàng (cardinality §8.1, quan hệ và đặt tên use case, tên hệ thống, loại nội dung theo 29148,
  * mục mẫu chuẩn còn thiếu, "cần xem lại" sau khi Lead từ chối baseline) = 31. Số luật cụ thể: `RULES`.
  * Hàm thuần trên đồ thị khoá, KHÔNG gọi model. Chỉ cờ đỏ chặn `baselines[]`.
@@ -93,12 +93,11 @@ export const RULES: readonly RuleDef[] = Object.freeze([
   rule("unresolved_many_to_many", "yellow", true),
   // FLF-278 trên FLF-335/336 — chế độ 3 (mẫu bắt buộc): chỉ chạy khi hồ sơ luật mang layout của mẫu
   rule("template_section_absent", "yellow", true),
-  // Mục riêng của mẫu bắt buộc chưa có chữ thật ⇒ đỏ (thiếu mục bắt buộc). Tự gỡ khi mục có nội dung (soạn qua chat hoặc CR)
+  // Mục của mẫu chưa có chữ thật ⇒ đỏ (thiếu mục bắt buộc). Tự gỡ khi mục có nội dung (soạn qua chat hoặc CR). Gồm cả mục của mẫu mới
+  // mà lần đổi mẫu để trống (cùng một chuyện "mục của mẫu còn trống", xử lý y như lúc import)
   rule("template_section_empty", "red", false),
   // Mục của mẫu chuẩn mà khung file không có (khi không chọn "Bổ sung các mục còn thiếu"): nhắc, không chặn
   rule("standard_section_missing", "yellow", true),
-  // Sau đổi mẫu: mục của mẫu mới mà tài liệu cũ không có — để trống, chặn phát hành tới khi BA viết (không waive được)
-  rule("template_section_migration_missing", "red", false),
   // Sau đổi mẫu: nội dung còn nhắc "mục x.y" theo đánh số cũ — BA kiểm lại tham chiếu
   rule("section_reference_after_migration", "yellow", true),
   // FLF-418: dự án vẽ Sequence mức thành phần nhưng function đã có sơ đồ còn thiếu `component_interactions` (đang vẽ mức hệ thống)
@@ -196,8 +195,8 @@ export interface RuleProfile {
   templateFilled?: ReadonlySet<string>
   /**
    * Sau đổi mẫu (`TemplateProfile.migration_missing_sections`): mục của mẫu đích bị để trống. Mỗi mục còn trống ⇒ cờ đỏ
-   * `template_section_migration_missing` (suy từ danh sách này nên recompute không tự đóng khi mục chưa viết); chính các mục
-   * này không bắn `template_section_empty`.
+   * `template_section_empty` như mục trống lúc import, nhưng đo theo `migrationSectionWritten` (gồm cả mục khung `fixed:*` của mẫu
+   * chuẩn); nhánh mục riêng thường bỏ qua các mục này để không ra hai cờ cho một mục.
    */
   templateMissing?: ReadonlySet<string>
   /** `section_id` ⇒ heading của mục trong mẫu hiện tại (`TemplateProfile.layout`; mục FPT kèm số Word, FLF-411 #19) — tên mục trong câu cờ lấy từ đây. */
@@ -1075,10 +1074,6 @@ const standardSectionMissing = (spine: Spine, layout: ReadonlySet<string>, kept:
   )
 
 /**
- * Mục của mẫu đích mà lần đổi mẫu để trống (D7): đỏ tới khi có chữ thật. Mục riêng đo như `template_section_empty`; mục khung đo
- * bằng `SECTION_HAS_DATA` (mục ngoài bảng không soi được ⇒ không cờ — không có cách nào xoá cờ).
- */
-/**
  * Mục của mẫu đích mà lần đổi mẫu để trống đã có chữ thật chưa. Mục riêng đã bị xoá (không còn trong Spine) tính là không cần viết.
  * Mục khung ngoài bảng `SECTION_HAS_DATA`: phần nhỏ của mẫu (`slot:*`) đo bằng dữ liệu của slot; còn lại không đo được ⇒ coi là đã viết.
  */
@@ -1098,15 +1093,19 @@ const migrationSectionName = (id: string, spine: Spine, headings: ReadonlyMap<st
   return id.startsWith("fixed:") ? `Mục ${label}` : capitalize(label)
 }
 
+/**
+ * Mục của mẫu đích mà lần đổi mẫu để trống (D7) ⇒ `template_section_empty` (cùng luật, câu cờ, cách soạn với mục trống lúc import) tới khi
+ * có chữ thật. Mục riêng đo như nhánh import; mục khung đo bằng `SECTION_HAS_DATA` (mục ngoài bảng không soi được ⇒ không cờ).
+ */
 const migrationMissing = (spine: Spine, missing: ReadonlySet<string>, filled: ReadonlySet<string> = new Set(), headings?: ReadonlyMap<string, string>): FlagCandidate[] =>
   [...missing].flatMap((id): FlagCandidate[] => {
     if (migrationSectionWritten(spine, id, filled)) return []
     return [{
       level: "red",
-      rule_id: "template_section_migration_missing",
+      rule_id: "template_section_empty",
       section_id: id,
       target_id: null,
-      message: `${migrationSectionName(id, spine, headings)} có trong mẫu mới nhưng tài liệu cũ không có — chưa chốt bản được tới khi viết nội dung`,
+      message: `${migrationSectionName(id, spine, headings)} của mẫu chưa có nội dung`,
       remediation_step: ownerStepOf(id, spine)
     }]
   })

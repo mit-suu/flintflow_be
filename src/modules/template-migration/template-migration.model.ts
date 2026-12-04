@@ -126,6 +126,8 @@ export interface ITemplateMigration extends Document {
   from: MigrationFrom
   to: MigrationTo
   pairing: PairingResult
+  /** Cặp hệ thống gợi ý lúc chuẩn bị (trước mọi sửa tay của BA) — "trả về gợi ý ban đầu" đọc ở đây. Bản ghi cũ không có. */
+  pairing_initial?: PairingResult
   /** Dữ liệu đầu vào của `classify` ngoài heading — lưu để phân nhóm lại khi BA sửa cặp mà không đọc lại file. */
   analysis: MigrationAnalysis
   groups: MigrationGroups
@@ -225,6 +227,7 @@ const templateMigrationSchema = new Schema<ITemplateMigration>(
       required: true
     },
     pairing: { type: Schema.Types.Mixed, required: true },
+    pairing_initial: { type: Schema.Types.Mixed, default: undefined },
     analysis: { type: Schema.Types.Mixed, required: true },
     groups: { type: Schema.Types.Mixed, required: true },
     decisions: {
