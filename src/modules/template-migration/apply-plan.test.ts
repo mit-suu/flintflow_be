@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { createEmptySpine } from "../spine/spine.repository.js"
 import type { Change, Spine } from "../spine/spine.types.js"
-import { addCustomOps, choiceOf, customIdAllocator, isMigrationTxn, migrationTxn, selectReverseChanges, withSnapshotContinuations } from "./apply-plan.js"
+import { addCustomOps, choiceOf, customIdAllocator, isMigrationTxn, migrationTxn, selectReverseChanges, violationTarget, withSnapshotContinuations } from "./apply-plan.js"
 import type { PlannedLayoutEntry } from "./build-base-file.js"
 import type { MigrationGroups } from "./classify.js"
 import type { Follower, OldHeading } from "./pair-sections.js"
@@ -85,5 +85,24 @@ describe("withSnapshotContinuations", () => {
     const entry = (section_id: string, heading_text: string): PlannedLayoutEntry => ({ heading_text, level: 1, section_id, kind: "target", new_key: null, old_key: null, missing: false, guidance: null })
     const out = withSnapshotContinuations([entry("fixed:1", "1 Overview"), entry("custom:CS01", "Legacy"), entry("custom:CS03", "Keep me")], old)
     expect(out.map((e) => `${e.section_id}|${e.heading_text}`)).toEqual(["fixed:1|1 Overview", "custom:CS01|Legacy", "custom:CS02|", "custom:CS03|Keep me"])
+  })
+})
+
+describe("violationTarget (FLF-526)", () => {
+  const spine = (): Spine => {
+    const s = createEmptySpine({ name: "P" })
+    s.entities.push({ id: "E01", name: "Course" } as unknown as Spine["entities"][number], { id: "E02", name: "Student" } as unknown as Spine["entities"][number])
+    return s
+  }
+  it("đường dẫn chỉ số của kiểm schema ⇒ phần tử + field", () => {
+    expect(violationTarget(spine(), "entities.1.relation_verbs.E01")).toEqual({ group: "entities", element_id: "E02", element_name: "Student", field: "relation_verbs" })
+  })
+  it("đường dẫn theo khoá của bất biến ⇒ phần tử; không tìm thấy phần tử vẫn giữ id", () => {
+    expect(violationTarget(spine(), "entities[id=E01].name")).toEqual({ group: "entities", element_id: "E01", element_name: "Course", field: "name" })
+    expect(violationTarget(spine(), "entities[id=E09]")).toEqual({ group: "entities", element_id: "E09", element_name: null, field: null })
+  })
+  it("không phải đường dẫn tới phần tử của một nhóm ⇒ null", () => {
+    expect(violationTarget(spine(), "project.vision")).toBeNull()
+    expect(violationTarget(spine(), null)).toBeNull()
   })
 })

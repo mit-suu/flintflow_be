@@ -61,6 +61,9 @@ export interface OutlineInput {
   /** Đổi ngược về bản chụp file nền cũ. */
   targetIsSnapshot?: boolean
   numbering?: HeadingNumbering
+  /** Đổi xuôi sang mẫu khác ngôn ngữ (mọi mục dựng từ Spine) — dàn mục giống file sẽ dựng (FLF-526). */
+  direction?: "forward" | "reverse"
+  needsTranslation?: boolean
 }
 
 export const DROPPED_PREVIEW = 5
@@ -88,6 +91,8 @@ export const buildOutline = (input: OutlineInput): OutlineEntry[] => {
       decisions: [...input.decisions.map((d) => ({ id: d.id, choice: decided.get(d.id) ?? d.choice })), ...effective.filter((e) => !decided.has(e.id))],
       targetIsSnapshot: !!input.targetIsSnapshot,
       hasSpineElements: hasSpineElements(input.spine),
+      ...(input.direction ? { direction: input.direction } : {}),
+      ...(input.needsTranslation ? { needsTranslation: true } : {}),
       ...(input.numbering ? { numbering: input.numbering } : {})
     },
     () => "outline"

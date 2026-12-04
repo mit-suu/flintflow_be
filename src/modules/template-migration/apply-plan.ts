@@ -156,3 +156,26 @@ export const withSnapshotContinuations = (entries: readonly PlannedLayoutEntry[]
   }
   return out
 }
+
+/** Phần tử Spine mà một vi phạm trỏ tới — FE hiện "Thực thể “Course”: động từ quan hệ" thay cho đường dẫn máy (FLF-526). */
+export interface ViolationTarget {
+  group: string
+  element_id: string | null
+  element_name: string | null
+  field: string | null
+}
+
+/**
+ * Đường dẫn của vi phạm ⇒ phần tử: kiểm schema báo theo chỉ số (`entities.3.relation_verbs.E06`), bất biến / op báo theo khoá
+ * (`screens[id=S14].feature_id`). Field là đoạn ngay sau phần tử; không phải đường dẫn tới phần tử của một nhóm ⇒ `null`.
+ */
+export const violationTarget = (spine: Spine, path: string | null | undefined): ViolationTarget | null => {
+  if (!path) return null
+  const m = /^(\w+)(?:\.(\d+)|\[id=([^\]]+)\])(?:\.(\w+))?/.exec(path)
+  if (!m) return null
+  const list = (spine as unknown as Record<string, unknown>)[m[1]]
+  if (!Array.isArray(list)) return null
+  const row = (m[2] !== undefined ? list[Number(m[2])] : list.find((r) => (r as { id?: unknown })?.id === m[3])) as Record<string, unknown> | undefined
+  const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null)
+  return { group: m[1], element_id: text(row?.id) ?? m[3] ?? null, element_name: text(row?.name) ?? text(row?.title), field: m[4] ?? null }
+}
