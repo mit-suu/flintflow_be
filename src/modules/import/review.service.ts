@@ -30,6 +30,7 @@ import { USER_KEPT_GUIDANCE } from "./import.constants.js"
 import { GUIDANCE_TARGET_PREFIX, IMPORT_NEEDS_REVIEW_RULE } from "./mode1-rule-profile.js"
 import { withMeteredAi } from "./metered-ai.js"
 import type { TargetStructure } from "./target-structure.js"
+import { isBlockingFlag } from "../spine/flag-blocking.js"
 
 /** Cờ của vòng rà soát (business-flow §3.1.2) — vàng, người dùng Chấp nhận / Giữ nguyên + lý do (`flags.service.ts`). */
 export const REVIEW_RULE = "import_review"
@@ -77,7 +78,7 @@ export const reviewInputSections = (structure: Pick<TargetStructure, "sections" 
 /** Mục có sẵn đang mang cờ đỏ chưa gỡ (Code bắt ở I-5 — `flags.service.ts` `recompute`, business-flow §3.1.2). */
 export const redFlaggedPresentSections = (structure: Pick<TargetStructure, "sections">, flags: readonly Flag[]): string[] => {
   const present = new Set(structure.sections.filter((s) => s.status === "present").map((s) => s.section_id))
-  return [...new Set(flags.filter((f) => f.level === "red" && f.resolved_at === null && present.has(f.section_id)).map((f) => f.section_id))]
+  return [...new Set(flags.filter((f) => isBlockingFlag(f) && present.has(f.section_id)).map((f) => f.section_id))]
 }
 
 /**
@@ -95,7 +96,7 @@ export const sectionsNeedingAiReview = (structure: Pick<TargetStructure, "sectio
 export const redFlagsForPrompt = (spine: Pick<Spine, "flags">, sectionIds: readonly string[]): string =>
   JSON.stringify(
     spine.flags
-      .filter((f) => f.level === "red" && f.resolved_at === null && sectionIds.includes(f.section_id))
+      .filter((f) => isBlockingFlag(f) && sectionIds.includes(f.section_id))
       .map((f) => ({ ref: f.target_id ?? f.id, rule: f.rule_id, section_id: f.section_id, message: f.message }))
   )
 

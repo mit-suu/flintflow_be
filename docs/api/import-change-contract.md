@@ -128,7 +128,7 @@ Mã chung vẫn dùng như pipeline: `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`,
 | 29 | `POST …/:crId/cancel` | UC-53, 3.10 | `closeRequestSchema` | `changeRequestDetailSchema` (`cancelled`, mở khoá) | `CR_INVALID_TRANSITION` |
 | 30 | `POST …/:crId/resume` | UC-75 | `{}` | `changeRequestDetailSchema` | `CR_INVALID_TRANSITION`, `INSUFFICIENT_CREDIT` |
 | 30b | `POST …/:crId/revert` | BF §3.2 hoàn tác | `{ requester }` | `changeRequestDetailSchema` (201): CR mới nguồn `revert` (`source.ref` = mã CR gốc), vị trí dựng từ giá trị trước của các Change của CR gốc, đã chạy kiểm C-5 (`ready_to_submit` / `manual_fix` / `proposing`) rồi BA xác nhận như CR thường | `409 CR_REVERT_NOT_WRITTEN`, `409 CR_REVERT_NOTHING` (`meta.skipped`), `409 CR_OWN_OPEN`, `PACKAGE_PENDING` |
-| 31 | `POST /projects/:id/release` | Flow 6 | `releaseRequestSchema` | `releaseResponseSchema` | `RELEASE_RED_FLAGS_OPEN`, `SPINE_VERSION_CONFLICT` |
+| 31 | `POST /projects/:id/release` | Flow 6 | `releaseRequestSchema` | `releaseResponseSchema` | `RELEASE_RED_FLAGS_OPEN` (cờ đỏ chặn theo `flag-blocking.ts`: cờ đỏ do AI đã giữ nguyên kèm lý do không chặn), `SUSPECTED_FLAGS_UNACKNOWLEDGED` (422, `meta.flags` = cờ nghi sai nghiệp vụ Lead chưa xác nhận, FLF-528), `SPINE_VERSION_CONFLICT` |
 
 Mọi endpoint còn có thể trả `401 UNAUTHORIZED`, `404 PROJECT_NOT_FOUND`, `400 VALIDATION_ERROR`, `409 PROJECT_MODE_MISMATCH`.
 

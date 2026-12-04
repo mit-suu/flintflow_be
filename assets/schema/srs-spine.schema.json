@@ -2289,6 +2289,21 @@
               }
             ]
           },
+          "quotes": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "message": {
             "type": "string"
           },
