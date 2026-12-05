@@ -59,6 +59,7 @@ import { ApiError } from "../../shared/utils/api-error.js"
 import { clientErrorMessage } from "../../shared/utils/client-error.js"
 import { validationError } from "../../shared/utils/validation-message.js"
 import { assertNotMode1 } from "../import/mode1-guard.js"
+import { notifyTopUpNeeded } from "../import/credit-flow.service.js"
 
 const stripRecord = ({ projectId: _projectId, ...spine }: SpineRecord): Spine => spine
 
@@ -253,6 +254,8 @@ export const runStepController = catchAsync(async (req: Request, res: Response) 
     await acceptIfQuiet(userId)
     stream.end()
   } catch (err) {
+    // Hết credit giữa bước ⇒ báo các Lead của tổ chức nạp thêm (UC-28, BR-01), dù SSE đã mở hay chưa
+    if (toPipelineErrorCode(err) === "INSUFFICIENT_CREDIT") void notifyTopUpNeeded(projectId, stepId)
     if (!stream.headersSent()) throw err
     if (!stream.closed()) {
       const code = toPipelineErrorCode(err)
@@ -293,6 +296,7 @@ export const runPhaseController = catchAsync(async (req: Request, res: Response)
     })
     stream.end()
   } catch (err) {
+    if (toPipelineErrorCode(err) === "INSUFFICIENT_CREDIT") void notifyTopUpNeeded(projectId, phase)
     if (!stream.headersSent()) throw err
     if (!stream.closed()) {
       const code = toPipelineErrorCode(err)

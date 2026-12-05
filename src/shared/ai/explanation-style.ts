@@ -37,7 +37,9 @@ const DIRECTIVE: Record<ExplanationStyle, string> = {
   ].join("\n"),
   explained: [
     "## Explanation style",
-    "The user chose Explained. For every finding, question, option and recommendation you write for the user, state the conclusion, then add one or two sentences on why a BA should ask this question or choose this option, tied to this project.",
+    "The user chose Explained. Every finding, question, option and recommendation you show the user MUST carry its own explicit why, placed with that item and not in one general paragraph: why a business analyst asks this question, or why this option is worth choosing, in one or two sentences tied to this project's facts, never generic.",
+    "An item without its why is incomplete. Listing pros and cons alone is not the why.",
+    "Write the why inside the user-visible text fields the output format already has (the question or reply text, an option's description, the recommendation reason). Never add keys or change the structure.",
     SAME_CONTENT
   ].join("\n")
 }

@@ -194,6 +194,25 @@ describe("UC-34 - hoà giải section stale", () => {
     expect(applied.body.data.spine.steps.some((s: Body) => s.status === "revision_requested")).toBe(true)
   })
 
+  it("lượt Cập nhật vẽ lại sơ đồ ⇒ không section nào thành stale chỉ vì hình vẽ lại", async () => {
+    const seeded = await seedFixture("full", { mutate: freshSteps })
+    const api = client(seeded)
+    expect((await api.change(renameA01())).status).toBe(200)
+    let proposed = false
+    mockOverrides.next = () => {
+      if (proposed) return JSON.stringify({ ops: [] })
+      proposed = true
+      return JSON.stringify({ ops: [{ op: "set", path: "actors[id=A01].description", value: "Product owner who authors the SRS.", reason: "reconcile" }] })
+    }
+
+    const preview = await api.post("/reconcile", { base_version: await api.version() })
+    expect(preview.status, JSON.stringify(preview.body.error)).toBe(200)
+    const applied = await api.post("/reconcile", { base_version: preview.body.data.base_version, preview_id: preview.body.data.preview_id })
+    expect(applied.status, JSON.stringify(applied.body.error)).toBe(200)
+    expect(applied.body.data.spine_version).toBe(await api.version())
+    expect((await api.staleFlags()).map((f) => f.section_id)).toEqual([])
+  })
+
   it("từ chối diff (không gửi lượt 2) ⇒ section vẫn stale, Spine không đổi", async () => {
     const seeded = await seedFixture("full", { mutate: freshSteps })
     const api = client(seeded)
@@ -234,11 +253,7 @@ describe("UC-34 - hoà giải section stale", () => {
     expect(stillStale).not.toContain("fixed:2.1")
   })
 
-  // BUG(UC-34): spec "Review in one pass every stale section … outdated diagrams are rendered again" vs code
-  // `reconcile.service.ts` confirmNoChange → rerenderStale: bước vẽ lại ghi `diagrams[]` (step_id null) SAU khi đã dời
-  // `last_seq` của step sở hữu ⇒ section sơ đồ vừa xem (fixed:2.2.1) và section khác nuôi bởi sơ đồ (fixed:1, 3.1.1, 3.1.5,
-  // function:FN028) lại stale ngay sau lượt hoà giải. (Môi trường test không có PlantUML ⇒ render_status "error".)
-  it.skip("sau một lượt hoà giải, không còn section nào stale", async () => {
+  it("sau một lượt hoà giải, không còn section nào stale", async () => {
     const { reviewed, stillStale } = await confirmNoChangePass()
     for (const id of reviewed) expect(stillStale).not.toContain(id)
     expect(stillStale).toEqual([])
