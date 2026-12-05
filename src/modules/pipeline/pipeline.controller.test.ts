@@ -11,6 +11,7 @@ vi.mock("./gate.service.js", async (importOriginal) => {
   return { ...actual, gate: vi.fn() }
 })
 vi.mock("./resume.service.js", () => ({ resumeProject: vi.fn() }))
+vi.mock("../import/credit-flow.service.js", () => ({ notifyTopUpNeeded: vi.fn() }))
 vi.mock("./phase-runner.service.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./phase-runner.service.js")>()
   return { ...actual, runPhase: vi.fn() }
@@ -29,6 +30,7 @@ import { runPhase } from "./phase-runner.service.js"
 import { getProjectById } from "../project/project.service.js"
 import { runStep, requirePipelineSession, NOT_PIPELINE_SESSION } from "./step-runner.service.js"
 import { gate } from "./gate.service.js"
+import { notifyTopUpNeeded } from "../import/credit-flow.service.js"
 import { resumeProject } from "./resume.service.js"
 import { ANSWER_MAX_CHARS } from "./pipeline.dto.js"
 import { get as getSpine, getOrCreate } from "../spine/spine.repository.js"
@@ -102,6 +104,7 @@ const flushMicrotasks = () => new Promise((resolve) => setTimeout(resolve, 0))
 beforeEach(() => {
   vi.mocked(getProjectById).mockReset()
   vi.mocked(runStep).mockReset()
+  vi.mocked(notifyTopUpNeeded).mockReset()
   vi.mocked(getSpine).mockReset()
   vi.mocked(getOrCreate).mockReset()
   vi.mocked(roundCountsForSteps).mockReset()
@@ -231,6 +234,27 @@ describe("POST /projects/:projectId/steps/:stepId/run", () => {
 
     expect(outcome.written.some((w) => w.includes("\"code\":\"INSUFFICIENT_CREDIT\""))).toBe(true)
     expect(outcome.written.some((w) => w.includes("retryable\":true"))).toBe(true)
+  })
+
+  it("INSUFFICIENT_CREDIT ⇒ báo các Lead nạp credit (cả khi SSE đã mở lẫn chưa mở); lỗi khác ⇒ không báo", async () => {
+    vi.mocked(runStep).mockImplementation(async (_p, stepId, _s, _u, emit) => {
+      emit({ type: "intake", step_id: stepId, phase: "S-2", empty_fields: [] })
+      throw new AiActionError(402, "Không đủ credit", "INSUFFICIENT_CREDIT")
+    })
+    await invokeSse(runStepController, OWNER, PROJECT, "S-2.3", { session_id: "s1", base_version: 1 })
+    expect(notifyTopUpNeeded).toHaveBeenCalledWith(PROJECT, "S-2.3")
+
+    // SSE chưa mở (lỗi ném trước khi phát sự kiện) ⇒ vẫn báo, lỗi vẫn ném lại cho error handler
+    vi.mocked(notifyTopUpNeeded).mockReset()
+    vi.mocked(runStep).mockRejectedValue(new AiActionError(402, "Không đủ credit", "INSUFFICIENT_CREDIT"))
+    const early = await invokeSse(runStepController, OWNER, PROJECT, "S-2.3", { session_id: "s1", base_version: 1 })
+    expect(notifyTopUpNeeded).toHaveBeenCalledWith(PROJECT, "S-2.3")
+    expect(early.error).toBeInstanceOf(AiActionError)
+
+    vi.mocked(notifyTopUpNeeded).mockReset()
+    vi.mocked(runStep).mockRejectedValue(new Error("boom"))
+    await invokeSse(runStepController, OWNER, PROJECT, "S-2.3", { session_id: "s1", base_version: 1 })
+    expect(notifyTopUpNeeded).not.toHaveBeenCalled()
   })
 
   it("F8: client đóng kết nối giữa chừng ⇒ AbortSignal truyền vào runStep bị abort, không ghi/end sau khi đóng", async () => {
