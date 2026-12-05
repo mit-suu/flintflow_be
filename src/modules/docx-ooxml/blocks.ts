@@ -421,6 +421,8 @@ const TOC_LEVEL = /^toc ([1-9])$/i
 const LIST_STYLE = /list/i
 /** Heading phải to hơn cỡ chữ thân bài ít nhất chừng này (nửa point = 2pt). */
 const LARGE_DELTA = 4
+/** Số heading có style tối thiểu để coi file đã có dàn heading thật (FLF-530: "chữ to" phải to hơn cả cỡ đoạn mặc định). */
+const STYLED_OUTLINE_MIN = 3
 /** Heading nhận theo định dạng: ngắn, ít từ. */
 const MAX_FORMAT_HEADING_CHARS = 120
 const MAX_FORMAT_HEADING_WORDS = 16
@@ -632,6 +634,11 @@ interface PreScan {
   handToc: Set<Element>
   defaultSize: number
   bodySize: number
+  /**
+   * Mốc của "chữ to" (FLF-530): đoạn to hơn mốc này ≥ `LARGE_DELTA` mới là chữ to. Thường là `bodySize`; file đã có dàn heading theo
+   * style thì là cỡ lớn hơn giữa `bodySize` và cỡ đoạn mặc định của file.
+   */
+  largeFloor: number
   /** FLF-364: màu chữ thân bài (`null` = mặc định / đen). */
   bodyColor: string | null
   sizeLevels: Map<number, number>
@@ -688,6 +695,7 @@ const preScan = (body: Element, styles: Map<string, StyleInfo>, stylesDoc: Docum
   let pendingTocTitle: { p: Element; idx: number } | null = null
   const tocTitles = new Set<Element>()
   let bodyStart: number | null = null
+  let styledHeadings = 0
   const flush = (idx: number) => {
     if (run.length) runs.push({ lines: run, afterTitle: runAfterTitle, end: idx })
     run = []
@@ -722,6 +730,7 @@ const preScan = (body: Element, styles: Map<string, StyleInfo>, stylesDoc: Docum
     pendingTocTitle = lastWasTitle ? { p, idx } : null
     if (isHeadingStyled(pPr, chain)) {
       bodyStart ??= idx
+      styledHeadings++
       return
     }
     const fmt = paragraphFormat(p, chain, defaultSize)
@@ -744,10 +753,15 @@ const preScan = (body: Element, styles: Map<string, StyleInfo>, stylesDoc: Docum
   }
   const bodySize = [...weights].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? defaultSize
   const bodyColor = [...colors].sort((a, b) => b[1] - a[1])[0]?.[0] || null
+  // FLF-530: file đã có dàn heading theo style mà phần lớn chữ ngoài bảng đặt cứng cỡ nhỏ (chú thích, đoạn chép kiểu chữ chú giải —
+  // bản xuất của FlintFlow) ⇒ `bodySize` là cỡ nhỏ đó, mọi đoạn để cỡ mặc định của file thành "chữ to", nhận thành heading cấp 1 giả
+  // cắt ngang dàn mục (heading thật phía sau không khớp mục nào). Có dàn heading thật thì chữ to phải to hơn cả cỡ đoạn mặc định.
+  const normalSize = [...styles.values()].find((s) => s.isDefault && s.size !== null)?.size ?? defaultSize
+  const largeFloor = styledHeadings >= STYLED_OUTLINE_MIN ? Math.max(bodySize, normalSize) : bodySize
   const counts = new Map<number, number>()
   for (const c of candidates) {
     if (c.idx < (bodyStart ?? 0)) continue
-    if (c.size >= bodySize + LARGE_DELTA || (c.titleStyle && c.size >= bodySize)) counts.set(c.size, (counts.get(c.size) ?? 0) + 1)
+    if (c.size >= largeFloor + LARGE_DELTA || (c.titleStyle && c.size >= bodySize)) counts.set(c.size, (counts.get(c.size) ?? 0) + 1)
   }
   const large = [...counts].filter(([, n]) => n >= 2).map(([size]) => size).sort((a, b) => b - a)
   return {
@@ -755,6 +769,7 @@ const preScan = (body: Element, styles: Map<string, StyleInfo>, stylesDoc: Docum
     handToc,
     defaultSize,
     bodySize,
+    largeFloor,
     bodyColor,
     sizeLevels: new Map(large.map((size, i) => [size, Math.min(9, i + 1)])),
     numbering,
@@ -901,7 +916,7 @@ export const parseBlocks = (
       }
       // FLF-343: heading không style — trùng một dòng mục lục, đánh số tự động in đậm / chữ to, hoặc chữ to hơn thân bài
       const fmt = paragraphFormat(p, chain, pre.defaultSize)
-      const large = fmt.size >= pre.bodySize + LARGE_DELTA
+      const large = fmt.size >= pre.largeFloor + LARGE_DELTA
       // Đoạn không gõ số chỉ khớp mục lục khi đứng sau mục lục và có thêm tín hiệu định dạng (đậm / to / đánh số tự động)
       const tocHit =
         pre.toc.size && headingLike(text) ? pre.toc.find(text, { unnumbered: pastToc && (fmt.bold || large || numbering !== null) }) : null
