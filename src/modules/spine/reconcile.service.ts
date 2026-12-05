@@ -287,14 +287,22 @@ export const reconcile = async (
     )
     const redraft = skippedSections(stripRecord(applied.spine), applied.skipped ?? [])
     if (redraft.length > 0) sections.splice(0, sections.length, ...sections.filter((id) => !redraft.includes(id)))
-    const afterRender = await rerenderStale(projectId, userId, applied.spine, d)
+    const rendered = await rerenderStale(projectId, userId, applied.spine, d, sections)
     // Sau baseline (BR-03): bản xem trước hoà giải user vừa duyệt CHÍNH LÀ lượt duyệt — ghi thẳng vào bản nháp như
     // một CR, không mở lại bước soạn (trước đây đòi chạy lại + duyệt lại 13 bước mới gỡ được cờ đỏ để chốt baseline).
     // Trước baseline giữ luồng cũ: section chờ user chấp nhận lại ở pipeline.
+    // FLF-452: section chỉ vì hình vẽ lại trong chính lượt này mà stale ⇒ chấp nhận luôn (một lượt không để lại stale).
+    const staledByRender = rendered.staledByRender.filter((id) => !sections.includes(id))
     const version =
       applied.spine.baselines.length > 0
-        ? await acceptSections(projectId, userId, afterRender, sections, "Hoà giải sau baseline: user đã duyệt nội dung cập nhật")
-        : await markAwaitingReaccept(projectId, userId, afterRender, sections)
+        ? await acceptSections(projectId, userId, rendered.version, [...sections, ...staledByRender], "Hoà giải sau baseline: user đã duyệt nội dung cập nhật")
+        : await acceptSections(
+            projectId,
+            userId,
+            await markAwaitingReaccept(projectId, userId, rendered.version, sections),
+            staledByRender,
+            "Hoà giải: chấp nhận section chỉ đổi do vẽ lại sơ đồ"
+          )
     if (applied.spine.baselines.length > 0) await d.recomputeFlags(projectId, userId)
     const record = await repository.get(projectId)
     return {
@@ -408,13 +416,16 @@ const confirmNoChange = async (
   if (record.spine_version !== baseVersion) {
     throw new ApiError(409, "Tài liệu vừa được thay đổi ở phiên khác. Vui lòng tải lại rồi thử lại.", repository.SPINE_VERSION_CONFLICT)
   }
-  const ops = await acceptOps(projectId, stripRecord(record), sectionIds)
+  // FLF-452: vẽ lại hình lệch hash TRƯỚC, rồi mới dời mốc chấp nhận tới seq mới nhất (gồm cả change của hình) — làm ngược
+  // lại thì change `diagrams[]` của lượt vẽ mới hơn mốc vừa dời ⇒ section vừa xem (và section nuôi bởi hình) lại stale ngay.
+  const rendered = await rerenderStale(projectId, userId, record, deps, sectionIds)
+  const current = rendered.record
+  const ops = await acceptOps(projectId, stripRecord(current), [...sectionIds, ...rendered.staledByRender.filter((id) => !sectionIds.includes(id))])
   const applied =
     ops.length > 0
-      ? await applyTransaction(projectId, { base_version: record.spine_version, ops, by: userId, step_id: null, reason: "Hoà giải: user xác nhận nội dung không đổi" })
-      : { spine: record, changes: [], txn: null, spine_version: record.spine_version }
+      ? await applyTransaction(projectId, { base_version: current.spine_version, ops, by: userId, step_id: null, reason: "Hoà giải: user xác nhận nội dung không đổi" })
+      : { spine: current, changes: [], txn: null, spine_version: current.spine_version }
 
-  await rerenderStale(projectId, userId, applied.spine, deps)
   await deps.recomputeFlags(projectId, userId)
   const after = await repository.get(projectId)
 
@@ -428,12 +439,48 @@ const confirmNoChange = async (
   }
 }
 
-/** Vẽ lại đúng những hình `source_hash` lệch sau khi áp lô hoà giải. */
-const rerenderStale = async (projectId: string, userId: string, spine: SpineRecord, deps: ReconcileDeps): Promise<number> => {
+/** Section đang `stale` (hàm tính) của một bản Spine. */
+const staleIdsOf = async (projectId: string, spine: SpineRecord): Promise<Set<string>> =>
+  new Set(
+    computeSectionStates(stripRecord(spine), await repository.listChanges(projectId))
+      .filter((s) => s.status === "stale")
+      .map((s) => s.id)
+  )
+
+interface RerenderOutcome {
+  record: SpineRecord
+  version: number
+  /**
+   * Section trước lượt vẽ chưa stale, sau lượt vẽ thành stale — tức chỉ do change `diagrams[]` của lượt này (hình mới, bố cục
+   * màn). Bỏ section có step sở hữu chung với một section đã stale từ trước mà lượt này không xử lý: dời mốc của step đó sẽ
+   * gỡ luôn stale có lý do khác.
+   */
+  staledByRender: string[]
+}
+
+/** Vẽ lại đúng những hình `source_hash` lệch sau khi áp lô hoà giải. `handled`: section lượt hoà giải này sẽ xử lý. */
+const rerenderStale = async (
+  projectId: string,
+  userId: string,
+  spine: SpineRecord,
+  deps: ReconcileDeps,
+  handled: readonly string[]
+): Promise<RerenderOutcome> => {
   const targets = staleDiagrams(stripRecord(spine), await loadRenderContext(projectId)).map((d) => ({ kind: d.kind, owner_id: d.owner_id }))
-  if (targets.length === 0) return spine.spine_version
+  const unchanged: RerenderOutcome = { record: spine, version: spine.spine_version, staledByRender: [] }
+  if (targets.length === 0) return unchanged
+  const before = await staleIdsOf(projectId, spine)
   await deps.rerender(projectId, targets, userId)
-  return (await repository.get(projectId))?.spine_version ?? spine.spine_version
+  const record = await repository.get(projectId)
+  if (!record) return unchanged
+  if (record.spine_version === spine.spine_version) return { ...unchanged, record }
+
+  const after = stripRecord(record)
+  const blocked = new Set([...before].filter((id) => !handled.includes(id)).flatMap((id) => stepsOf(id, after)))
+  const staledByRender = [...(await staleIdsOf(projectId, record))].filter(
+    (id) => !before.has(id) && !stepsOf(id, after).some((stepId) => blocked.has(stepId))
+  )
+  return { record, version: record.spine_version, staledByRender }
 }
 
 /**
