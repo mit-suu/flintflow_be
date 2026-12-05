@@ -19,6 +19,11 @@ vi.mock("./reconcile.service.js", async (importOriginal) => {
   return { ...actual, reconcile: vi.fn() }
 })
 vi.mock("./undo.service.js", () => ({ undoLast: vi.fn(), NOTHING_TO_UNDO: "NOTHING_TO_UNDO" }))
+// Nguồn comment của từng op: unit test không có DB ⇒ không comment nào là nguồn
+vi.mock("../comment/comment.service.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../comment/comment.service.js")>()),
+  sourceCommentsByTxn: vi.fn(async () => new Map())
+}))
 vi.mock("../project/chat-session.model.js", () => ({ ChatSession: { findById: vi.fn() } }))
 const account = vi.hoisted(() => ({ locale: null as "vi" | "en" | null }))
 vi.mock("../user/account-locale.js", () => ({ accountLocaleOf: vi.fn(async () => account.locale) }))
