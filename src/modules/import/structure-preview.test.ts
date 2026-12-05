@@ -56,6 +56,12 @@ describe("previewStructure - màn đọc khung lúc upload", () => {
       ["fixed:2.2", "present"]
     ])
     expect(preview.computed_at).toBe(AT)
+    // Cây "Your document": mọi heading theo thứ tự file, kèm cấp và mục của bản đồ mục
+    expect(preview.headings).toEqual([
+      { block_id: "h1", title: "1 Overview", level: 1, section_id: "fixed:1" },
+      { block_id: "h3", title: "2.3 Business rules", level: 2, section_id: "fixed:2.3" },
+      { block_id: "h2", title: "2.2 Use cases", level: 2, section_id: "fixed:2.2" }
+    ])
   })
 
   it("P09 (#15): mỗi mục có chữ khách viết mang trích đoạn; mục chỉ có heading / hướng dẫn không có", () => {
@@ -148,6 +154,46 @@ describe("toPreview - thứ tự", () => {
       ["fixed:2.1", 2],
       ["fixed:2.2", 3]
     ])
+  })
+})
+
+describe("toPreview - after_block_id của mục chuẩn file không có", () => {
+  const structure: TargetStructure = {
+    target: "fpt",
+    intent: "free",
+    resolved_mode: 4,
+    missing: ["fixed:3.1.3", "fixed:1"],
+    compared_at: AT,
+    sections: [
+      { section_id: "fixed:2.1", title: "Actors", status: "present", owner_steps: [] },
+      { section_id: "fixed:3.1.1", title: "Screens Flow", status: "present", owner_steps: [] },
+      { section_id: "fixed:3.1.2", title: "Screen Descriptions", status: "present", owner_steps: [] },
+      { section_id: "custom:CS01", title: "Cost", status: "present", owner_steps: [] },
+      { section_id: "fixed:3.1.3", title: "Screen Authorization", status: "missing", owner_steps: [] },
+      { section_id: "fixed:1", title: "Product Overview", status: "missing", owner_steps: [] }
+    ]
+  }
+  const layout = [entry(0, "fixed:2.1", "Actors", 2), entry(1, "fixed:3.1.1", "Screens Flow", 3), entry(2, "fixed:3.1.2", "Screen Descriptions", 3), entry(3, "custom:CS01", "Cost")]
+  const marks = new Map([
+    ["fixed:2.1", { block_id: "h-actors" }],
+    ["fixed:3.1.1", { block_id: "h-flow" }],
+    ["fixed:3.1.2", { block_id: "h-desc" }],
+    ["custom:CS01", { block_id: "h-cost" }]
+  ])
+  const preview = toPreview(structure, layout, "written", AT, new Map(), marks)
+  const byId = (id: string) => preview.sections.find((s) => s.section_id === id)!
+
+  it("file thiếu Screen Authorization ⇒ đứng sau heading đang khớp Screen Descriptions", () => {
+    expect(byId("fixed:3.1.3").after_block_id).toBe("h-desc")
+  })
+
+  it("không có mục nào của mẫu đứng trước ⇒ null (đầu tài liệu)", () => {
+    expect(byId("fixed:1").after_block_id).toBeNull()
+  })
+
+  it("mục có heading của file không mang after_block_id", () => {
+    expect(byId("fixed:3.1.2")).not.toHaveProperty("after_block_id")
+    expect(byId("custom:CS01")).not.toHaveProperty("after_block_id")
   })
 })
 

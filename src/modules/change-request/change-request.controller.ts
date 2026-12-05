@@ -46,6 +46,7 @@ import type { OriginalDiagramKind } from "../spine/spine.types.js"
 import { addMaterial, removeMaterial } from "./material.service.js"
 import { draftInOwnerStep, runPropose } from "./propose.service.js"
 import { runVerify } from "./verify.service.js"
+import { flagRelated } from "./flag-related.service.js"
 import { createRevertCr } from "./revert-cr.service.js"
 import { assertPackageNotPending } from "../doc-version/review-package.service.js"
 import { assertConvertible, markConverted } from "../comment/comment.service.js"
@@ -243,7 +244,7 @@ export const amend = mode1Handler(async (req, res) => {
 export const message = mode1Handler(async (req, res) => {
   const { auth, cr } = await loadOwnCr(req)
   const body = parseInput(crMessageRequestSchema, req.body)
-  const outcome = await handleCrMessage(cr, auth.userId, body.text, body.language)
+  const outcome = await handleCrMessage(cr, auth.userId, body.text, body.language, body.location_id)
   return sendSuccess(res, 200, { ...(await crService.toDetail(cr)), message: outcome })
 })
 
@@ -296,6 +297,15 @@ export const submit = action(async (cr, auth) => {
 export const listPendingSections = mode1Handler(async (req, res) => {
   const auth = await authorizeMode1(req)
   return sendSuccess(res, 200, await crService.listPendingSections(auth.projectId))
+})
+
+/** Chỗ liên quan của một cờ trước khi tạo CR (cùng cách tìm của bước tìm vị trí, tất định, không credit). */
+export const flagRelatedLocations = mode1Handler(async (req, res) => {
+  const auth = await authorizeMode1(req)
+  const spine = await spineRepository.get(auth.projectId)
+  const flag = spine?.flags.find((f) => f.id === req.params.flagId)
+  if (!spine || !flag) throw new ApiError(404, "Không tìm thấy cờ này.", "FLAG_NOT_FOUND")
+  return sendSuccess(res, 200, flagRelated(spine, flag))
 })
 export const revise = action((cr) => crService.reviseCr(cr), { ownerOnly: false })
 

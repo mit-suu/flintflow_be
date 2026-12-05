@@ -15,7 +15,7 @@ import {
   emptyGroups,
   forwardPlan
 } from "./base-file-fixtures.test-helper.js"
-import { alignHeadingKeys, buildBaseFile, planLayout, sourceOf, type BuildBaseFileInput, type BuildBaseFileResult } from "./build-base-file.js"
+import { alignHeadingKeys, alignTargetHeadings, buildBaseFile, planLayout, sourceOf, type BuildBaseFileInput, type BuildBaseFileResult } from "./build-base-file.js"
 import { ApiError } from "../../shared/utils/api-error.js"
 import { validateDocxStructure } from "./ooxml-transplant.js"
 
@@ -255,6 +255,12 @@ describe("buildBaseFile — file nền có heading không nằm trong layout (E2
     expect(alignHeadingKeys(["1 Intro"], { headingKeys: ["a"] })).toBeNull()
   })
 
+  it("alignTargetHeadings: heading con thừa của file bỏ qua; thiếu một heading đích ⇒ null", () => {
+    const file = [{ text: "1 Intro" }, { text: "Function trigger" }, { text: "2 Scope" }]
+    expect(alignTargetHeadings(file, [{ key: "n0", heading_text: "1 Intro" }, { key: "n1", heading_text: "2 Scope" }])).toEqual([file[0], file[2]])
+    expect(alignTargetHeadings(file, [{ key: "n0", heading_text: "1 Intro" }, { key: "n1", heading_text: "2 Scope" }, { key: "n2", heading_text: "3 Missing" }])).toBeNull()
+  })
+
   it("một mục không điền được từ Spine ⇒ chỉ mục đó cờ vàng + `unwritten`, mục khác vẫn có nội dung", async () => {
     const broken: RenderedSection = { id: "fixed:4.1", number: "", heading: "3. Edited", level: 1, blocks: [{ type: "image", png: Buffer.from("not a png") }] }
     const result = await buildBaseFile(
@@ -351,6 +357,52 @@ describe("buildBaseFile — v2 về v1 (đổi ngược)", () => {
     const before = await regions(snapshot)
     const after = await regions(result.buffer)
     after.forEach((r, i) => expect(r.xml).toBe(before[i].xml))
+  })
+
+  it("bản chụp là file import còn heading con (nhiều heading hơn layout) ⇒ khớp theo chữ, heading con + thân đi theo mục cha, giữ nguyên văn", async () => {
+    const snapshot = await buildV1Source({ subHeading: true })
+    const render = vi.fn(async () => renderedDoc([section("fixed:4.1", "4 Edited", "Edited after migration")]))
+    const result = await buildBaseFile({
+      target: snapshot,
+      targetIsSnapshot: true,
+      targetHeadings: V1_HEADINGS.map((h, i) => ({ key: `n${i}`, heading_text: h.heading_text, section_id: h.section_id })),
+      oldHeadings: V1_HEADINGS,
+      pairing: { pairs: V1_HEADINGS.map((h, i) => ({ old_key: h.key, new_key: `n${i}`, by: "section_id" as const, score: 1, needs_review: false })), followers: [], ignored_new: [], split: [] },
+      groups: {
+        ...emptyGroups(),
+        edited_since: [{ id: "s:fixed:4.1", old_key: "fixed:4.1", heading_text: "4 Edited", changes: 1, last_at: "2026-11-01T00:00:00.000Z", chars: 10, choices: ["keep", "discard"], default: "keep" }]
+      },
+      decisions: [],
+      direction: "reverse",
+      source: null,
+      renderFromSpine: render
+    })
+    expect(result.problems).toEqual([])
+    const before = await regions(snapshot)
+    const after = await regions(result.buffer)
+    expect(after.map((r) => r.heading)).toEqual(before.map((r) => r.heading))
+    // Overview + heading con "Overview detail" (không nằm trong layout) nguyên văn, mục đã sửa dựng từ Spine
+    const at = (name: string) => after.findIndex((r) => r.heading === name)
+    for (const name of ["1 Introduction", "2 Overview", "Overview detail", "3 Extra Notes"]) expect(after[at(name)].xml).toBe(before[at(name)].xml)
+    expect(after[at("4 Edited")].xml).toContain("Edited after migration")
+  })
+
+  it("bản chụp thiếu heading của layout ⇒ vẫn báo target_headings_mismatch", async () => {
+    const snapshot = await buildV1Source({ subHeading: true })
+    const headings = [...V1_HEADINGS.map((h, i) => ({ key: `n${i}`, heading_text: h.heading_text, section_id: h.section_id })), { key: "n98", heading_text: "8 Not In File", section_id: "fixed:8.8" }, { key: "n99", heading_text: "9 Not In File", section_id: "fixed:9.9" }]
+    await expect(
+      buildBaseFile({
+        target: snapshot,
+        targetIsSnapshot: true,
+        targetHeadings: headings,
+        oldHeadings: V1_HEADINGS,
+        pairing: { pairs: [], followers: [], ignored_new: [], split: [] },
+        groups: emptyGroups(),
+        decisions: [],
+        direction: "reverse",
+        source: null
+      })
+    ).rejects.toMatchObject({ code: "target_headings_mismatch" })
   })
 })
 
@@ -507,6 +559,38 @@ describe("planLayout — mục khung chuyển vào heading mẫu chưa có cặp
     let n = 0
     const layout = planLayout({ ...base, decisions: [{ id: "e:fixed:4.2.4", choice: "keep_custom" }, { id: "e:custom:c1", choice: "move_to:n1" }] }, () => `CS${++n}`)
     expect(layout.entries.find((e) => e.kind === "moved")).toMatchObject({ heading_text: "Team notes", section_id: "custom:c1", new_key: "n1" })
+  })
+})
+
+describe("planLayout — FLF-526: chuyển vào mục đích cùng id khi đổi mẫu có dịch (FAP → jam01)", () => {
+  const pair = (old_key: string, new_key: string | null) => ({ old_key, new_key, by: new_key ? ("overlap" as const) : null, score: 1, needs_review: false })
+  // "1 Product Overview" (mục riêng) ghép "2.1 Góc nhìn sản phẩm" (`fixed:1`); "High-Level Business Rules" (`fixed:1` cũ) BA chọn chuyển vào 2.1
+  const base = {
+    targetHeadings: [
+      { key: "n0", heading_text: "1.1 Mục đích tài liệu", section_id: "slot:vision", level: 2 },
+      { key: "n1", heading_text: "2.1 Góc nhìn sản phẩm", section_id: "fixed:1", level: 2 },
+      { key: "n2", heading_text: "2.2 Chức năng sản phẩm", section_id: "fixed:2.2.1", level: 2 }
+    ],
+    oldHeadings: [
+      { key: "custom:CS01", heading_text: "1 Product Overview", level: 1, section_id: "custom:CS01" },
+      { key: "fixed:1", heading_text: "High-Level Business Rules", level: 2, section_id: "fixed:1" },
+      { key: "fixed:2.2.1", heading_text: "2.2.1 Use Case Diagram", level: 3, section_id: "fixed:2.2.1" }
+    ],
+    pairing: { pairs: [pair("custom:CS01", "n1"), pair("fixed:1", "n0"), pair("fixed:2.2.1", "n2")], followers: [], ignored_new: [], split: [] },
+    groups: emptyGroups(),
+    decisions: [{ id: "c:placement:fixed:1", choice: "move_to:n1" }]
+  }
+  const ids = (layout: ReturnType<typeof planLayout>) => layout.entries.map((e) => [e.heading_text, e.section_id, e.kind])
+
+  it("dựng toàn bộ từ Spine (đổi xuôi có dịch) ⇒ không chèn heading cũ trùng id mục đích (luôn trống), dữ liệu in dưới 2.1", () => {
+    const layout = planLayout({ ...base, direction: "forward", needsTranslation: true }, () => "CSx")
+    expect(ids(layout)).not.toContainEqual(["High-Level Business Rules", "fixed:1", "moved"])
+    expect(layout.entries.filter((e) => e.section_id === "fixed:1")).toHaveLength(1)
+  })
+
+  it("chép khối từ file (không dịch) hoặc đổi ngược ⇒ giữ heading cũ như trước (khối chép có nội dung)", () => {
+    expect(ids(planLayout({ ...base, direction: "forward" }, () => "CSx"))).toContainEqual(["High-Level Business Rules", "fixed:1", "moved"])
+    expect(ids(planLayout({ ...base, direction: "reverse", needsTranslation: true }, () => "CSx"))).toContainEqual(["High-Level Business Rules", "fixed:1", "moved"])
   })
 })
 

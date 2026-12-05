@@ -25,6 +25,7 @@ const LABELS: Readonly<Record<string, string>> = {
   messages: "Message",
   other_requirements: "Other requirement",
   glossary: "Glossary term",
+  constraints: "Constraint",
   assumptions: "Assumption",
   custom_sections: "Section"
 }

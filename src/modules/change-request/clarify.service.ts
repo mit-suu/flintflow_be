@@ -89,33 +89,110 @@ export const asksForValue = (question: string): boolean =>
 type NewContradictionOptions = {
   /** Đổi mã nội bộ trong câu mới sang tên như câu đã lưu (câu đã lưu qua `nameElementIds` rồi) — so cùng một dạng. */
   name?: (text: string) => string
+  /** CR tạo từ cờ: câu mâu thuẫn là "áp dụng bên nào" ⇒ model không gợi ý thì để trống, không gắn "Đổi theo CR / Giữ như cũ". */
+  fromFlag?: boolean
+  /**
+   * Số mã chung tối thiểu để coi là cùng một quyết định (ngoài trường hợp tập con). C-2: 2. C-5: 1 — mâu thuẫn C-5 thấy sau
+   * khi áp câu trả lời thường là hệ quả của quyết định đó (cùng NFR, khác use case), không hỏi lại.
+   */
+  minOverlap?: number
+}
+
+export type ContradictionFound = { question: string; suggestions: readonly string[]; refs?: readonly string[] }
+/** `refs` chỉ có khi biết được khoá (model trả, hoặc câu có từ 2 mã). */
+export type NewContradiction = { question: string; suggestions: string[]; refs?: string[] }
+
+/** Mã phần tử trong tài liệu (`FR-3.7.5`, `NFR-27`, `UC-01`, `BR-04`) — dự phòng khi model không trả `refs`. */
+const ELEMENT_CODE = /(?<![\p{L}\p{N}-])[A-Z]{1,4}-\d+(?:\.\d+)*(?![\p{L}\p{N}])/gu
+
+/** Chuẩn hoá một ref: path `functions[id=FR-3.7.5]` ⇒ `FR-3.7.5`; viết hoa, bỏ khoảng trắng. */
+const normalizeRef = (ref: string): string => (/\[id=([^\]]+)\]/.exec(ref)?.[1] ?? ref).replace(/\s+/g, "").toUpperCase()
+
+export const normalizeRefs = (refs: readonly string[]): string[] => [...new Set(refs.map(normalizeRef).filter(Boolean))]
+
+/** Mã có dạng giống mã phần tử nhưng không phải phần tử tài liệu: mã CR, chuẩn (SHA-256, ISO-9001, UTF-8), mã bước nội bộ. */
+const NOT_ELEMENT = /^(CR|SHA|ISO|IEC|UTF|RFC|FLF|S|B|C|I)-/
+
+/** Mọi mã phần tử nhắc trong chữ (đã chuẩn hoá, bỏ trùng). */
+export const elementCodes = (text: string): string[] => normalizeRefs(text.match(ELEMENT_CODE) ?? []).filter((c) => !NOT_ELEMENT.test(c))
+
+/** Mã phần tử nhắc trong câu — chỉ dùng khi có từ 2 mã (một mã đơn lẻ quá rộng để chặn câu khác). */
+export const codesIn = (text: string): string[] => {
+  const codes = elementCodes(text)
+  return codes.length >= 2 ? codes : []
 }
 
 /**
- * Câu hỏi mâu thuẫn chưa từng hỏi (so mọi vòng trước, có trả lời hay bỏ trống) kèm gợi ý. FLF-474: so **cả hai phía** đã đổi mã
- * sang tên, theo độ trùng từ (`similarQuestion`) chứ không nguyên văn — model diễn đạt lại một chút mỗi vòng. Model không gợi ý ⇒
- * lựa chọn mặc định theo ngôn ngữ, trừ câu "ai / bao nhiêu" (để trống, người dùng tự gõ). `question` trả về là chữ gốc của model.
+ * Cùng một quyết định: chung ít nhất `minOverlap` mã, hoặc một khoá (từ 2 mã) nằm trọn trong khoá kia. Khoá một mã không
+ * tính tập con (một mã đơn lẻ sẽ chặn mọi mâu thuẫn sau có nhắc mã đó). Rỗng ⇒ không so được.
+ */
+export const sameDecision = (a: readonly string[], b: readonly string[], minOverlap = 2): boolean => {
+  if (!a.length || !b.length) return false
+  const sb = new Set(b)
+  const common = a.filter((x) => sb.has(x)).length
+  return (common === a.length && a.length >= 2) || (common === b.length && b.length >= 2) || common >= minOverlap
+}
+
+/**
+ * Một câu đã hỏi trong CR (mọi vòng, có trả lời hay bỏ trống) với khoá quyết định và câu trả lời. Mọi câu đều so theo chữ
+ * (như trước); khoá `refs` chỉ có ở câu mâu thuẫn (lưu `contradiction_refs`, CR cũ thì mã trong câu).
+ */
+export type AskedQuestion = { question: string; refs: string[]; answer: string; contradiction: boolean }
+
+export const askedQuestions = (cr: Pick<IChangeRequest, "clarifications">): AskedQuestion[] =>
+  cr.clarifications.flatMap((round) =>
+    round.questions.map((q, i) => {
+      const contradiction = round.kinds?.[i] === "contradiction" && !(round.warning_questions ?? []).includes(i)
+      const stored = normalizeRefs(round.contradiction_refs?.[i] ?? [])
+      const refs = contradiction || !round.kinds?.length ? (stored.length ? stored : codesIn(q)) : []
+      return { question: q, refs, answer: round.answers[i]?.trim() ?? "", contradiction }
+    })
+  )
+
+/** Số vòng có câu mâu thuẫn kể từ lần gộp lệnh gần nhất — trần an toàn hỏi mâu thuẫn mỗi lượt sửa CR. */
+export const contradictionRounds = (cr: Pick<IChangeRequest, "clarifications"> & Partial<Pick<IChangeRequest, "amendments">>): number => {
+  const after = cr.amendments?.length ? cr.amendments[cr.amendments.length - 1].after_round : 0
+  return cr.clarifications.slice(after).filter((round) => round.questions.some((_, i) => round.kinds?.[i] === "contradiction" && !(round.warning_questions ?? []).includes(i))).length
+}
+
+/**
+ * Câu đã hỏi cùng quyết định với câu này (null = quyết định mới). So theo khoá quyết định (`refs`, không có thì mã trong câu)
+ * trước, rồi luật chữ (nguyên văn / `similarQuestion`) cho câu không có mã. `named`: câu đã đổi mã sang tên như câu đã lưu.
+ */
+export const priorDecision = (
+  asked: readonly Pick<AskedQuestion, "question" | "refs">[],
+  found: { named: string; refs: readonly string[] },
+  minOverlap = 2
+): number => {
+  const key = questionKey(found.named)
+  return asked.findIndex((a) => sameDecision(found.refs, a.refs, minOverlap) || questionKey(a.question) === key || similarQuestion(a.question, found.named))
+}
+
+/**
+ * Câu hỏi mâu thuẫn chưa từng hỏi (so mọi vòng trước, có trả lời hay bỏ trống) kèm gợi ý. FLF-519: một **quyết định** chỉ
+ * hỏi một lần — khoá = mã phần tử hai bên (`refs`), nên câu diễn đạt lại (độ trùng từ < 0.7) vẫn bị chặn. FLF-474: câu
+ * không có mã so theo chữ, cả hai phía đã đổi mã sang tên. Model không gợi ý ⇒ lựa chọn mặc định theo ngôn ngữ, trừ câu
+ * "ai / bao nhiêu" và CR tạo từ cờ (để trống, người dùng tự gõ). `question` trả về là chữ gốc của model.
  */
 export const newContradictions = (
   cr: Pick<IChangeRequest, "clarifications">,
-  found: readonly { question: string; suggestions: readonly string[] }[],
+  found: readonly ContradictionFound[],
   language: UserLocale = "vi",
   options: NewContradictionOptions = {}
-): { question: string; suggestions: string[] }[] => {
+): NewContradiction[] => {
   const name = options.name ?? ((t: string) => t)
-  const seen: string[] = cr.clarifications.flatMap((c) => c.questions)
-  const isSeen = (named: string): boolean => {
-    const key = questionKey(named)
-    return seen.some((q) => questionKey(q) === key || similarQuestion(q, named))
-  }
-  const out: { question: string; suggestions: string[] }[] = []
+  const seen: Pick<AskedQuestion, "question" | "refs">[] = askedQuestions(cr)
+  const out: NewContradiction[] = []
   for (const c of found) {
     const named = name(c.question)
-    if (!questionKey(named) || isSeen(named)) continue
-    seen.push(named)
+    if (!questionKey(named)) continue
+    const given = normalizeRefs(c.refs ?? [])
+    const refs = given.length ? given : codesIn(c.question)
+    if (priorDecision(seen, { named, refs }, options.minOverlap) >= 0) continue
+    seen.push({ question: named, refs })
     const suggestions = [...new Set(c.suggestions.map((s) => s.trim()).filter(Boolean))]
-    const fallback = asksForValue(c.question) ? [] : [...CONTRADICTION_CHOICES[language]]
-    out.push({ question: c.question.trim(), suggestions: suggestions.length ? suggestions : fallback })
+    const fallback = options.fromFlag || asksForValue(c.question) ? [] : [...CONTRADICTION_CHOICES[language]]
+    out.push({ question: c.question.trim(), suggestions: suggestions.length ? suggestions : fallback, ...(refs.length ? { refs } : {}) })
   }
   return out
 }
@@ -133,26 +210,30 @@ export const pickedProceed = (cr: Pick<IChangeRequest, "clarifications">): boole
     })
   )
 
-type ForcedInput = Pick<CrClarifyOutput, "contradictions" | "warnings">
+type ForcedInput = { contradictions: readonly ContradictionFound[]; warnings: CrClarifyOutput["warnings"] }
 
 /**
  * Câu phải hỏi kể cả khi hết vòng làm rõ: mâu thuẫn (FLF-367) và cảnh báo yêu cầu không hợp lý (BF §3.2 C-4), mỗi câu kèm
- * lựa chọn. Chống vòng hỏi vô tận: model diễn đạt lại câu cũ mỗi lượt thì so nguyên văn không bắt được ⇒ cảnh báo hỏi đúng một
- * lần mỗi CR, mâu thuẫn chỉ thêm được một vòng sau trần làm rõ; quá đó thì đi tiếp (mâu thuẫn còn lại ra cờ vàng ở C-5).
+ * lựa chọn. Chống vòng hỏi vô tận: cảnh báo hỏi đúng một lần mỗi CR; mỗi quyết định mâu thuẫn hỏi một lần (`newContradictions`)
+ * và tối đa MAX_CLARIFY_ROUNDS vòng có câu mâu thuẫn mỗi lượt sửa CR (cùng trần cũ: không quá một vòng sau trần làm rõ);
+ * quá đó thì đi tiếp (mâu thuẫn còn lại ra cờ vàng ở C-5).
  */
 export const forcedQuestions = (
-  cr: Pick<IChangeRequest, "clarifications">,
+  cr: Pick<IChangeRequest, "clarifications"> & Partial<Pick<IChangeRequest, "amendments">>,
   out: ForcedInput,
   asked: number,
   language: UserLocale,
   options: NewContradictionOptions = {}
-): { contradictions: { question: string; suggestions: string[] }[]; warningKeys: Set<string> } => {
+): { contradictions: NewContradiction[]; warningKeys: Set<string> } => {
+  // Trần cũ giữ nguyên: quá một vòng sau trần làm rõ thì không hỏi gì nữa
   if (asked > MAX_CLARIFY_ROUNDS) return { contradictions: [], warningKeys: new Set() }
   const warnedBefore = cr.clarifications.some((round) => (round.warning_questions ?? []).length > 0)
   const warnings = warnedBefore ? [] : out.warnings
+  // FLF-519: trần an toàn — mâu thuẫn hỏi tối đa MAX_CLARIFY_ROUNDS vòng mỗi lượt sửa CR; quá trần thì đi tiếp (C-5 ra cờ vàng)
+  const found = contradictionRounds(cr) >= MAX_CLARIFY_ROUNDS ? [] : out.contradictions
   const contradictions = newContradictions(
     cr,
-    [...out.contradictions, ...warnings.map((w) => ({ question: w.question, suggestions: w.suggestions.length ? w.suggestions : [...WARNING_CHOICES[language]] }))],
+    [...found, ...warnings.map((w) => ({ question: w.question, suggestions: w.suggestions.length ? w.suggestions : [...WARNING_CHOICES[language]] }))],
     language,
     options
   )
@@ -219,7 +300,7 @@ export const runClarify = async (cr: IChangeRequest, userId: string): Promise<vo
   const replyLanguage = crReplyLanguage(requesterText(cr), await accountLocaleOf(userId))
   const language = clarifyLanguageText(replyLanguage, await crDocumentLanguage(String(cr.projectId), spine))
   const result = await withMeteredAi<CrClarifyOutput>({ projectId: String(cr.projectId), userId, stepId: `C-2:${cr.cr_id}` }, ActionType.CR_CLARIFY, {
-    ...crHeader(cr),
+    ...crHeader(cr, spine),
     round: Math.min(asked + 1, MAX_CLARIFY_ROUNDS),
     clarifications: answersText(cr),
     materials: await relevantMaterialsText(cr, crQuery(cr)),
@@ -247,7 +328,8 @@ export const runClarify = async (cr: IChangeRequest, userId: string): Promise<vo
   const layout: LayoutEntry[] | undefined = await loadLayout(String(cr.projectId))
   const extraNames = internalElementNames(spine, (id) => titleOfSection(spine, id, layout))
   const withNames = (text: string) => nameElementIds(text, spine, extraNames)
-  const { contradictions, warningKeys } = forcedQuestions(cr, out, asked, replyLanguage, { name: withNames })
+  const fromFlag = (cr.flag_ids ?? []).length > 0
+  const { contradictions, warningKeys } = forcedQuestions(cr, out, asked, replyLanguage, { name: withNames, fromFlag })
   const askAmbiguous = out.ambiguous && canAskMore(asked)
   if (askAmbiguous || contradictions.length) {
     // Gợi ý song song câu hỏi — model trả thiếu / thừa thì cắt, bù `[]`; bỏ gợi ý trùng
@@ -259,7 +341,9 @@ export const runClarify = async (cr: IChangeRequest, userId: string): Promise<vo
       answers: [],
       suggestions: [...contradictions.map((c) => c.suggestions), ...suggestions].map((list) => list.map(withNames)),
       warning_questions: contradictions.flatMap((c, i) => (warningKeys.has(questionKey(c.question)) ? [i] : [])),
-      kinds: [...contradictions.map(() => "contradiction" as const), ...ambiguous.map(() => "ambiguous" as const)]
+      kinds: [...contradictions.map(() => "contradiction" as const), ...ambiguous.map(() => "ambiguous" as const)],
+      // FLF-519: khoá quyết định của từng câu mâu thuẫn (song song `questions`; câu mơ hồ `[]`)
+      contradiction_refs: [...contradictions.map((c) => c.refs ?? []), ...ambiguous.map(() => [])]
     })
     await transitionCr(cr, "awaiting_answers")
     return

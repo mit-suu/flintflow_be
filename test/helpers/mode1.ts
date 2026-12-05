@@ -195,6 +195,7 @@ export const fakeCrPropose = (prompt: string): string | undefined => {
         location_id: l.location_id,
         conclusion: "edit",
         reason: "Threshold changes",
+        explanation: "Mình đổi ngưỡng thành **1 giây** — đúng như bạn yêu cầu.",
         spine_ops: [
           { op: "set", path: `${l.path}.threshold`, value: "1 s" },
           { op: "set", path: `${l.path}.statement`, value: "The system shall respond within 1 second for 95% of requests." }

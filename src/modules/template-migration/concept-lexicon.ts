@@ -110,6 +110,8 @@ export const DATA_CONCEPTS: Readonly<Record<string, readonly Concept[]>> = {
   "slot:risks": ["assumption_risk"],
   "slot:open_questions": ["assumption_risk"],
   "slot:security": ["security"],
+  "slot:constraints": ["constraints"],
+  "slot:standards": ["compliance"],
   "slot:analysis_models": ["diagram"]
 }
 

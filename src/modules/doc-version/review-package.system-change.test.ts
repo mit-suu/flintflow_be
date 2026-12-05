@@ -10,7 +10,7 @@ const db = vi.hoisted(() => ({
   query: null as unknown
 }))
 
-vi.mock("./doc-version.service.js", () => ({ listDocVersions: vi.fn(async () => db.versions) }))
+vi.mock("./doc-version.service.js", () => ({ listDocVersionsMeta: vi.fn(async () => db.versions) }))
 vi.mock("../spine/change.model.js", () => ({
   Change: {
     findOne: vi.fn(async () => db.firstFind),

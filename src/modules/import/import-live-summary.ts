@@ -98,13 +98,48 @@ const foundFromPartial = (c: FoundCollector, partial: NonNullable<DraftLike["par
 /** "Tìm thấy" của một section — rỗng khi chưa đọc gì. */
 export const summarizeFound = (draft: DraftLike): FoundGroup[] => {
   const c = new FoundCollector()
+  collectFound(c, draft)
+  return c.result()
+}
+
+/**
+ * Tổng "đã tìm thấy" của cả file: một phần tử nhắc ở nhiều mục (actor ở bảng actor và ở cột Actors của bảng use case, màn hình ở
+ * bảng mô tả màn và ở mục chức năng) chỉ đếm một lần, theo (loại, mã). Cộng `found` của từng mục sẽ đếm trùng.
+ */
+export const summarizeFoundTotal = (drafts: readonly DraftLike[]): FoundGroup[] => {
+  const c = new FoundCollector()
+  for (const d of drafts) collectFound(c, d)
+  return c.result()
+}
+
+/** Kết quả AI đọc một ảnh: loại sơ đồ, `other` (không phải sơ đồ, bỏ qua) hoặc lý do không đọc được. */
+export interface ImageReadState {
+  block_id: string
+  kind: string
+}
+
+/**
+ * Ảnh đã đọc của một mục theo block: mục đã ghép lấy từ `diagram_images`; mục đang đọc lấy từ phần đã xử lý
+ * (`partial.diagram_images`) và output thô (`partial.raw_steps`). Ảnh chưa tới lượt không có mặt.
+ */
+export const imageStatesOf = (draft: DraftLike): ImageReadState[] => {
+  const byBlock = new Map<string, string>()
+  for (const img of draft.diagram_images ?? []) byBlock.set(img.block_id, img.kind)
+  for (const img of draft.partial?.diagram_images ?? []) if (!byBlock.has(img.block_id)) byBlock.set(img.block_id, img.kind)
+  for (const step of draft.partial?.raw_steps ?? []) {
+    if (step.kind !== "image" || byBlock.has(step.block_id)) continue
+    byBlock.set(step.block_id, step.status === "read" ? (step.data?.diagram_kind ?? "other") : step.status)
+  }
+  return [...byBlock].map(([block_id, kind]) => ({ block_id, kind }))
+}
+
+const collectFound = (c: FoundCollector, draft: DraftLike): void => {
   if (draft.status === "done" || draft.fields.length > 0) {
     foundFromFields(c, draft)
     for (const img of draft.diagram_images ?? []) if (!NOT_A_DIAGRAM.has(img.kind)) c.add(DIAGRAM_ENTITY, `img:${img.block_id}`, img.kind)
   } else if (draft.partial) {
     foundFromPartial(c, draft.partial)
   }
-  return c.result()
 }
 
 /**

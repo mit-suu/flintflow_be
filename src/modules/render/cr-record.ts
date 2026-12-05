@@ -31,7 +31,8 @@ const ENTITY_TEXT: Readonly<Record<string, Readonly<Record<Lang, string>>>> = {
   custom_sections: { en: "section", vi: "mục" },
   diagrams: { en: "diagram", vi: "sơ đồ" },
   assumptions: { en: "assumption", vi: "giả định" },
-  references: { en: "reference", vi: "tài liệu tham khảo" }
+  references: { en: "reference", vi: "tài liệu tham khảo" },
+  constraints: { en: "constraint", vi: "ràng buộc" }
 }
 
 /** Trường của thông tin dự án hay được sửa qua CR; trường khác ⇒ "project information". */

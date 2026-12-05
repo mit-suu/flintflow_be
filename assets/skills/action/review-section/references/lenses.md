@@ -5,12 +5,39 @@ All lenses output **yellow** flags. Apply only the lenses listed in *Lenses to a
 
 ## `ambiguity`
 
-Wording a tester could not verify.
+Wording a tester could not verify (ISO/IEC/IEEE 29148 clause 5.2.5, "verifiable").
 
-- Weasel words: *fast, user-friendly, reasonable, secure, flexible, etc., and so on, as needed, if possible*.
+- Weasel words: *fast, user-friendly, reasonable, secure, flexible*. Fixed lists already flag the common loophole phrases (*if possible, as needed*), TBD left in a requirement and the absolute words *always / never / 100%*: do not repeat those.
 - Unbounded quantities: "many", "large files", "a lot of users".
-- Passive voice hiding the actor: "the request is approved" (by whom?).
+- Unverifiable requirement: no test, measurement or inspection could show it is met ("the system shall be robust", "Hệ thống phải đảm bảo trải nghiệm tốt"). Suggest the measurable form.
+- Absolute with no measure that the fixed list skips because it is often fine: *completely, entirely, perfectly, every time, no errors, luôn, hoàn toàn, tuyệt đối, không lỗi*. Flag only when the sentence promises an outcome no finite test can prove ("shall perfectly match every record"). "luôn hiển thị nút Lưu", "đường dẫn tuyệt đối", "hoàn toàn miễn phí" are ordinary: no flag.
+- Must-like words in a requirement ("bắt buộc phải", "cần phải"): the binding verb should be "shall" / "phải".
 - Flag: quote the phrase, suggest the measurable form.
+
+## `design_in_requirement`
+
+A requirement says how to build it, not which capability is needed (29148 clause 5.2.5, the right level of abstraction).
+
+- Pass: "The system shall use a Redis hash to track sessions" (capability: keep a user signed in for 30 minutes of inactivity).
+- Pass: "Hệ thống phải lưu đơn vào bảng MongoDB" (capability: keep each order for 7 years).
+- Fail: a technology the customer imposed (it belongs with the constraints), or a technology named only as the interface to an outside system.
+- Flag: quote the phrase, say which capability it hides.
+
+## `negative_statement`
+
+A requirement says what the system must not do although a positive form exists (29148 clause 5.2.7 prefers affirmative statements).
+
+- Pass: "The system shall not let unauthorised users edit" (positive: "The system shall permit only the Lead to edit"). "Hệ thống không cho người lạ sửa" (positive: "Hệ thống chỉ cho Lead sửa").
+- Fail: a deliberate prohibition with no useful positive form ("shall never store card numbers", "không được lưu mật khẩu dạng rõ").
+- Flag: quote the sentence, give the positive form.
+
+## `passive_voice`
+
+Passive voice hides who acts, so nobody owns the behaviour (29148 clause 5.2.7 asks for active voice).
+
+- Pass: "A confirmation email shall be sent" (by whom?; active: "The system shall send a confirmation email"). "Email xác nhận sẽ được gửi" (active: "Hệ thống phải gửi email xác nhận").
+- Fail: "được" / "bị" that hides nobody ("người dùng được phép chọn"), or a passive whose actor is stated ("is approved by the Lead").
+- Flag: quote the sentence, name the actor to put first.
 
 ## `fr_nfr_conflict`
 

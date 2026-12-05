@@ -1,0 +1,502 @@
+{
+  "name": "fap",
+  "expected_personas": [
+    {
+      "persona": "Student",
+      "keywords": [
+        "student"
+      ]
+    },
+    {
+      "persona": "Lecturer",
+      "keywords": [
+        "lecturer",
+        "teacher",
+        "instructor"
+      ]
+    },
+    {
+      "persona": "Academic Staff / Training Department",
+      "keywords": [
+        "academic",
+        "training",
+        "registrar",
+        "office"
+      ]
+    },
+    {
+      "persona": "Student Affairs and Finance Staff",
+      "keywords": [
+        "affairs",
+        "finance",
+        "accountant",
+        "tuition staff"
+      ]
+    },
+    {
+      "persona": "System Administrator",
+      "keywords": [
+        "admin"
+      ]
+    },
+    {
+      "persona": "Parent",
+      "keywords": [
+        "parent",
+        "guardian"
+      ]
+    }
+  ],
+  "spine": {
+    "project": {
+      "name": "FAP",
+      "system_name": "UniPortal",
+      "vision": "UniPortal gives a private Vietnamese university one portal for attendance, grades, registration and tuition, replacing paper and Excel so students, staff and parents get information without queuing.",
+      "goals": [
+        "Replace paper attendance with per-slot attendance taken by lecturers on the web",
+        "Replace Excel grade books with grade entry, approval and publishing in the system",
+        "Remove paper request queues at the academic office by moving student requests online",
+        "Cut timetable build time from several weeks to a much shorter turnaround",
+        "Give the Training Department attendance rate and failure rate early, without manual collation",
+        "No paper attendance and no Excel grade books are used in the first semester"
+      ],
+      "type": "web_application",
+      "domain": "Education",
+      "complexity": "high",
+      "form_factor": [
+        "web_app",
+        "mobile_app"
+      ],
+      "stakes": "regulated",
+      "working_mode": null,
+      "review_mode": "balanced",
+      "skip_confirm_sections": [],
+      "release_scope": {
+        "in": [
+          "Release 1.0 targets about 50 use cases across the 11 capability groups",
+          "Account: sign in with Google Workspace, sign out, view and update profile, switch language",
+          "Timetable: view weekly timetable and exam schedule; create semesters, slots and rooms; import, publish and reschedule timetables",
+          "Attendance: per-slot attendance by lecturers with 24-hour edit window; student attendance report; 20% absence warning and final exam ban",
+          "Grades: component grade entry, grade book submit and lock, approve and publish, grade and transcript view, grade review request",
+          "Course registration: open registration periods and classes; register, drop and swap classes; prerequisite and credit limit checks; waitlist",
+          "Tuition: view fees, pay online via VNPay, confirm payments, apply scholarships and discounts, parent tuition status view",
+          "Student requests: submit leave of absence, transcript certificate, class change and re-exam requests; track status; approve or reject with reason",
+          "Feedback: end-of-course lecturer feedback survey; create surveys and view results",
+          "News and notifications: post news and announcements; in-app, push and email notifications for students and parents",
+          "Curriculum: manage programs, subjects, prerequisites and curriculum per cohort",
+          "Administration: manage users, roles, permissions and academic years; audit log; dashboards and reports for attendance rate, pass rate and tuition collection",
+          "Parent read-only mobile access to child's attendance, grades and tuition status, with separate parent accounts linked to each child"
+        ],
+        "out": [
+          "Online learning content (LMS)",
+          "Dormitory management",
+          "Library",
+          "Alumni",
+          "Admissions"
+        ]
+      }
+    },
+    "progress": {
+      "current_phase": "S-3",
+      "current_step": "S-3.1",
+      "screen_cursor": null,
+      "screen_queue": [],
+      "elicit_turns_this_phase": 0
+    },
+    "steps": [
+      {
+        "id": "B-0.1",
+        "status": "accepted",
+        "first_seq": 1,
+        "last_seq": 3,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "B-0.2",
+        "status": "accepted",
+        "first_seq": 4,
+        "last_seq": 6,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "B-0.3",
+        "status": "accepted",
+        "first_seq": 7,
+        "last_seq": 9,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "B-1.1",
+        "status": "accepted",
+        "first_seq": 13,
+        "last_seq": 15,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "B-1.2",
+        "status": "accepted",
+        "first_seq": 16,
+        "last_seq": 18,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "B-1.3",
+        "status": "accepted",
+        "first_seq": 19,
+        "last_seq": 21,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "B-1.4",
+        "status": "accepted",
+        "first_seq": 22,
+        "last_seq": 24,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "B-1.5",
+        "status": "accepted",
+        "first_seq": 25,
+        "last_seq": 27,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "B-1.6",
+        "status": "accepted",
+        "first_seq": 28,
+        "last_seq": 30,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "B-2.1",
+        "status": "accepted",
+        "first_seq": 31,
+        "last_seq": 33,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "B-2.2",
+        "status": "accepted",
+        "first_seq": 34,
+        "last_seq": 36,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "B-2.3",
+        "status": "accepted",
+        "first_seq": 37,
+        "last_seq": 39,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "S-1.1",
+        "status": "accepted",
+        "first_seq": 40,
+        "last_seq": 42,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "S-1.2",
+        "status": "accepted",
+        "first_seq": 43,
+        "last_seq": 45,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "S-1.3",
+        "status": "accepted",
+        "first_seq": 46,
+        "last_seq": 48,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "S-1.4",
+        "status": "accepted",
+        "first_seq": 49,
+        "last_seq": 51,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "S-2.1",
+        "status": "accepted",
+        "first_seq": 52,
+        "last_seq": 54,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "S-2.2",
+        "status": "accepted",
+        "first_seq": 55,
+        "last_seq": 57,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "S-2.3",
+        "status": "accepted",
+        "first_seq": 58,
+        "last_seq": 60,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "S-2.4",
+        "status": "accepted",
+        "first_seq": 61,
+        "last_seq": 63,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      },
+      {
+        "id": "S-2.5",
+        "status": "accepted",
+        "first_seq": 64,
+        "last_seq": 66,
+        "accepted_at": "2026-09-22T00:00:00.000Z"
+      }
+    ],
+    "features": [],
+    "actors": [
+      {
+        "id": "A01",
+        "name": "Google Workspace",
+        "kind": "system",
+        "description": "University Google Workspace identity service. Verifies each user's university account so students, lecturers and staff sign in with single sign-on.",
+        "flows_in": [
+          "Verified Identity"
+        ],
+        "flows_out": [
+          "Authentication Request"
+        ]
+      },
+      {
+        "id": "A02",
+        "name": "VNPay",
+        "kind": "system",
+        "description": "Payment gateway for QR and card payments of tuition. Sends an asynchronous payment result to the system through a webhook after each transaction.",
+        "flows_in": [
+          "Payment Result"
+        ],
+        "flows_out": [
+          "Payment Request"
+        ]
+      },
+      {
+        "id": "A03",
+        "name": "Email Service",
+        "kind": "system",
+        "description": "Outbound email provider that delivers notifications and announcements to students and parents.",
+        "flows_in": [],
+        "flows_out": [
+          "Email Delivery Request"
+        ]
+      },
+      {
+        "id": "A04",
+        "name": "Firebase Cloud Messaging",
+        "kind": "system",
+        "description": "Push notification service for the mobile app on Android and iOS. Delivers alerts such as attendance warnings and grade publication while the app is closed.",
+        "flows_in": [],
+        "flows_out": [
+          "Push Notification Request"
+        ]
+      },
+      {
+        "id": "A05",
+        "name": "University Finance System",
+        "kind": "system",
+        "description": "Existing university finance system that keeps the ledger. Receives a nightly export of confirmed tuition payments from this product and is kept unchanged.",
+        "flows_in": [],
+        "flows_out": [
+          "Confirmed Payment Export"
+        ]
+      }
+    ],
+    "roles": [],
+    "use_cases": [],
+    "screens": [],
+    "permissions": [],
+    "entities": [],
+    "functions": [],
+    "nfrs": [],
+    "business_rules": [
+      {
+        "id": "BR01",
+        "tier": "high",
+        "statement": "Every change to attendance, grade and tuition records is written to the audit log with the acting user, the time, and the old and new values.",
+        "source_validation_ids": []
+      },
+      {
+        "id": "BR02",
+        "tier": "high",
+        "statement": "Business thresholds and limits, including the absence limit, credit limits, passing grade and payment deadline, are enforced on the server and never only in the client.",
+        "source_validation_ids": []
+      },
+      {
+        "id": "BR03",
+        "tier": "high",
+        "statement": "The Training Department decides all exceptions when a student exceeds a threshold or misses a deadline.",
+        "source_validation_ids": []
+      },
+      {
+        "id": "BR04",
+        "tier": "high",
+        "statement": "A student whose absence exceeds 20% of slots is warned and barred from the final exam.",
+        "source_validation_ids": []
+      }
+    ],
+    "common_requirements": [],
+    "messages": [],
+    "other_requirements": [],
+    "glossary": [],
+    "addendum": [
+      {
+        "id": "AD01",
+        "topic": "vision",
+        "content": "UniPortal là cổng quản lý đào tạo cho một trường đại học tư thục ở Việt Nam, tương tự FAP của FPT University.",
+        "content_en": "UniPortal is an academic management portal for a private university in Vietnam, similar in purpose to the FAP portal used by FPT University.",
+        "target_section": "fixed:1",
+        "captured_at": "2026-11-27T08:26:21.614Z"
+      },
+      {
+        "id": "AD02",
+        "topic": "problem",
+        "content": "Điểm danh bằng giấy, điểm trên Excel, sinh viên xếp hàng ở phòng đào tạo để xin giấy tờ, mất nhiều tuần để xếp thời khóa biểu, không biết sớm tỷ lệ vắng và tỷ lệ rớt.",
+        "content_en": "Attendance is taken on paper, grades are kept in Excel, students queue at the academic office for paper requests, timetables take weeks to build, and there is no early view of attendance or failure rates.",
+        "target_section": "fixed:1",
+        "captured_at": "2026-11-27T08:26:21.614Z"
+      },
+      {
+        "id": "AD03",
+        "topic": "target users",
+        "content": "Sinh viên (ứng dụng và web), giảng viên (web), cán bộ đào tạo (web), nhân viên Công tác sinh viên / Tài chính (web), quản trị hệ thống (web), phụ huynh (chỉ xem trên ứng dụng).",
+        "content_en": "Student (mobile app and web), Lecturer (web), Academic Staff of the Training Department (web), Student Affairs / Finance Staff (web), System Administrator (web), Parent (read-only on the mobile app).",
+        "target_section": "fixed:2.1",
+        "captured_at": "2026-11-27T08:26:21.614Z"
+      },
+      {
+        "id": "AD04",
+        "topic": "MVP scope",
+        "content": "Bản 1.0 khoảng 50 use case: tài khoản Google Workspace, thời khóa biểu và lịch thi, điểm danh và cảnh báo vắng quá 20%, điểm và phúc khảo, đăng ký học phần và danh sách chờ, học phí và thanh toán VNPay, đơn từ, khảo sát phản hồi, thông báo, chương trình đào tạo, quản trị và báo cáo. Ngoài phạm vi: LMS, ký túc xá, thư viện, cựu sinh viên, tuyển sinh.",
+        "content_en": "Release 1.0 targets about 50 use cases: Google Workspace sign-in, timetable and exam schedule, attendance with a 20% absence warning, grades and grade review, course registration with waitlist, tuition with VNPay payment, student requests, feedback surveys, news and notifications, curriculum management, administration and reports. Out of scope: online learning content (LMS), dormitory, library, alumni, admissions.",
+        "target_section": "fixed:1",
+        "captured_at": "2026-11-27T08:26:21.614Z"
+      },
+      {
+        "id": "AD08",
+        "topic": "persona: Student",
+        "content": "Sinh viên dùng app di động và web: xem thời khoá biểu, điểm danh, điểm, học phí; đăng ký, rút, đổi lớp; gửi đơn từ.",
+        "content_en": "Student (mobile app and web). Jobs: view timetable, attendance, grades and tuition; register, drop and swap classes; submit and track requests; complete feedback surveys; pay tuition online.",
+        "target_section": "fixed:2.1",
+        "captured_at": "2026-11-27T08:27:14.733Z"
+      },
+      {
+        "id": "AD09",
+        "topic": "persona: Lecturer",
+        "content": "Giảng viên dùng web: điểm danh từng buổi (sửa trong 24 giờ), nhập điểm theo đầu điểm, nộp và khoá sổ điểm, xem kết quả khảo sát.",
+        "content_en": "Lecturer (web). Jobs: take attendance per slot and edit it within 24 hours; enter component grades by grade category, submit and lock the grade book; view end-of-course feedback.",
+        "target_section": "fixed:2.1",
+        "captured_at": "2026-11-27T08:27:14.733Z"
+      },
+      {
+        "id": "AD10",
+        "topic": "persona: Academic Staff",
+        "content": "Cán bộ Phòng Đào tạo dùng web: lập học kỳ, lớp học phần, phòng; nhập và công bố thời khoá biểu; mở đợt đăng ký; duyệt và công bố điểm; quản lý chương trình đào tạo; đăng tin và khảo sát.",
+        "content_en": "Academic Staff of the Training Department (web). Jobs: create semesters, slots and rooms; import and publish timetables; open registration periods and classes; approve and publish grades; manage programs, subjects, prerequisites and curricula; create surveys and news.",
+        "target_section": "fixed:2.1",
+        "captured_at": "2026-11-27T08:27:14.733Z"
+      },
+      {
+        "id": "AD11",
+        "topic": "persona: Student Affairs / Finance Staff",
+        "content": "Nhân viên Công tác sinh viên / Tài chính dùng web: xác nhận thanh toán học phí, áp dụng học bổng và giảm trừ; xử lý, duyệt hoặc từ chối đơn từ kèm lý do.",
+        "content_en": "Student Affairs / Finance Staff (web). Jobs: confirm tuition payments, apply scholarships and discounts; process student requests, approve or reject them with a reason.",
+        "target_section": "fixed:2.1",
+        "captured_at": "2026-11-27T08:27:14.733Z"
+      },
+      {
+        "id": "AD12",
+        "topic": "persona: System Administrator",
+        "content": "Quản trị hệ thống dùng web: quản lý người dùng, vai trò và quyền; quản lý năm học; xem nhật ký hoạt động và báo cáo.",
+        "content_en": "System Administrator (web). Jobs: manage users, roles and permissions; manage academic years; view the audit log and dashboards and reports.",
+        "target_section": "fixed:2.1",
+        "captured_at": "2026-11-27T08:27:14.733Z"
+      },
+      {
+        "id": "AD13",
+        "topic": "persona: Parent",
+        "content": "Phụ huynh chỉ xem trên app di động: điểm danh, điểm và tình trạng học phí của con; chỉ đọc.",
+        "content_en": "Parent (read-only on the mobile app). Job: view their child's attendance, grades and tuition status; no changes.",
+        "target_section": "fixed:2.1",
+        "captured_at": "2026-11-27T08:27:14.733Z"
+      },
+      {
+        "id": "AD14",
+        "topic": "value proposition: Student",
+        "content": "Sinh viên xem thời khóa biểu, điểm danh, điểm và học phí trên một chỗ, thay cho việc hỏi phòng đào tạo và chờ xếp lịch.",
+        "content_en": "Students see their timetable, attendance, grades and tuition in one place on the mobile app, instead of asking the academic office and waiting in queues for paper requests.",
+        "target_section": "fixed:1",
+        "captured_at": "2026-11-27T08:27:36.730Z"
+      },
+      {
+        "id": "AD15",
+        "topic": "value proposition: Lecturer",
+        "content": "Giảng viên điểm danh từng buổi và nhập điểm thành phần trên web thay cho sổ giấy và Excel, và được sửa điểm danh trong 24 giờ sau buổi học.",
+        "content_en": "Lecturers take attendance per slot and enter component grades on the web, replacing paper attendance and Excel grade sheets, with attendance editable for 24 hours after the slot.",
+        "target_section": "fixed:1",
+        "captured_at": "2026-11-27T08:27:36.730Z"
+      },
+      {
+        "id": "AD16",
+        "topic": "value proposition: Academic Staff",
+        "content": "Phòng đào tạo tạo học kỳ, ca học, phòng và import thời khóa biểu rồi công bố, thay cho việc mất nhiều tuần để xếp lịch.",
+        "content_en": "Training Department staff create semesters, slots and rooms, import and publish timetables in place of building them over several weeks, and see attendance and failure rates early.",
+        "target_section": "fixed:1",
+        "captured_at": "2026-11-27T08:27:36.730Z"
+      },
+      {
+        "id": "AD17",
+        "topic": "value proposition: Student Affairs / Finance Staff",
+        "content": "Nhân viên học vụ và tài chính xử lý đơn từ và xác nhận học phí trên hệ thống, thay cho việc sinh viên phải xếp hàng xin giấy tờ tại phòng học vụ.",
+        "content_en": "Student Affairs and Finance staff process student requests and confirm tuition payments in the system, so students no longer queue at the academic office for paper requests.",
+        "target_section": "fixed:1",
+        "captured_at": "2026-11-27T08:27:36.730Z"
+      },
+      {
+        "id": "AD18",
+        "topic": "value proposition: System Administrator",
+        "content": "Quản trị viên quản lý người dùng, quyền và năm học, xem nhật ký hệ thống và báo cáo trên một nơi, có đủ dữ liệu để theo dõi tỷ lệ điểm danh, tỷ lệ đậu và thu học phí.",
+        "content_en": "System Administrators manage users, roles and academic years and view the audit log and dashboards in one place, with attendance rate, pass rate and tuition collection visible without manual collation.",
+        "target_section": "fixed:1",
+        "captured_at": "2026-11-27T08:27:36.730Z"
+      },
+      {
+        "id": "AD19",
+        "topic": "value proposition: Parent",
+        "content": "Phụ huynh xem điểm danh, điểm và tình trạng học phí của con trên ứng dụng di động, chỉ đọc, không cần hỏi nhà trường.",
+        "content_en": "Parents see their child's attendance, grades and tuition status on the mobile app, read-only, without having to ask the university.",
+        "target_section": "fixed:1",
+        "captured_at": "2026-11-27T08:27:36.730Z"
+      },
+      {
+        "id": "AD31",
+        "topic": "first release limit",
+        "content": "Bản 1.0 khoảng 50 use case, gồm 11 nhóm chức năng ở trên.",
+        "content_en": "Release 1.0 targets about 50 use cases across the 11 capability groups above.",
+        "target_section": "fixed:1",
+        "captured_at": "2026-11-27T08:28:02.548Z"
+      },
+      {
+        "id": "AD32",
+        "topic": "not now",
+        "content": "Chưa làm trong bản 1.0: học liệu trực tuyến (LMS), ký túc xá, thư viện, cựu sinh viên, tuyển sinh.",
+        "content_en": "Out of scope for release 1.0: online learning content (LMS), dormitory management, library, alumni, admissions.",
+        "target_section": "fixed:1",
+        "captured_at": "2026-11-27T08:28:02.548Z"
+      }
+    ],
+    "diagrams": [],
+    "assumptions": [],
+    "flags": [],
+    "sections": [],
+    "baselines": [],
+    "spine_version": 1
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { classify, columnIdentity, decidableItems, missingAfterMoves, readChoice, sameColumns, settleDecisions, tableShapesBySection, withSuggestedDecisions, type TableShape, type TableShapes } from "./classify.js"
+import { classify, columnIdentity, type OldSectionData, decidableItems, missingAfterMoves, readChoice, sameColumns, settleDecisions, tableShapesBySection, withSuggestedDecisions, type TableShape, type TableShapes } from "./classify.js"
 import { pairSections, type NewHeading, type OldHeading } from "./pair-sections.js"
 import type { EditedSection } from "./edited-since.js"
 
@@ -8,7 +8,7 @@ const neu = (index: number, heading_text: string, section_id: string, extra: Par
 const shape = (...columns: string[]): TableShape => ({ columns })
 const tables = (entries: Record<string, TableShape[]>): TableShapes => new Map(Object.entries(entries))
 
-const run = (oldDoc: OldHeading[], newDoc: NewHeading[], extra: { oldTables?: TableShapes; newTables?: TableShapes; edited?: EditedSection[] | null } = {}) => {
+const run = (oldDoc: OldHeading[], newDoc: NewHeading[], extra: { oldTables?: TableShapes; newTables?: TableShapes; edited?: EditedSection[] | null; oldData?: ReadonlyMap<string, OldSectionData> } = {}) => {
   const pairing = pairSections(oldDoc, newDoc)
   return { pairing, groups: classify({ old: oldDoc, neu: newDoc, pairing, ...extra }) }
 }
@@ -41,7 +41,7 @@ describe("classify — 4 nhóm cho một lần đổi mẫu v1 → v2", () => {
   })
 
   it("mục thừa: giữ / xoá / chuyển vào mục thiếu; chuyển vào mục có cấu trúc cần AI", () => {
-    const { groups } = run(oldDoc, newDoc, { oldTables, newTables })
+    const { groups } = run(oldDoc, newDoc, { oldTables, newTables, oldData: new Map([["custom:c2", { size: 120, sample: "Legacy interface notes" }]]) })
     // Mọi mục của mẫu đích nhận được (kể cả mục đã có cặp: phần gộp nối sau nội dung đang có)
     expect(groups.extra[0]).toMatchObject({
       id: "e:custom:c2",
@@ -49,6 +49,12 @@ describe("classify — 4 nhóm cho một lần đổi mẫu v1 → v2", () => {
       ai_choices: ["move_to:n0", "move_to:n1", "move_to:n2", "move_to:n5"],
       decision_required: true
     })
+  })
+
+  it("mục thừa trống ⇒ không lựa chọn AI (không có chữ để chuyển); vẫn chuyển chỗ in được", () => {
+    const { groups } = run(oldDoc, newDoc, { oldTables, newTables })
+    expect(groups.extra[0]).toMatchObject({ id: "e:custom:c2", ai_choices: [], suggested: "drop_from_print" })
+    expect(groups.extra[0].choices).toContain("move_to:n0")
   })
 
   it("đổi cột bảng chỉ là đổi thứ tự ⇒ vẫn khớp", () => {
