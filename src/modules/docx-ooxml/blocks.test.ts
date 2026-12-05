@@ -654,6 +654,28 @@ describe("readBlocks - tín hiệu heading FLF-343", () => {
     expect(blocks[0].heading_signals).toContain("large")
   })
 
+  it("FLF-530: file có dàn heading theo style, phần lớn chữ đặt cứng 10pt ⇒ đoạn ngắn để cỡ mặc định 12pt không thành heading `format`", async () => {
+    // Bản xuất của FlintFlow: thân chức năng dựng lại chép kiểu chữ 10pt, phần giữ nguyên văn (danh sách ngắn, chú thích) để cỡ mặc định
+    const styles = `<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="24"/></w:rPr></w:rPrDefault></w:docDefaults>` + VI_HEADING_STYLES
+    const small = sized(body, 20)
+    const blocks = await readBlocks(
+      await DocxPackage.load(
+        await makeDocx({
+          styles,
+          body:
+            styled("u1", "1 Product Overview") + styled("u2", "Out of Scope") + p("Library") + p("Admissions") + small + small +
+            styled("u2", "2.2 Use Cases") + p("Use Cases - Account") + small + small + styled("u2", "3.2 Account") + small + small
+        })
+      )
+    )
+    expect(blocks.filter((b) => b.kind === "heading").map((b) => [b.text, b.heading_detector])).toEqual([
+      ["1 Product Overview", "style"],
+      ["Out of Scope", "style"],
+      ["2.2 Use Cases", "style"],
+      ["3.2 Account", "style"]
+    ])
+  })
+
   it("style đoạn riêng in đậm (không tên heading, không outlineLvl) ⇒ heading `format`", async () => {
     const styles =
       `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>` +

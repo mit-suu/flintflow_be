@@ -232,11 +232,19 @@ export async function writeTemplateDocx(
     if (!ok) handledSlots.add(history)
   }
 
-  const bodyPattern = blocks.find((b) => b.kind === "paragraph" && !b.cell && b.ordinal > (headings[0]?.ordinal ?? Infinity))?.element
   const drawingIds = { next: Math.max(0, ...Array.from(xml.getElementsByTagNameNS("http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing", "docPr")).map((e) => Number(e.getAttribute("id")) || 0)) + 1 }
   const styles = await pkg.xml("word/styles.xml")
   const defaultBodyStyle = (styles ? wAll(styles, "style") : []).find((s) => wAttr(s, "type") === "paragraph" && (wAttr(s, "default") === "1" || /^(normal|body text)$/i.test(wAttr(wKid(s, "name"), "val") ?? "")))
   const bodyStyleId = wAttr(defaultBodyStyle, "styleId") ?? undefined
+  // FLF-530: đoạn mẫu thân bài không được là đoạn phụ (chú giải bảng lịch sử "*A - Added…", chú thích hình): chép kiểu chữ của nó
+  // làm mọi đoạn dựng lại in nghiêng / cỡ nhỏ, và import lại file đó thì đoạn để cỡ mặc định bị coi là heading
+  const captionElements = new Set(blocks.filter((b) => b.kind === "caption").map((b) => b.element))
+  const bodySize = runSize(wKid(defaultBodyStyle ?? xml, "rPr")) ?? runSize(wKid(wAll(styles ?? xml, "rPrDefault")[0] ?? xml, "rPr")) ?? 22
+  // Chữ hướng dẫn của mẫu (nghiêng / xám) vẫn là mẫu được: `bodyPatternFor` gỡ kiểu chữ riêng của nó, dùng style thân bài
+  const bodyLike = (p: Element): boolean =>
+    !captionElements.has(p) && (isInstructionText(wAll(p, "t").map((t) => t.textContent ?? "").join("")) || !isMinorParagraph(p, bodySize))
+  const bodyPattern = blocks.find((b) => b.kind === "paragraph" && !b.cell && b.ordinal > (headings[0]?.ordinal ?? Infinity) && bodyLike(b.element))?.element
+    ?? blocks.find((b) => b.kind === "paragraph" && !b.cell && b.ordinal > (headings[0]?.ordinal ?? Infinity))?.element
   /** Đoạn mẫu cho heading cấp `level` khi file chưa có heading cấp đó: style "heading N" / outlineLvl N-1 của mẫu, hoặc heading sâu nhất + outlineLvl. */
   const headingSampleOfLevel = (level: number): { element: Element; text: string } | undefined => {
     const style = (styles ? wAll(styles, "style") : []).find(
@@ -391,7 +399,11 @@ export async function writeTemplateDocx(
       }
       const paragraphs = slot.nodes.filter((n) => isW(n, "p") && !isLayoutParagraph(n) && !preserved.has(n))
       const tables = slot.nodes.filter((n) => isW(n, "tbl"))
-      const pattern = bodyPatternFor(paragraphs.find((p) => !wKid(wKid(p, "pPr") ?? p, "numPr")) ?? bodyPattern, bodyStyleId)
+      // FLF-530: mục chức năng có tiêu đề con ⇒ vùng riêng của mục (heading tới tiêu đề con đầu) không có thân; đoạn mẫu lấy ở thân
+      // dưới tiêu đề con của chính mục, không rơi về mẫu chung của cả file
+      const subParagraphs = (subSlots.get(slot) ?? []).flatMap((sub) => sub.nodes.filter((n) => isW(n, "p") && !isLayoutParagraph(n)))
+      const ownPattern = [...paragraphs, ...subParagraphs].find((p) => !wKid(wKid(p, "pPr") ?? p, "numPr") && bodyLike(p))
+      const pattern = bodyPatternFor(ownPattern ?? bodyPattern, bodyStyleId)
       const cursor = { table: 0 }
       const output: Element[] = []
       for (const section of slot.sections) {
@@ -745,6 +757,29 @@ const hasOpaqueContent = (p: Element): boolean =>
   ["drawing", "pict", "object", "fldSimple", "fldChar", "instrText", "sdt"].some((name) => wAll(p, name).length > 0)
   || p.getElementsByTagNameNS("http://schemas.openxmlformats.org/officeDocument/2006/math", "oMath").length > 0
   || wAll(p, "bookmarkStart").some((b) => !/^_ff(?:t)?_B\d+$/.test(wAttr(b, "name") ?? ""))
+
+/** `w:sz` của một `rPr` (nửa point); không đặt ⇒ `null`. */
+function runSize(rPr: Element | undefined): number | null {
+  const size = Number(wAttr(rPr ? wKid(rPr, "sz") : undefined, "val"))
+  return Number.isFinite(size) && size > 0 ? size : null
+}
+
+/** Run bật thuộc tính bật/tắt (`w:i`, `w:b`) — có phần tử mà `val` không phải 0 / false / off. */
+const runFlag = (rPr: Element | undefined, name: string): boolean => {
+  const el = rPr ? wKid(rPr, name) : undefined
+  return !!el && !/^(0|false|off)$/i.test(wAttr(el, "val") ?? "")
+}
+
+/**
+ * FLF-530: đoạn phụ — mọi run có chữ đều in nghiêng, hoặc đều đặt cứng cỡ nhỏ hơn cỡ thân bài mặc định (chú giải bảng lịch sử
+ * "*A - Added, M - Modified, D - Deleted", chú thích hình gõ tay). Không dùng làm mẫu kiểu chữ cho đoạn thân bài.
+ */
+function isMinorParagraph(p: Element, bodySize: number): boolean {
+  const runs = wAll(p, "r").filter((r) => wAll(r, "t").some((t) => (t.textContent ?? "").trim()))
+  if (!runs.length) return false
+  const props = runs.map((r) => wKid(r, "rPr"))
+  return props.every((pr) => runFlag(pr, "i")) || props.every((pr) => (runSize(pr) ?? bodySize) < bodySize)
+}
 
 function bodyPatternFor(source?: Element, defaultStyleId?: string): Element | undefined {
   if (!source || !isInstructionText(wAll(source, "t").map((t) => t.textContent ?? "").join(""))) return source
