@@ -30,7 +30,14 @@ describe("UC-90 cách AI trình bày phân tích", () => {
     const explained = explanationStyleDirective("explained")
     expect(concise).toContain("reason of one line only")
     expect(concise).toContain("Do not add why a BA should ask")
-    expect(explained).toContain("why a BA should ask this question or choose this option")
+    expect(explained).toContain("MUST carry its own explicit why")
+    expect(explained).toContain("why a business analyst asks this question, or why this option is worth choosing")
+    expect(explained).toContain("placed with that item")
+    expect(explained).toContain("tied to this project's facts")
+    expect(explained).toContain("An item without its why is incomplete")
+    expect(explained).toContain("Listing pros and cons alone is not the why")
+    expect(explained).toContain("Never add keys or change the structure")
+    expect(concise).not.toContain("MUST carry")
   })
 
   it("hai kiểu chỉ đổi cách trình bày: cùng giữ nguyên phát hiện, câu hỏi, phương án, khuyến nghị và định dạng đầu ra", () => {

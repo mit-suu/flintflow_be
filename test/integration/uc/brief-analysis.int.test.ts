@@ -22,7 +22,7 @@ import { Notification } from "../../../src/modules/notification/notification.mod
 import { User } from "../../../src/modules/user/user.model.js"
 import { Membership } from "../../../src/modules/organization/membership.model.js"
 import { authAs } from "../../setup.js"
-import { gateResponseSchema, stepEventSchema } from "../../../src/modules/pipeline/pipeline.dto.js"
+import { gateResponseSchema, runEstimateResponseSchema, stepEventSchema } from "../../../src/modules/pipeline/pipeline.dto.js"
 
 type SseEvent = Record<string, unknown> & { type: string }
 
@@ -307,11 +307,7 @@ describe("UC-28 - hoàn thiện Product Brief (B-0 … B-1)", () => {
     expect(mockCalls.length).toBeGreaterThan(0)
   })
 
-  // BUG(UC-28/UC-57): spec BR-01 + UC-57 "balance insufficient → … the organization's Leads are notified to top up"
-  // vs code: pipeline (step-runner/meter, executeAiAction → reserveCredit, src/shared/ai/credit-reservation.service.ts:186)
-  // chỉ ném INSUFFICIENT_CREDIT; `notifyTopUpNeeded` (src/modules/import/credit-flow.service.ts:56) chỉ được gọi ở mode 1
-  // (src/modules/import/metered-ai.ts), không có ở pipeline Brief/SRS.
-  it.skip("ví hết credit ở bước Brief ⇒ báo các Lead của tổ chức nạp thêm", { timeout: 60_000 }, async () => {
+  it("ví hết credit ở bước Brief ⇒ báo các Lead của tổ chức nạp thêm", { timeout: 60_000 }, async () => {
     const seeded = await seedFixture("minimal", { mutate: emptyBriefAt("B-1.1"), balance: 0 })
     const run = await runStepHttp(app, seeded, "B-1.1", await spineVersionOf(app, seeded))
     expect(run.errorCode).toBe("INSUFFICIENT_CREDIT")
@@ -395,19 +391,22 @@ describe("UC-30 - duyệt Product Brief (B-2.3)", () => {
     expect(await stepStatus(seeded, "B-2.3")).toBe("in_progress")
   })
 
-  // BUG(UC-30): spec UC-30 + BR-01 "The system then reports the estimated drafting credits for confirmation (estimated
-  // after the brief is approved)" vs code: gate accept trả `{ step, next_step, spine_version }` (src/modules/pipeline/gate.service.ts:451,
-  // gateResponseSchema src/modules/pipeline/pipeline.dto.ts:473) — không có ước tính credit soạn SRS, cũng không có endpoint nào
-  // ước tính theo số màn (chỉ `/ai-actions/estimate-cost` theo một actionType).
-  it.skip("duyệt Brief xong ⇒ hệ thống báo ước tính credit soạn SRS để xác nhận", { timeout: 60_000 }, async () => {
+  // Ước tính credit soạn SRS không nằm trong phản hồi cổng mà báo qua GET /run-estimate (FLF-466)
+  it("duyệt Brief xong ⇒ hệ thống báo ước tính credit soạn SRS để xác nhận", { timeout: 60_000 }, async () => {
     const seeded = await seedFixture("minimal", { mutate: startAt("B-2.3") })
     const review = await runStepHttp(app, seeded, "B-2.3", await spineVersionOf(app, seeded))
     expect(review.events.at(-1)?.type).toBe("gate_ready")
 
     const approved = await gateHttp(app, seeded, "B-2.3", await spineVersionOf(app, seeded))
     expect(approved.status).toBe(200)
-    const estimateKey = Object.keys(approved.body.data).find((key) => /estimat/i.test(key))
-    expect(estimateKey, "gate B-2.3 phải kèm ước tính credit soạn SRS").toBeDefined()
-    expect(Number(approved.body.data[estimateKey as string]?.credits ?? approved.body.data[estimateKey as string])).toBeGreaterThan(0)
+
+    const res = await request(app).get(`${base(seeded)}/run-estimate`).set(auth(seeded))
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    const estimate = runEstimateResponseSchema.parse(res.body.data)
+    expect(estimate.scope_kind).toBe("after_brief")
+    expect(estimate.ack_required?.scope).toBe("after_brief")
+    expect(estimate.credits_total).toBeGreaterThan(0)
+    expect(estimate.screen_range).not.toBeNull()
+    expect(typeof estimate.available_credits).toBe("number")
   })
 })
