@@ -12,6 +12,7 @@ import {
   matchProfile,
   matchTables,
   needsMappingReview,
+  withoutSlotOverlaps,
   type ProfileBlock
 } from "./profile-match.service.js"
 import { MAPPING_CONFIDENCE_THRESHOLD } from "./import.constants.js"
@@ -900,5 +901,39 @@ describe("gợi ý mục thay thế cho heading chưa chắc (đổi mẫu, tab 
     const profile = matchProfile([heading(1, 1, "Overview"), heading(2, 1, "Quality Requirements")])
     autoConfirmMapping(profile)
     expect(profile.heading_map.every((h) => h.alternatives === undefined)).toBe(true)
+  })
+})
+
+describe("withoutSlotOverlaps - một phần dữ liệu chỉ in một lần", () => {
+  const entry = (block_id: string, heading_text: string, section_id: string, confidence = 1): HeadingMapEntry => ({
+    block_id, heading_text, section_id, confidence, detected_by: "style", confirmed: false, template_section: null
+  })
+
+  it("heading nhận phần nhỏ của mục mà heading khác đã nhận cả mục ⇒ về không khớp, phần nhỏ thành gợi ý", () => {
+    const out = withoutSlotOverlaps([entry("B1", "1 Product Overview", "fixed:1"), entry("B2", "2 Product Goals", "slot:goals", 0.9), entry("B3", "3 Assumptions", "slot:assumptions")])
+    expect(out[0].section_id).toBe("fixed:1")
+    expect(out[1]).toMatchObject({ section_id: "unmapped", template_section: null })
+    expect(out[1].alternatives?.[0]).toMatchObject({ section_id: "slot:goals" })
+    expect(out[2].section_id).toBe("slot:assumptions")
+  })
+
+  it("không có cặp trùng (hoặc ô có dữ liệu riêng) ⇒ giữ nguyên", () => {
+    const entries = [entry("B1", "Design Constraints", "slot:constraints"), entry("B2", "Other NFR", "fixed:4.2.4"), entry("B3", "Purpose", "slot:vision")]
+    expect(withoutSlotOverlaps(entries)).toBe(entries)
+  })
+
+  it("mẫu bắt buộc: Product Overview và Product Goals ngang cấp ⇒ mapping không còn cặp trùng", () => {
+    const blocks = [heading(1, 1, "1 Introduction"), heading(2, 1, "2 Purpose"), heading(3, 1, "3 User Requirements")]
+    // Như `parseImport`: khớp xong mới khử cặp trùng
+    const matched = matchProfile(blocks, { fixedTemplate: true })
+    expect(matched.heading_map.map((h) => h.section_id)).toEqual(expect.arrayContaining(["fixed:1", "slot:vision"]))
+    const profile = { ...matched, heading_map: withoutSlotOverlaps(matched.heading_map) }
+    const ids = profile.heading_map.map((h) => h.section_id)
+    expect(ids.includes("fixed:1") && ids.includes("slot:vision")).toBe(false)
+    // Heading bị gỡ thành mục "được đề xuất", vẫn giữ phần nhỏ làm gợi ý sau khi tự nhận
+    autoConfirmMapping(profile)
+    const purpose = profile.heading_map.find((h) => h.heading_text === "2 Purpose")!
+    expect(purpose).toMatchObject({ section_id: "unmapped", auto_confirmed: true })
+    expect(purpose.alternatives?.map((a) => a.section_id)).toContain("slot:vision")
   })
 })
