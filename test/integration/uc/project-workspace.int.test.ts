@@ -82,20 +82,21 @@ describe("UC-18 - đổi tên dự án", () => {
     expect(res.body.error.code).toBe("NAME_REQUIRED")
   })
 
-  // BUG(UC-18): tên quá dài (>100, cùng giới hạn lúc tạo dự án) phải bị từ chối 400 vs code: route
-  // PATCH /:projectId/name (src/modules/project/project.route.ts:272) không gắn `RenameProjectSchema`
-  // (src/modules/project/project.validation.ts:17) ⇒ tên 101+ ký tự vẫn được lưu, trả 200.
-  it.skip("tên dài quá 100 ký tự ⇒ 400 VALIDATION_ERROR", async () => {
+  it("tên dài quá 100 ký tự ⇒ 400 VALIDATION_ERROR, tên giữ nguyên", async () => {
+    const before = (await Project.findById(seeded.projectId))?.name
     const res = await rename(lead, "x".repeat(101))
     expect(res.status).toBe(400)
     expect(res.body.error.code).toBe("VALIDATION_ERROR")
+    expect(res.body.error.message).toBe("Tên dự án tối đa 100 ký tự.")
+    expect((await Project.findById(seeded.projectId))?.name).toBe(before)
   })
 
-  // BUG(UC-18): tên chỉ có khoảng trắng phải bị coi là trống vs code: controller chỉ kiểm `!name`
-  // (src/modules/project/project.controller.ts:63), model trim thành "" mà findOneAndUpdate không chạy validator.
-  it.skip("tên chỉ toàn khoảng trắng ⇒ 400", async () => {
+  it("tên chỉ toàn khoảng trắng ⇒ 400 NAME_REQUIRED, tên giữ nguyên", async () => {
+    const before = (await Project.findById(seeded.projectId))?.name
     const res = await rename(lead, "    ")
     expect(res.status).toBe(400)
+    expect(res.body.error.code).toBe("NAME_REQUIRED")
+    expect((await Project.findById(seeded.projectId))?.name).toBe(before)
   })
 
   it("dự án của org khác ⇒ 404 PROJECT_NOT_FOUND", async () => {

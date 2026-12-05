@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest"
 import type { Request, Response } from "express"
-import { CreateProjectSchema, UpdateDocumentLanguageSchema, UpdateErdNotationSchema, UpdateScreenThemeSchema, UpdateSequenceLevelSchema, parseKnowledgeFlag, projectModeSchema, validateRequest } from "./project.validation.js"
+import { CreateProjectSchema, RenameProjectSchema, UpdateDocumentLanguageSchema, UpdateErdNotationSchema, UpdateScreenThemeSchema, UpdateSequenceLevelSchema, parseKnowledgeFlag, projectModeSchema, validateRequest } from "./project.validation.js"
 import { Project, PROJECT_MODES } from "./project.model.js"
 import { erdNotationChosen, erdNotationOf } from "../../shared/diagram/erd-notation.js"
 import { sequenceLevelChosen, sequenceLevelOf } from "../../shared/diagram/sequence-level.js"
@@ -146,5 +146,20 @@ describe("UpdateScreenThemeSchema (FLF-410)", () => {
   it("sai ⇒ không qua", () => {
     for (const body of [{}, { primaryColor: "red" }, { primaryColor: "#FFF" }, { domain: "not a host" }, { platforms: [] }, { platforms: ["web", "web"] }, { platforms: ["tv"] }, { primaryColor: "#FFFFFF", extra: 1 }])
       expect(UpdateScreenThemeSchema.safeParse(body).success, JSON.stringify(body)).toBe(false)
+  })
+})
+
+describe("RenameProjectSchema (UC-18)", () => {
+  it("cắt khoảng trắng hai đầu; tên trống/thiếu để controller trả NAME_REQUIRED", () => {
+    expect(RenameProjectSchema.parse({ name: "  Lumen  " }).name).toBe("Lumen")
+    expect(RenameProjectSchema.parse({ name: "   " }).name).toBe("")
+    expect(RenameProjectSchema.parse({}).name).toBeUndefined()
+  })
+
+  it("tối đa 100 ký tự sau trim", () => {
+    expect(RenameProjectSchema.safeParse({ name: ` ${"x".repeat(100)} ` }).success).toBe(true)
+    const r = RenameProjectSchema.safeParse({ name: "x".repeat(101) })
+    expect(r.success).toBe(false)
+    if (!r.success) expect(r.error.issues[0]?.message).toBe("Tên dự án tối đa 100 ký tự.")
   })
 })

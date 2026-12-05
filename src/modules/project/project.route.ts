@@ -7,7 +7,7 @@ import * as projectDocumentController from "./project-document.controller.js"
 import { authMiddleware } from "../../shared/auth/auth.middleware.js"
 import { requireRole } from "../../shared/auth/require-role.middleware.js"
 import { receiveDocx } from "../import/import.controller.js"
-import { CreateProjectSchema, MoveProjectSchema, UpdateDocumentLanguageSchema, UpdateErdNotationSchema, UpdateSequenceLevelSchema, UpdateScreenThemeSchema, RunScreenMockupsSchema, DisableScreenMockupsSchema, validateRequest } from "./project.validation.js"
+import { CreateProjectSchema, MoveProjectSchema, RenameProjectSchema, UpdateDocumentLanguageSchema, UpdateErdNotationSchema, UpdateSequenceLevelSchema, UpdateScreenThemeSchema, RunScreenMockupsSchema, DisableScreenMockupsSchema, validateRequest } from "./project.validation.js"
 
 const router = Router()
 const upload = multer({
@@ -541,7 +541,7 @@ router.delete(
  *       200:
  *         description: Đổi tên thành công
  *       400:
- *         description: Thiếu tên mới hoặc tên trống
+ *         description: Thiếu tên mới, tên trống (sau khi cắt khoảng trắng) hoặc dài quá 100 ký tự
  *       401:
  *         description: Chưa xác thực
  *       404:
@@ -549,7 +549,7 @@ router.delete(
  */
 router.get("/:projectId", authMiddleware, projectController.getProject)
 router.delete("/:projectId", authMiddleware, requireRole("lead"), projectController.deleteProject)
-router.patch("/:projectId/name", authMiddleware, projectController.updateProjectName)
+router.patch("/:projectId/name", authMiddleware, validateRequest(RenameProjectSchema), projectController.updateProjectName)
 
 /**
  * @swagger
