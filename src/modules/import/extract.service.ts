@@ -356,15 +356,23 @@ export const deterministicTableItems = (
 /** Ngân sách chữ mỗi lượt I-4 (~6k token, P0 báo cáo §4.8) và trần một block (bảng khổng lồ, ảnh nhúng dạng chữ…). */
 export const AI_BATCH_CHARS = 24_000
 export const AI_BLOCK_CHARS = 6_000
+/**
+ * FLF-530: trần số block mỗi lô I-4. Ngân sách ký tự chỉ chặn đầu vào; mục mỗi đoạn một phần tử (110 quy tắc nghiệp vụ ngắn,
+ * ~11k ký tự) thì đầu ra JSON dài gấp nhiều lần ⇒ AI bị cắt ở `max_tokens` ở cả 3 lượt thử, bấm Tiếp tục lại cắt.
+ */
+export const AI_BATCH_BLOCKS = 30
 
-/** Chia block của section thành lô không vượt ngân sách; block quá dài bị cắt (ghi chú "…truncated"). */
-export const chunkBlocks = <T extends { text: string }>(blocks: T[], budget = AI_BATCH_CHARS, maxBlock = AI_BLOCK_CHARS): T[][] => {
+/**
+ * Chia block của section thành lô không vượt ngân sách ký tự (và `maxCount` block); block quá dài bị cắt (ghi chú
+ * "…truncated").
+ */
+export const chunkBlocks = <T extends { text: string }>(blocks: T[], budget = AI_BATCH_CHARS, maxBlock = AI_BLOCK_CHARS, maxCount = Infinity): T[][] => {
   const out: T[][] = []
   let cur: T[] = []
   let size = 0
   for (const raw of blocks) {
     const b = raw.text.length > maxBlock ? { ...raw, text: `${raw.text.slice(0, maxBlock)} …(truncated)` } : raw
-    if (cur.length && size + b.text.length > budget) {
+    if (cur.length && (size + b.text.length > budget || cur.length >= maxCount)) {
       out.push(cur)
       cur = []
       size = 0
@@ -835,7 +843,7 @@ export const sectionAiSteps = (sectionId: string, blocks: BlockLite[], settled: 
     .map((b) => (b.kind === "table" ? { ...b, text: tableText(tableRows(b, blocks)) } : b))
   // Phase 5: ảnh diagram (EMF/WMF / file gốc không còn ⇒ lúc chạy ghi `unsupported`, không gọi AI)
   const images = sectionBlocks.filter((b) => b.kind === "image" && b.image_ref && readsImage(sectionId, captionOf(b, sectionBlocks)))
-  const batches = targetsOf(sectionId).length ? chunkBlocks(aiBlocks) : []
+  const batches = targetsOf(sectionId).length ? chunkBlocks(aiBlocks, AI_BATCH_CHARS, AI_BLOCK_CHARS, AI_BATCH_BLOCKS) : []
   // FLF-462 (lớp 4): ô bảng đúng 1 dấu hiệu không vào lô riêng (AI nhận cả bảng) - đi kèm lô chứa bảng của nó làm ứng viên, không thêm lượt gọi
   const layer4Cells = sectionBlocks.filter((b) => b.kind === "table_cell" && b.guidance_layer === 4 && b.text.trim())
   const textSteps = batches.map((batch) => {
@@ -1297,6 +1305,25 @@ type ExtractionDraftDoc = IExtractionDraft & mongoose.Document
 
 const isFailure = (r: RawAiStep | MeteredFailure): r is MeteredFailure => "ok" in r
 
+/** FLF-530: gộp output của các phần lô (lô bị cắt ở `max_tokens` đã chia đôi) thành output của một lượt, theo thứ tự block. */
+export const mergeTextSteps = (parts: readonly Extract<RawAiStep, { kind: "text" }>[]): Extract<RawAiStep, { kind: "text" }> => {
+  const data = parts.map((p) => p.data)
+  const guidance = data.flatMap((d) => d.guidance_blocks ?? [])
+  const types = data.flatMap((d) => d.content_types ?? [])
+  return {
+    kind: "text",
+    usage_id: parts[parts.length - 1].usage_id,
+    data: {
+      section_id: data[0].section_id,
+      items: data.flatMap((d) => d.items),
+      unmapped_block_ids: data.flatMap((d) => d.unmapped_block_ids),
+      content_mismatch: data.find((d) => d.content_mismatch)?.content_mismatch ?? null,
+      ...(guidance.length ? { guidance_blocks: guidance } : {}),
+      ...(types.length ? { content_types: types } : {})
+    }
+  }
+}
+
 /**
  * Chạy (hoặc chạy tiếp) I-4 cho import đang ở `extracting`. Trả trạng thái mới nhất kể cả khi dừng vì credit/lỗi AI.
  * FLF-392: tối đa `IMPORT_EXTRACT_CONCURRENCY` section gọi AI cùng lúc (lượt trong một section vẫn nối đuôi); output thô
@@ -1499,6 +1526,32 @@ const extractSections = async (projectId: string, userId: string, importId: stri
       if (r.status === "read") return { kind: "image", block_id: step.block.block_id, status: "read", data: r.data, usage_id: r.usageId }
       return { kind: "image", block_id: step.block.block_id, status: r.status }
     }
+    return callTextBatch(sc, step.batch, step.guidance_cells ?? [], state)
+  }
+
+  /**
+   * Một lô chữ. FLF-530: AI cắt câu trả lời ở `max_tokens` cả sau các lượt thử (đầu ra quá dài so với lô) ⇒ chia đôi lô, đọc
+   * từng nửa rồi gộp thành output của đúng lượt này (tiến độ vẫn theo lượt của kế hoạch, bấm Tiếp tục không lệch). Lô một block
+   * không chia được ⇒ trả lỗi như cũ.
+   */
+  const callTextBatch = async (sc: SectionContext, batch: BlockLite[], cells: BlockLite[], state: SectionState): Promise<RawAiStep | MeteredFailure> => {
+    const result = await callTextOnce(sc, batch, cells, state)
+    if (!isFailure(result) || result.code !== "RESPONSE_TRUNCATED" || batch.length < 2 || stop.aborted) return result
+    console.warn(`[I-4] import ${importId} mục ${sc.section_id}: lô ${batch.length} block bị cắt ở max_tokens ⇒ chia đôi`)
+    const half = Math.ceil(batch.length / 2)
+    const parts: Extract<RawAiStep, { kind: "text" }>[] = []
+    for (const part of [batch.slice(0, half), batch.slice(half)]) {
+      const prefixes = part.filter((b) => b.kind === "table").map((b) => `${b.anchor.xml_path}/`)
+      const r = await callTextBatch(sc, part, cells.filter((c) => prefixes.some((prefix) => c.anchor.xml_path.startsWith(prefix))), state)
+      if (isFailure(r) || r.kind !== "text") return r
+      parts.push(r)
+    }
+    return mergeTextSteps(parts)
+  }
+
+  const callTextOnce = async (sc: SectionContext, batch: BlockLite[], cells: BlockLite[], state: SectionState): Promise<RawAiStep | MeteredFailure> => {
+    const { section_id, heading, targets, ownProvisional } = sc
+    const step = { batch, guidance_cells: cells }
     const text = blockLines(step.batch)
     stats.calls++
     const result = await withMeteredAi<ImportExtractOutput>(

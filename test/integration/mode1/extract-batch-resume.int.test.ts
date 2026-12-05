@@ -11,6 +11,7 @@ import { createMode1Project, fakeMode1, mode1Api } from "../../helpers/mode1.js"
 import { importAtExtracting, useExtractConcurrency, runExtraction } from "../../helpers/mode1-import-p4.js"
 import { seedFixture } from "../../setup.js"
 import { AI_BLOCK_CHARS, estimateExtraction } from "../../../src/modules/import/extract.service.js"
+import { AiActionError } from "../../../src/shared/ai/ai-action.types.js"
 import { ExtractionDraft } from "../../../src/modules/import/extraction-draft.model.js"
 import { ImportedDocument } from "../../../src/modules/import/imported-document.model.js"
 import { getImportResponseSchema } from "../../../src/modules/import/import.dto.js"
@@ -114,6 +115,42 @@ describe("I-4 - chạy tiếp theo từng lô", () => {
     expect(calls.filter((c) => c.section === "fixed:1").map((c) => c.marks[0])).toEqual(["05", "09"])
     expect(await deducted(ctx.projectId, "I-4:fixed:1")).toBe(3)
   }, 60_000)
+})
+
+describe("FLF-530: lô bị AI cắt ở max_tokens", () => {
+  /** 10 đoạn ngắn ở mục 1 ⇒ một lô (dưới trần ký tự và trần số block). */
+  const SHORT = { srs: { overviewParagraphs: Array.from({ length: 10 }, (_, i) => `MARK-P${String(i + 1).padStart(2, "0")} Lumen keeps course material organised.`) } }
+
+  it("lô bị cắt cả sau các lượt thử ⇒ chia đôi, đọc từng nửa, mục đọc xong không dừng; nửa vẫn bị cắt ⇒ chia tiếp", async () => {
+    // Đầu ra "quá dài" khi lô của mục 1 có hơn 3 đoạn đánh dấu. Lô = đoạn mục đích + P01–P10 (11 block) ⇒ 6 + 5 ⇒
+    // [mục đích, P01, P02] + [P03–P05], [P06–P08] + [P09, P10]
+    mockOverrides.next = record((prompt) =>
+      sectionOf(prompt) === "fixed:1" && [...prompt.matchAll(/MARK-P\d\d/g)].length > 3
+        ? new AiActionError(422, "Anthropic response was truncated (max_tokens=16384).", "RESPONSE_TRUNCATED")
+        : fakeMode1(prompt)
+    )
+    const ctx = await importAtExtracting(SHORT)
+    const run = await runExtraction(ctx.projectId, ctx.userId, ctx.importId)
+    expect(run.doc.paused).toBeFalsy()
+    expect(run.doc.status).toBe("baselining")
+    // Lượt thành công của mục 1: đúng các phần đã chia, theo thứ tự, phủ đủ 10 đoạn
+    const ok = calls.filter((c) => c.section === "fixed:1" && c.marks.length && c.marks.length <= 3).map((c) => c.marks)
+    expect(ok).toEqual([["01", "02"], ["03", "04", "05"], ["06", "07", "08"], ["09", "10"]])
+    const draft = (await ExtractionDraft.findOne({ import_id: ctx.importId, section_id: "fixed:1" }).lean())!
+    expect(draft).toMatchObject({ status: "done", partial: null, error: null })
+  }, 120_000)
+
+  it("lô một block vẫn bị cắt ⇒ không chia được, dừng chờ Tiếp tục như cũ", async () => {
+    mockOverrides.next = record((prompt) =>
+      sectionOf(prompt) === "fixed:1" && prompt.includes("MARK-P")
+        ? new AiActionError(422, "Anthropic response was truncated (max_tokens=16384).", "RESPONSE_TRUNCATED")
+        : fakeMode1(prompt)
+    )
+    const ctx = await importAtExtracting({ srs: { overviewParagraphs: ["MARK-P01 Lumen keeps course material organised."] } })
+    const run = await runExtraction(ctx.projectId, ctx.userId, ctx.importId)
+    expect(run.doc.paused?.reason).toBe("resume_later")
+    expect(run.doc.extract_cursor).toBe("fixed:1")
+  }, 120_000)
 })
 
 describe("I-4 - ước tính credit", () => {
