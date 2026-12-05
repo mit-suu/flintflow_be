@@ -2,7 +2,7 @@ import { Request, Response } from "express"
 import mongoose from "mongoose"
 import { z } from "zod"
 import * as commentService from "./comment.service.js"
-import { commentParamsSchema, createCommentSchema, listCommentsQuerySchema, replyCommentSchema, resolveCommentSchema } from "../pipeline/pipeline.dto.js"
+import { assignCommentSchema, commentParamsSchema, createCommentSchema, listCommentsQuerySchema, replyCommentSchema, resolveCommentSchema } from "../pipeline/pipeline.dto.js"
 import { getProjectById } from "../project/project.service.js"
 import { requireOrgId } from "../../shared/auth/org-request.js"
 import { sendSuccess } from "../../shared/types/api-response.js"
@@ -44,8 +44,8 @@ export const createComment = catchAsync(async (req: Request, res: Response) => {
 export const replyComment = catchAsync(async (req: Request, res: Response) => {
   const actor = await authorize(req)
   const { commentId } = parse(commentParamsSchema, req.params)
-  const { text } = parse(replyCommentSchema, req.body)
-  return sendSuccess(res, 201, await commentService.replyComment(actor, commentId, text))
+  const { text, mention_ids } = parse(replyCommentSchema, req.body)
+  return sendSuccess(res, 201, await commentService.replyComment(actor, commentId, text, mention_ids))
 })
 
 export const resolveComment = catchAsync(async (req: Request, res: Response) => {
@@ -53,4 +53,19 @@ export const resolveComment = catchAsync(async (req: Request, res: Response) => 
   const { commentId } = parse(commentParamsSchema, req.params)
   const resolution = parse(resolveCommentSchema, req.body)
   return sendSuccess(res, 200, await commentService.resolveComment(actor, commentId, resolution))
+})
+
+/** Lượt thay đổi gắn được vào "Đã sửa" của một comment (ghi sau lúc viết comment), mới trước. */
+export const listFixCandidates = catchAsync(async (req: Request, res: Response) => {
+  const actor = await authorize(req)
+  const { commentId } = parse(commentParamsSchema, req.params)
+  return sendSuccess(res, 200, await commentService.listFixCandidates(actor.projectId, commentId))
+})
+
+/** Lead giao / đổi / bỏ giao người xử lý comment. */
+export const assignComment = catchAsync(async (req: Request, res: Response) => {
+  const actor = await authorize(req)
+  const { commentId } = parse(commentParamsSchema, req.params)
+  const { assignee_id } = parse(assignCommentSchema, req.body)
+  return sendSuccess(res, 200, await commentService.assignComment(actor, commentId, assignee_id))
 })

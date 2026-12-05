@@ -57,10 +57,12 @@ const router = Router()
  *                   section_id: { type: string, description: "`RenderedSection.id`" }
  *                   block_index: { type: integer, nullable: true, description: "chỉ số trong `section.blocks`; null = cả section" }
  *               text: { type: string, maxLength: 2000 }
+ *               assignee_id: { type: string, nullable: true, description: "Chỉ Lead; người được giao là Lead/Analyst của org" }
+ *               mention_ids: { type: array, maxItems: 10, items: { type: string }, description: "Thành viên org được tag @" }
  *     responses:
  *       201: { description: "`Comment`" }
- *       400: { description: VALIDATION_ERROR }
- *       403: { description: "COMMENT_VERSION_FORBIDDEN — Viewer comment trên bản nháp" }
+ *       400: { description: "VALIDATION_ERROR · COMMENT_MENTION_INVALID · COMMENT_ASSIGNEE_INVALID" }
+ *       403: { description: "COMMENT_VERSION_FORBIDDEN — Viewer comment trên bản nháp · COMMENT_ASSIGN_FORBIDDEN — không phải Lead mà gửi assignee_id" }
  *       404: { description: PROJECT_NOT_FOUND, BASELINE_NOT_FOUND }
  *       422: { description: COMMENT_ANCHOR_NOT_FOUND }
  */
@@ -82,9 +84,10 @@ router.post("/:projectId/comments", authMiddleware, commentController.createComm
  *       required: true
  *       content:
  *         application/json:
- *           schema: { type: object, required: [text], properties: { text: { type: string, maxLength: 2000 } } }
+ *           schema: { type: object, required: [text], properties: { text: { type: string, maxLength: 2000 }, mention_ids: { type: array, maxItems: 10, items: { type: string } } } }
  *     responses:
  *       201: { description: "`Comment`" }
+ *       400: { description: "VALIDATION_ERROR · COMMENT_MENTION_INVALID" }
  *       404: { description: COMMENT_NOT_FOUND }
  */
 router.post("/:projectId/comments/:commentId/replies", authMiddleware, commentController.replyComment)
@@ -95,8 +98,9 @@ router.post("/:projectId/comments/:commentId/replies", authMiddleware, commentCo
  *   post:
  *     summary: Kết luận một comment (Analyst, Lead) — đã sửa, hoặc giữ nguyên kèm lý do
  *     description: |
- *       Hai nhánh theo `business-flow.md §3.5`: `fixed` (đã nhờ AI sửa qua chat) hoặc `kept` (giữ nguyên,
- *       **bắt buộc lý do**) — lý do là thứ Lead đọc khi duyệt lại, nên không nhận chuỗi rỗng.
+ *       Hai nhánh theo `business-flow.md §3.5`: `fixed` (đã sửa, **bắt buộc `txn`** của lượt thay đổi đã sửa, ghi sau lúc
+ *       viết comment; lấy từ `GET …/fix-candidates`) hoặc `kept` (giữ nguyên, **bắt buộc lý do**) — lý do là thứ Lead
+ *       đọc khi duyệt lại, nên không nhận chuỗi rỗng.
  *       Comment ghim vào mục có bước đã accepted ⇒ bước đó mở lại (`revision_requested`, UC-47).
  *       Không đổi nội dung tài liệu (BR-05).
  *     tags: [Comments]
@@ -115,13 +119,63 @@ router.post("/:projectId/comments/:commentId/replies", authMiddleware, commentCo
  *             properties:
  *               kind: { type: string, enum: [fixed, kept] }
  *               reason: { type: string, description: "Bắt buộc khi `kind = kept`, tối thiểu 10 ký tự" }
+ *               txn: { type: string, description: "Bắt buộc khi `kind = fixed`: `Change.txn` của lượt đã sửa" }
  *     responses:
- *       200: { description: "`Comment` kèm `resolution`" }
- *       400: { description: VALIDATION_ERROR — giữ nguyên mà thiếu lý do }
- *       403: { description: ORG_ROLE_FORBIDDEN }
+ *       200: { description: "`Comment` kèm `resolution` (`txn`, `changed_by`, `changed_at`)" }
+ *       400: { description: "VALIDATION_ERROR — giữ nguyên mà thiếu lý do · COMMENT_FIX_CHANGE_REQUIRED — đã sửa mà thiếu txn · COMMENT_FIX_CHANGE_INVALID — txn không thuộc dự án hoặc có trước comment" }
+ *       403: { description: "ORG_ROLE_FORBIDDEN · COMMENT_NOT_ASSIGNEE — comment đã giao cho người khác" }
  *       404: { description: COMMENT_NOT_FOUND }
  *       409: { description: COMMENT_NOT_OPEN }
  */
 router.post("/:projectId/comments/:commentId/resolve", authMiddleware, requireRole("lead", "analyst"), commentController.resolveComment)
+
+/**
+ * @swagger
+ * /api/v1/projects/{projectId}/comments/{commentId}/fix-candidates:
+ *   get:
+ *     summary: Lượt thay đổi gắn được vào "Đã sửa" của comment (Analyst, Lead)
+ *     description: |
+ *       Các lượt (`txn`) có đổi nội dung, ghi sau lúc viết comment, mới trước, tối đa 20. Mỗi lượt: người sửa, giờ,
+ *       số thay đổi, tối đa 3 op đầu. Rỗng ⇒ chưa có gì để gắn, chỉ còn "Giữ nguyên".
+ *     tags: [Comments]
+ *     security:
+ *       - BearerAuth: []
+ *     parameters:
+ *       - { in: path, name: projectId, required: true, schema: { type: string } }
+ *       - { in: path, name: commentId, required: true, schema: { type: string, example: CM-001 } }
+ *     responses:
+ *       200: { description: "`{ txn, by: CommentPerson | null, at, count, changes: Change[] }[]`" }
+ *       403: { description: ORG_ROLE_FORBIDDEN }
+ *       404: { description: COMMENT_NOT_FOUND }
+ */
+router.get("/:projectId/comments/:commentId/fix-candidates", authMiddleware, requireRole("lead", "analyst"), commentController.listFixCandidates)
+
+/**
+ * @swagger
+ * /api/v1/projects/{projectId}/comments/{commentId}/assignee:
+ *   patch:
+ *     summary: Lead giao / đổi / bỏ giao người xử lý comment
+ *     description: |
+ *       Người được giao phải là Lead/Analyst của org; comment phải còn mở. Đã giao thì chỉ người được giao hoặc Lead kết
+ *       luận / chuyển CR được (403 COMMENT_NOT_ASSIGNEE). Người mới được báo `comment_assigned`.
+ *     tags: [Comments]
+ *     security:
+ *       - BearerAuth: []
+ *     parameters:
+ *       - { in: path, name: projectId, required: true, schema: { type: string } }
+ *       - { in: path, name: commentId, required: true, schema: { type: string, example: CM-001 } }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema: { type: object, required: [assignee_id], properties: { assignee_id: { type: string, nullable: true } } }
+ *     responses:
+ *       200: { description: "`Comment` kèm `assignee`" }
+ *       400: { description: "VALIDATION_ERROR · COMMENT_ASSIGNEE_INVALID" }
+ *       403: { description: ORG_ROLE_FORBIDDEN }
+ *       404: { description: COMMENT_NOT_FOUND }
+ *       409: { description: COMMENT_NOT_OPEN }
+ */
+router.patch("/:projectId/comments/:commentId/assignee", authMiddleware, requireRole("lead"), commentController.assignComment)
 
 export default router

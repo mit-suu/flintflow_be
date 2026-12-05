@@ -35,6 +35,7 @@ import { stripRecord } from "../import/check.service.js"
 import { captureTemplateSourceBinding } from "./template-source-binding.js"
 import { estimateRecordSummaryCredits, resolveRecordLanguage } from "./record-summary.service.js"
 import { userIdentities, type UserIdentity } from "../user/user-identity.js"
+import { sourceCommentsByCr, type SourceCommentDto } from "../comment/comment.service.js"
 
 export interface PackageActor {
   projectId: string
@@ -77,14 +78,15 @@ export const draftLabel = (base: string | null, pendingCount: number): string =>
 /** Tên + email tài khoản đã ghi một mục của gói (UI không hiện mã tài khoản thô); tài khoản không còn ⇒ `null`. */
 const byFields = (who: UserIdentity | undefined) => ({ created_by_name: who?.name ?? null, created_by_email: who?.email ?? null })
 
-const toCrDto = (cr: IChangeRequest, who: UserIdentity | undefined): ReviewPackageCrDto => ({
+const toCrDto = (cr: IChangeRequest, who: UserIdentity | undefined, source: SourceCommentDto | undefined): ReviewPackageCrDto => ({
   cr_id: cr.cr_id,
   title: cr.title,
   requester: cr.requester,
   ...byFields(who),
   source: { kind: cr.source.kind, ref: cr.source.ref ?? null },
   result_doc_version: cr.result_doc_version,
-  written_at: (cr.updatedAt ?? cr.createdAt).toISOString()
+  written_at: (cr.updatedAt ?? cr.createdAt).toISOString(),
+  source_comment: source ?? null
 })
 
 /**
@@ -134,13 +136,14 @@ export const getPackage = async (projectId: string): Promise<ReviewPackageDto> =
   const status: ReviewPackageDto["status"] = submission?.status === "pending" ? "pending" : submission?.status === "rejected" ? "changes_requested" : "drafting"
   const rounds = await previousRounds(projectId, submission)
   const people = await userIdentities([...crs.map((c) => String(c.created_by)), ...systemChanges.map((s) => s.created_by)])
+  const sources = await sourceCommentsByCr(projectId, crIds)
   return {
     status,
     base_version: base,
     latest_version: latest,
     next_version: latest ? nextMajor(latest) : null,
     draft_label: draftLabel(base, crIds.length + systemChanges.length),
-    change_requests: crIds.map((id) => byId.get(id)).filter((c): c is IChangeRequest => !!c).map((c) => toCrDto(c, people.get(String(c.created_by)))),
+    change_requests: crIds.map((id) => byId.get(id)).filter((c): c is IChangeRequest => !!c).map((c) => toCrDto(c, people.get(String(c.created_by)), sources.get(c.cr_id))),
     system_changes: systemChanges.map((s) => ({ ...s, ...byFields(people.get(s.created_by)) })),
     tracked_unavailable_reason: (await trackedUnavailableReasonFor(projectId, await listDocVersionsMeta(projectId))) === "template_translated" ? "template_translated" : null,
     red_open: redOpen,

@@ -50,7 +50,7 @@ import { flagRelated } from "./flag-related.service.js"
 import { createRevertCr } from "./revert-cr.service.js"
 import { assertPackageNotPending } from "../doc-version/review-package.service.js"
 import { assertConvertible, markConverted } from "../comment/comment.service.js"
-import { requireOrgId } from "../../shared/auth/org-request.js"
+import { requireOrgId, requireOrgRole } from "../../shared/auth/org-request.js"
 import { ApiError } from "../../shared/utils/api-error.js"
 import { TransactionRejectedError } from "../spine/op-engine.js"
 import * as spineRepository from "../spine/spine.repository.js"
@@ -177,11 +177,11 @@ export const createCr = mode1Handler(async (req, res) => {
     if (body.source.kind !== "viewer_comment") {
       throw new ApiError(400, "Change request tạo từ comment phải có nguồn \"Viewer comment\".", "VALIDATION_ERROR")
     }
-    await assertConvertible(auth.projectId, body.comment_id)
+    await assertConvertible(auth.projectId, body.comment_id, { userId: auth.userId, role: requireOrgRole(req) })
   }
   // BF §3.2 C-1: mỗi người một CR mở một lúc (kiểm sau gói chờ duyệt / baseline, trong createCr)
   const cr = await crService.createCr(auth.projectId, auth.userId, body, { enforceOwnOpen: true })
-  if (body.comment_id) await markConverted(auth.projectId, body.comment_id, cr.cr_id, auth.userId, requireOrgId(req))
+  if (body.comment_id) await markConverted(auth.projectId, body.comment_id, cr.cr_id, { userId: auth.userId, role: requireOrgRole(req) }, requireOrgId(req))
   // Bản xem trước hết hạn / không phải của mình ⇒ CR vẫn tạo (3.1 không phụ thuộc bản xem trước), báo để FE nói rõ
   if (body.preview_id && !cr.seed) return sendSuccess(res, 201, await crService.toDetail(cr), { seed_dropped: true })
   return detail(res, cr, 201)

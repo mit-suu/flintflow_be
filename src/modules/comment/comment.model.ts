@@ -25,9 +25,25 @@ export interface CommentResolution {
   kind: CommentResolutionKind
   /** Bắt buộc với `kept`; `null` với `fixed` (nội dung đã đổi, bản thân thay đổi là lời giải thích). */
   reason: string | null
+  /**
+   * `fixed`: lượt thay đổi (`Change.txn`) đã sửa nội dung theo comment — bắt buộc với comment `fixed` mới, để Lead truy
+   * được "ai sửa, lúc nào, sửa gì" và chiều ngược (thay đổi nào có nguồn là comment nào). `kept` và comment `fixed` cũ
+   * (trước khi có liên kết này) ⇒ `null`.
+   */
+  txn?: string | null
+  /** `spine_version` ngay sau lượt sửa; chỉ biết khi sửa qua chat từ chính comment, chọn tay ⇒ `null`. */
+  spine_version?: number | null
+  /** Mã change request ghi lượt sửa (sửa sau baseline); không có ⇒ `null`. */
+  cr_id?: string | null
+  /** `Change.by` của lượt sửa (userId, hoặc tác nhân hệ thống) — người sửa có thể khác người đóng comment. */
+  changed_by?: string | null
+  /** `Change.at` của lượt sửa. */
+  changed_at?: Date | null
 }
 
 export const COMMENT_TEXT_MAX = 2000
+/** Số người tối đa được tag `@` trong một comment / trả lời. */
+export const COMMENT_MENTION_MAX = 10
 /** Đoạn trích nội dung đã ghim — đủ để người đọc nhận ra chỗ ghim khi nội dung ở bản sau đã khác. */
 export const COMMENT_EXCERPT_MAX = 160
 export const COMMENT_ID_PATTERN = /^CM-\d{3,}$/
@@ -57,6 +73,8 @@ export interface CommentReply {
   author_id: mongoose.Types.ObjectId
   author_role: OrgRole
   text: string
+  /** Thành viên org được tag `@` trong trả lời. Text lưu thuần ("@Lan xem lại"), tên tô sáng theo danh sách này. */
+  mentions: mongoose.Types.ObjectId[]
   at: Date
 }
 
@@ -69,6 +87,10 @@ export interface IComment extends Document {
   author_id: mongoose.Types.ObjectId
   author_role: OrgRole
   text: string
+  /** Người được Lead giao xử lý (Lead/Analyst); có rồi thì chỉ người đó hoặc Lead kết luận được. `null` = chưa giao. */
+  assignee_id: mongoose.Types.ObjectId | null
+  /** Thành viên org được tag `@` trong comment. */
+  mentions: mongoose.Types.ObjectId[]
   status: CommentStatus
   cr_id: string | null
   handled_by: mongoose.Types.ObjectId | null
@@ -85,6 +107,7 @@ const replySchema = new Schema<CommentReply>(
     author_id: { type: Schema.Types.ObjectId, ref: "User", required: true },
     author_role: { type: String, enum: ORG_ROLES, required: true },
     text: { type: String, required: true, trim: true, maxlength: COMMENT_TEXT_MAX },
+    mentions: { type: [{ type: Schema.Types.ObjectId, ref: "User" }], default: [] },
     at: { type: Date, required: true }
   },
   { _id: false }
@@ -109,13 +132,23 @@ const commentSchema = new Schema<IComment>(
     author_id: { type: Schema.Types.ObjectId, ref: "User", required: true },
     author_role: { type: String, enum: ORG_ROLES, required: true },
     text: { type: String, required: true, trim: true, maxlength: COMMENT_TEXT_MAX },
+    assignee_id: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    mentions: { type: [{ type: Schema.Types.ObjectId, ref: "User" }], default: [] },
     status: { type: String, enum: COMMENT_STATUSES, default: "open" },
     cr_id: { type: String, default: null },
     handled_by: { type: Schema.Types.ObjectId, ref: "User", default: null },
     handled_at: { type: Date, default: null },
     resolution: {
       type: new Schema<CommentResolution>(
-        { kind: { type: String, enum: COMMENT_RESOLUTIONS, required: true }, reason: { type: String, default: null } },
+        {
+          kind: { type: String, enum: COMMENT_RESOLUTIONS, required: true },
+          reason: { type: String, default: null },
+          txn: { type: String, default: null },
+          spine_version: { type: Number, default: null },
+          cr_id: { type: String, default: null },
+          changed_by: { type: String, default: null },
+          changed_at: { type: Date, default: null }
+        },
         { _id: false }
       ),
       default: null
@@ -127,6 +160,8 @@ const commentSchema = new Schema<IComment>(
 
 commentSchema.index({ projectId: 1, comment_id: 1 }, { unique: true })
 commentSchema.index({ projectId: 1, status: 1, createdAt: 1 })
+// Chiều ngược của liên kết nguồn: từ một lượt thay đổi / CR tra comment đã được nó sửa
+commentSchema.index({ projectId: 1, "resolution.txn": 1 }, { partialFilterExpression: { "resolution.txn": { $type: "string" } } })
 
 export const Comment = mongoose.model<IComment>("Comment", commentSchema)
 

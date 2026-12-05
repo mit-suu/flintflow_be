@@ -17,7 +17,9 @@ import { User } from "../../src/modules/user/user.model.js"
 import { Membership, type OrgRole } from "../../src/modules/organization/membership.model.js"
 import { Notification } from "../../src/modules/notification/notification.model.js"
 import { changeRequestDetailSchema } from "../../src/modules/change-request/change-request.dto.js"
-import { commentSchema, commentsResponseSchema } from "../../src/modules/pipeline/pipeline.dto.js"
+import { changesListResponseSchema, commentSchema, commentsResponseSchema } from "../../src/modules/pipeline/pipeline.dto.js"
+import { recordContentTxn } from "../helpers/comment-fix.js"
+import * as commentService from "../../src/modules/comment/comment.service.js"
 
 beforeEach(() => {
   resetMockLlm()
@@ -35,7 +37,8 @@ const api = (projectId: string, token: string) => {
   const auth = { Authorization: `Bearer ${token}` }
   return {
     get: (suffix: string) => request(app).get(`${base}${suffix}`).set(auth),
-    post: (suffix: string, body: object = {}) => request(app).post(`${base}${suffix}`).set(auth).send(body)
+    post: (suffix: string, body: object = {}) => request(app).post(`${base}${suffix}`).set(auth).send(body),
+    patch: (suffix: string, body: object = {}) => request(app).patch(`${base}${suffix}`).set(auth).send(body)
   }
 }
 
@@ -70,13 +73,64 @@ describe("UC-49 - comment trên bản nháp (mode 2)", () => {
     expect(applied.status, JSON.stringify(applied.body.error)).toBe(200)
     expect(applied.body.meta.resolved_comment_id).toBe(commentId)
     const after = (await c.get("/comments?status=all")).body.data.find((c: { comment_id: string }) => c.comment_id === commentId)
-    expect(after).toMatchObject({ status: "resolved", resolution: { kind: "fixed", reason: null } })
+    expect(after).toMatchObject({
+      status: "resolved",
+      resolution: { kind: "fixed", reason: null, txn: applied.body.data.txn, spine_version: applied.body.data.spine_version, changed_by: { _id: full.userId } }
+    })
+    expect(after.resolution.changed_at).toEqual(expect.any(String))
+
+    // Chiều ngược: op của lượt đó mang comment làm nguồn; lọc theo txn chỉ trả op của đúng lượt
+    const ofTxn = await c.get(`/changes?txn=${applied.body.data.txn}`)
+    expect(ofTxn.status, JSON.stringify(ofTxn.body.error)).toBe(200)
+    expect(changesListResponseSchema.safeParse(ofTxn.body.data).error).toBeUndefined()
+    expect(ofTxn.body.data.length).toBeGreaterThan(0)
+    for (const op of ofTxn.body.data) {
+      expect(op.txn).toBe(applied.body.data.txn)
+      expect(op.source_comment).toMatchObject({ comment_id: commentId, author: { _id: full.userId }, excerpt: "Tên actor chưa đúng vai trò" })
+    }
 
     // Đóng comment mở lại bước sở hữu (op riêng) ⇒ đọc lại version
     const again = await c.post("/changes", { base_version: (await c.get("/spine")).body.data.spine_version, ops: [{ op: "set", path: "actors[id=A01].name", value: "Owner", reason: "sửa tiếp" }], comment_id: commentId })
     expect(again.status).toBe(200)
     expect(again.body.meta.resolved_comment_id).toBeUndefined()
     expect((await c.post("/changes", { base_version: again.body.data.spine_version, ops: [{ op: "set", path: "actors[id=A01].name", value: "X", reason: "r" }], comment_id: "bad" })).status).toBe(400)
+  })
+
+  it("fix-candidates: chỉ lượt đổi nội dung ghi sau comment, mới trước, kèm người sửa + số thay đổi; Viewer ⇒ 403", async () => {
+    const section = await firstSection(lead)
+    const before = await recordContentTxn(seeded.projectId, seeded.userId, new Date(Date.now() - 60 * 60 * 1000))
+    await lead.post("/comments", { version: { source: "draft" }, anchor: { section_id: section.id }, text: "Cần sửa tên dự án" })
+    expect((await analyst.c.get("/comments/CM-001/fix-candidates")).body.data).toEqual([])
+
+    const first = await recordContentTxn(seeded.projectId, seeded.userId)
+    const second = await recordContentTxn(seeded.projectId, analyst.userId)
+    const res = await analyst.c.get("/comments/CM-001/fix-candidates")
+    expect(res.status, JSON.stringify(res.body.error)).toBe(200)
+    expect(res.body.data.map((c: { txn: string }) => c.txn)).toEqual([second, first])
+    expect(res.body.data.map((c: { txn: string }) => c.txn)).not.toContain(before)
+    expect(res.body.data[0]).toMatchObject({ by: { _id: analyst.userId, name: "analyst" }, count: 1, changes: [{ path: "project.name", txn: second }] })
+
+    const denied = await viewer.get("/comments/CM-001/fix-candidates")
+    expect(denied.status).toBe(403)
+    const missing = await analyst.c.get("/comments/CM-404/fix-candidates")
+    expect(missing.status).toBe(404)
+  })
+
+  it("gói duyệt tra nguồn theo CR: CR ghi lượt sửa comment (resolution.cr_id) hoặc chuyển từ comment (cr_id) ⇒ comment đó; CR khác ⇒ không có", async () => {
+    const section = await firstSection(lead)
+    await lead.post("/comments", { version: { source: "draft" }, anchor: { section_id: section.id }, text: "Sửa tên actor" })
+    await lead.post("/comments", { version: { source: "draft" }, anchor: { section_id: section.id }, text: "Thêm use case huỷ" })
+    const actor = { projectId: seeded.projectId, projectName: "P", orgId: seeded.orgId, userId: seeded.userId, role: "lead" as const }
+    const txn = await recordContentTxn(seeded.projectId, seeded.userId)
+    await commentService.resolveComment(actor, "CM-001", { kind: "fixed", reason: null, txn }, { reopenSteps: false, cr_id: "CR-001" })
+    expect(await commentService.markConverted(seeded.projectId, "CM-002", "CR-002", seeded.userId, seeded.orgId)).toBe(true)
+
+    const byCr = await commentService.sourceCommentsByCr(seeded.projectId, ["CR-001", "CR-002", "CR-003"])
+    expect(byCr.get("CR-001")).toMatchObject({ comment_id: "CM-001", author: { _id: seeded.userId }, excerpt: "Sửa tên actor" })
+    expect(byCr.get("CR-002")).toMatchObject({ comment_id: "CM-002", excerpt: "Thêm use case huỷ" })
+    expect(byCr.has("CR-003")).toBe(false)
+    const byTxn = await commentService.sourceCommentsByTxn(seeded.projectId, [txn, "khac"])
+    expect([...byTxn.keys()]).toEqual([txn])
   })
 
   beforeEach(async () => {
@@ -169,13 +223,29 @@ describe("UC-49 - comment trên bản nháp (mode 2)", () => {
       expect(bad.body.error.code).toBe("VALIDATION_ERROR")
     }
 
-    const resolved = await analyst.c.post("/comments/CM-001/resolve", { kind: "fixed" })
-    expect(resolved.status).toBe(200)
+    // "Đã sửa" phải gắn một lượt thay đổi thật, ghi sau lúc viết comment, của chính dự án này
+    const noTxn = await analyst.c.post("/comments/CM-001/resolve", { kind: "fixed" })
+    expect(noTxn.status).toBe(400)
+    expect(noTxn.body.error.code).toBe("COMMENT_FIX_CHANGE_REQUIRED")
+    const earlier = await recordContentTxn(seeded.projectId, seeded.userId, new Date(Date.now() - 60 * 60 * 1000))
+    const other = await seedFixture("minimal")
+    const elsewhere = await recordContentTxn(other.projectId, other.userId)
+    for (const txn of [earlier, elsewhere, "khong-co"]) {
+      const bad = await analyst.c.post("/comments/CM-001/resolve", { kind: "fixed", txn })
+      expect(bad.status, txn).toBe(400)
+      expect(bad.body.error.code).toBe("COMMENT_FIX_CHANGE_INVALID")
+    }
+    expect((await lead.get("/comments?status=all")).body.data[0].status).toBe("open")
+
+    const txn = await recordContentTxn(seeded.projectId, seeded.userId)
+    const resolved = await analyst.c.post("/comments/CM-001/resolve", { kind: "fixed", txn })
+    expect(resolved.status, JSON.stringify(resolved.body.error)).toBe(200)
     expect(commentSchema.safeParse(resolved.body.data).error).toBeUndefined()
     expect(resolved.body.data).toMatchObject({
       status: "resolved",
       handled_by: { name: "analyst" },
-      resolution: { kind: "fixed", reason: null }
+      // Người sửa (Lead) khác người đóng comment (Analyst): Lead đọc được cả hai
+      resolution: { kind: "fixed", reason: null, txn, spine_version: null, cr_id: null, changed_by: { _id: seeded.userId } }
     })
 
     expect((await viewer.get("/comments")).body.data).toEqual([])
@@ -185,7 +255,7 @@ describe("UC-49 - comment trên bản nháp (mode 2)", () => {
     expect(commentsResponseSchema.safeParse(all.body.data).error).toBeUndefined()
     expect(all.body.data.map((c: { comment_id: string }) => c.comment_id)).toEqual(["CM-001"])
 
-    const again = await lead.post("/comments/CM-001/resolve", { kind: "fixed" })
+    const again = await lead.post("/comments/CM-001/resolve", { kind: "fixed", txn })
     expect(again.status).toBe(409)
     expect(again.body.error.code).toBe("COMMENT_NOT_OPEN")
 
@@ -217,7 +287,7 @@ describe("UC-49 - comment trên bản nháp (mode 2)", () => {
     expect(String(note?.organizationId)).toBe(seeded.orgId)
 
     // Analyst Resolve comment của Lead ⇒ báo Lead
-    await analyst.c.post("/comments/CM-001/resolve", { kind: "fixed" })
+    await analyst.c.post("/comments/CM-001/resolve", { kind: "fixed", txn: await recordContentTxn(seeded.projectId, seeded.userId) })
     expect(await recipients("comment_resolved")).toEqual([seeded.userId])
 
     // Lead tự Resolve comment của mình ⇒ không báo ai
@@ -320,5 +390,180 @@ describe("UC-49 - Viewer comment trên baseline, Analyst chuyển thành change 
     const again = await analyst.post("/change-requests", crBody)
     expect(again.status).toBe(409)
     expect(again.body.error.code).toBe("COMMENT_NOT_OPEN")
+  })
+})
+
+describe("Comment: tag @ và giao người xử lý", () => {
+  let seeded: SeededFixture
+  let lead: ReturnType<typeof api>
+  let a: { userId: string; c: ReturnType<typeof api> }
+  let b: { userId: string; c: ReturnType<typeof api> }
+  let other: { userId: string; c: ReturnType<typeof api> }
+  let viewer: { userId: string; c: ReturnType<typeof api> }
+  const member = async (email: string, role: OrgRole) => {
+    const m = await join(seeded, email, role)
+    return { userId: m.userId, c: api(seeded.projectId, m.token) }
+  }
+  const recipients = async (type: string) => (await Notification.find({ type }).lean()).map((n) => String(n.userId)).sort()
+  const draftComment = async (c: ReturnType<typeof api>, extra: object = {}) => {
+    const section = await firstSection(lead)
+    return c.post("/comments", { version: { source: "draft" }, anchor: { section_id: section.id }, text: "@Lan xem lại actor", ...extra })
+  }
+
+  beforeEach(async () => {
+    seeded = await seedFixture("minimal")
+    lead = api(seeded.projectId, seeded.token)
+    a = await member("lan@flintflow.test", "analyst")
+    b = await member("binh@flintflow.test", "analyst")
+    other = await member("chi@flintflow.test", "analyst")
+    viewer = await member("viewer@flintflow.test", "viewer")
+  })
+
+  it("Lead giao A, tag B ⇒ A nhận được giao, B nhận nhắc tới, C không nhận gì, không gửi cả org", async () => {
+    await Notification.deleteMany({})
+    const res = await draftComment(lead, { assignee_id: a.userId, mention_ids: [b.userId, b.userId.toUpperCase(), a.userId] })
+    expect(res.status, JSON.stringify(res.body.error)).toBe(201)
+    expect(commentSchema.safeParse(res.body.data).error).toBeUndefined()
+    expect(res.body.data.assignee).toMatchObject({ _id: a.userId, name: "lan" })
+    // Trùng id (khác hoa thường) chỉ còn một
+    expect(res.body.data.mentions.map((m: { _id: string }) => m._id).sort()).toEqual([a.userId, b.userId].sort())
+
+    expect(await recipients("comment_assigned")).toEqual([a.userId])
+    expect(await recipients("comment_mentioned")).toEqual([b.userId])
+    expect(await recipients("comment_posted")).toEqual([])
+    const note = await Notification.findOne({ type: "comment_assigned" }).lean()
+    expect(note?.link).toBe(`/projects/${seeded.projectId}/view?comment=CM-001`)
+    expect(String(note?.organizationId)).toBe(seeded.orgId)
+  })
+
+  it("không giao, không tag ⇒ vẫn báo mọi Lead/Analyst như cũ (comment của Viewer đến tay BA)", async () => {
+    await Notification.deleteMany({})
+    expect((await draftComment(a.c)).status).toBe(201)
+    expect(await recipients("comment_posted")).toEqual([seeded.userId, b.userId, other.userId].sort())
+  })
+
+  it("Analyst gửi assignee_id ⇒ 403; tag người ngoài org ⇒ 400; giao cho Viewer / người ngoài org ⇒ 400; quá 10 người ⇒ 400", async () => {
+    const forbidden = await draftComment(a.c, { assignee_id: b.userId })
+    expect(forbidden.status).toBe(403)
+    expect(forbidden.body.error.code).toBe("COMMENT_ASSIGN_FORBIDDEN")
+
+    const outsider = await seedFixture("minimal")
+    const badMention = await draftComment(lead, { mention_ids: [outsider.userId] })
+    expect(badMention.status).toBe(400)
+    expect(badMention.body.error.code).toBe("COMMENT_MENTION_INVALID")
+
+    for (const assignee of [viewer.userId, outsider.userId]) {
+      const bad = await draftComment(lead, { assignee_id: assignee })
+      expect(bad.status, assignee).toBe(400)
+      expect(bad.body.error.code).toBe("COMMENT_ASSIGNEE_INVALID")
+    }
+    const many = await draftComment(lead, { mention_ids: Array.from({ length: 11 }, (_, i) => i.toString(16).padStart(24, "0")) })
+    expect(many.status).toBe(400)
+    expect(many.body.error.code).toBe("VALIDATION_ERROR")
+    // Không lưu gì từ các lượt bị từ chối
+    expect((await lead.get("/comments?status=all")).body.data).toEqual([])
+  })
+
+  it("đã giao A ⇒ B resolve / chuyển ⇒ 403 COMMENT_NOT_ASSIGNEE; A và Lead kết luận được", async () => {
+    await draftComment(lead, { assignee_id: a.userId })
+    await draftComment(lead, { assignee_id: a.userId })
+    const kept = { kind: "kept", reason: "Khách xác nhận giữ nguyên cách gọi này." }
+
+    const denied = await b.c.post("/comments/CM-001/resolve", kept)
+    expect(denied.status).toBe(403)
+    expect(denied.body.error.code).toBe("COMMENT_NOT_ASSIGNEE")
+    const deniedFix = await b.c.post("/comments/CM-001/resolve", { kind: "fixed", txn: await recordContentTxn(seeded.projectId, seeded.userId) })
+    expect(deniedFix.body.error.code).toBe("COMMENT_NOT_ASSIGNEE")
+
+    expect((await a.c.post("/comments/CM-001/resolve", kept)).status).toBe(200)
+    expect((await lead.post("/comments/CM-002/resolve", kept)).status).toBe(200)
+  })
+
+  it("PATCH assignee: chỉ Lead; đổi người ⇒ người mới nhận báo; bỏ giao ⇒ ai cũng kết luận được; comment đã đóng ⇒ 409", async () => {
+    await draftComment(lead, { assignee_id: a.userId })
+    await Notification.deleteMany({})
+
+    const notLead = await a.c.patch("/comments/CM-001/assignee", { assignee_id: b.userId })
+    expect(notLead.status).toBe(403)
+    expect(notLead.body.error.code).toBe("ORG_ROLE_FORBIDDEN")
+
+    const moved = await lead.patch("/comments/CM-001/assignee", { assignee_id: b.userId })
+    expect(moved.status, JSON.stringify(moved.body.error)).toBe(200)
+    expect(moved.body.data.assignee).toMatchObject({ _id: b.userId })
+    expect(await recipients("comment_assigned")).toEqual([b.userId])
+
+    const toViewer = await lead.patch("/comments/CM-001/assignee", { assignee_id: viewer.userId })
+    expect(toViewer.body.error.code).toBe("COMMENT_ASSIGNEE_INVALID")
+
+    expect((await lead.patch("/comments/CM-001/assignee", { assignee_id: null })).body.data.assignee).toBeNull()
+    const kept = await other.c.post("/comments/CM-001/resolve", { kind: "kept", reason: "Khách xác nhận giữ nguyên cách gọi này." })
+    expect(kept.status, JSON.stringify(kept.body.error)).toBe(200)
+
+    const closed = await lead.patch("/comments/CM-001/assignee", { assignee_id: a.userId })
+    expect(closed.status).toBe(409)
+    expect(closed.body.error.code).toBe("COMMENT_NOT_OPEN")
+  })
+
+  it("trả lời có tag ⇒ người được tag nhận nhắc tới; người được giao là người theo dõi nên nhận trả lời; tag người ngoài org ⇒ 400", async () => {
+    await draftComment(lead, { assignee_id: a.userId })
+    await Notification.deleteMany({})
+    const reply = await lead.post("/comments/CM-001/replies", { text: "@Binh hỗ trợ giúp", mention_ids: [b.userId] })
+    expect(reply.status, JSON.stringify(reply.body.error)).toBe(201)
+    expect(reply.body.data.replies[0].mentions).toMatchObject([{ _id: b.userId }])
+    expect(await recipients("comment_replied")).toEqual([a.userId])
+    expect(await recipients("comment_mentioned")).toEqual([b.userId])
+
+    const outsider = await seedFixture("minimal")
+    const bad = await lead.post("/comments/CM-001/replies", { text: "@X", mention_ids: [outsider.userId] })
+    expect(bad.status).toBe(400)
+    expect(bad.body.error.code).toBe("COMMENT_MENTION_INVALID")
+  })
+
+  it("comment bản nháp: tag Viewer ⇒ 400 (Viewer không đọc được comment bản nháp), cả lúc viết lẫn lúc trả lời", async () => {
+    const created = await draftComment(lead, { mention_ids: [viewer.userId] })
+    expect(created.status).toBe(400)
+    expect(created.body.error.code).toBe("COMMENT_MENTION_INVALID")
+    await draftComment(lead)
+    await Notification.deleteMany({})
+    const reply = await lead.post("/comments/CM-001/replies", { text: "@Vy xem", mention_ids: [viewer.userId] })
+    expect(reply.status).toBe(400)
+    expect(reply.body.error.code).toBe("COMMENT_MENTION_INVALID")
+    expect(await Notification.countDocuments({ userId: viewer.userId })).toBe(0)
+  })
+
+  it("chỉ tự tag / tự giao cho mình ⇒ không còn ai để báo ⇒ như cũ báo mọi Lead/Analyst", async () => {
+    await Notification.deleteMany({})
+    expect((await draftComment(lead, { assignee_id: seeded.userId, mention_ids: [seeded.userId] })).status).toBe(201)
+    expect(await recipients("comment_posted")).toEqual([a.userId, b.userId, other.userId].sort())
+    expect(await recipients("comment_assigned")).toEqual([])
+  })
+
+  it("Đã sửa gắn lượt chỉ có thay đổi hệ thống (mở lại bước) ⇒ 400 COMMENT_FIX_CHANGE_INVALID", async () => {
+    await draftComment(lead)
+    const systemOnly = await recordContentTxn(seeded.projectId, seeded.userId, new Date(), "steps[id=S-2.1].status")
+    const bad = await lead.post("/comments/CM-001/resolve", { kind: "fixed", txn: systemOnly })
+    expect(bad.status).toBe(400)
+    expect(bad.body.error.code).toBe("COMMENT_FIX_CHANGE_INVALID")
+  })
+
+  it("một lượt gắn cho hai comment ⇒ nguồn của lượt là comment viết trước", async () => {
+    await draftComment(lead)
+    await draftComment(lead)
+    const txn = await recordContentTxn(seeded.projectId, seeded.userId)
+    expect((await lead.post("/comments/CM-002/resolve", { kind: "fixed", txn })).status).toBe(200)
+    expect((await lead.post("/comments/CM-001/resolve", { kind: "fixed", txn })).status).toBe(200)
+    const changes = await lead.get(`/changes?txn=${txn}`)
+    expect(changes.body.data[0].source_comment.comment_id).toBe("CM-001")
+  })
+
+  it("hai lượt kết luận cùng lúc ⇒ một lượt thắng, lượt kia 409 COMMENT_NOT_OPEN", async () => {
+    await draftComment(lead)
+    const txn = await recordContentTxn(seeded.projectId, seeded.userId)
+    const results = await Promise.all([
+      lead.post("/comments/CM-001/resolve", { kind: "fixed", txn }),
+      a.c.post("/comments/CM-001/resolve", { kind: "kept", reason: "Khách xác nhận giữ nguyên cách gọi này." })
+    ])
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409])
+    expect(results.find((r) => r.status === 409)?.body.error.code).toBe("COMMENT_NOT_OPEN")
   })
 })
