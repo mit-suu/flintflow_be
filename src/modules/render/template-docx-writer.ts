@@ -11,6 +11,7 @@ import { recordColumnOfHeader } from "../import/legacy-record.js"
 import type { TableMapEntry } from "../import/template-profile.model.js"
 import { isPlaceholderText } from "../import/template-markers.js"
 import { requestFieldUpdate } from "../template-migration/ooxml-transplant.js"
+import { SOURCE_GROUP } from "./layout-sections.js"
 
 const TEMPLATE_LAYOUT_UNAVAILABLE = "TEMPLATE_LAYOUT_UNAVAILABLE"
 
@@ -151,6 +152,40 @@ export async function writeTemplateDocx(
     slot.sections.push(section)
     ancestors.push({ level: section.level, slot })
   }
+  const DATA_DRIVEN_SECTION = /^(feature|function|custom):/
+  let sectionsRemoved = false
+  /**
+   * FLF-530: dự án có sẵn mà mục chức năng / tính năng của file có tiêu đề con ("Function trigger", "Screen layout"…) — lúc
+   * import cả mục lẫn tiêu đề con gán cùng một `function:<id>`, nguyên văn chức năng gồm luôn tiêu đề con; khi xuất,
+   * `repairFixedTemplateLayout` đổi tiêu đề con thành slot `group:source:<block>` riêng (chỉ nhận section nhóm rỗng). Mục bị dựng
+   * lại / bị xoá mà giữ các slot này ⇒ in thêm bản cũ ngay sau bản mới. Slot con = heading `group:source:*` liền sau, cấp sâu
+   * hơn, tới heading cùng cấp / cấp trên.
+   */
+  const subSlots = new Map<Slot, Slot[]>()
+  if (sourceMode) {
+    for (const slot of slots) {
+      if (!/^(feature|function):/.test(slot.section_id)) continue
+      const level = slot.heading.level ?? 1
+      const subs: Slot[] = []
+      for (let i = headings.indexOf(slot.heading) + 1; i > 0 && i < headings.length; i++) {
+        if ((headings[i].level ?? 1) <= level) break
+        const sub = slots.find((s) => s.heading === headings[i])
+        if (!sub || !sub.section_id.startsWith(SOURCE_GROUP) || sub.sections.some((s) => s.blocks.length)) break
+        subs.push(sub)
+      }
+      if (subs.length) subSlots.set(slot, subs)
+    }
+  }
+  const subSlotSet = new Set([...subSlots.values()].flat())
+  /** Bỏ heading + thân (trừ ngắt trang / section) của slot con khi mục chủ đã dựng lại hoặc bị xoá. */
+  const removeSubSlots = (slot: Slot): void => {
+    for (const sub of subSlots.get(slot) ?? []) {
+      for (const node of [sub.heading.element, ...sub.nodes]) {
+        if (node === sub.heading.element || isW(node, "tbl") || (isW(node, "p") && !isLayoutParagraph(node))) node.parentNode?.removeChild(node)
+      }
+      sectionsRemoved = true
+    }
+  }
   const history = slots.find((s) => s.section_id === "fixed:I")
   const records = doc.recordOfChanges.filter((row) => !isInstructionText(row.version) && !isInstructionText(row.description))
   const handledSlots = new Set<typeof slots[number]>()
@@ -274,24 +309,25 @@ export async function writeTemplateDocx(
   }
   // FLF-468 (lát A): mục của phần tử (chức năng / tính năng / mục riêng) ⇒ xoá cả heading lẫn thân khi CR đã xoá phần
   // tử đó. Mục cố định của mẫu không bị xoá — chỉ trống dữ liệu, giữ heading + chữ hướng dẫn.
-  const DATA_DRIVEN_SECTION = /^(feature|function|custom):/
-  let sectionsRemoved = false
   const removeDeletedSlot = (slot: typeof slots[number]): void => {
     if (DATA_DRIVEN_SECTION.test(slot.section_id)) {
       for (const node of [slot.heading.element, ...slot.nodes]) node.parentNode?.removeChild(node)
+      removeSubSlots(slot)
       sectionsRemoved = true
     } else {
       clearToGuidance(xml, slot.heading.element, slot.nodes, [], bodyPatternFor(bodyPattern, bodyStyleId))
     }
   }
   for (const slot of slots) {
-    if (handledSlots.has(slot)) continue
+    // FLF-530: slot con theo số phận của mục chủ (giữ nguyên văn cùng mục chủ, hoặc bỏ khi mục chủ dựng lại / bị xoá)
+    if (handledSlots.has(slot) || subSlotSet.has(slot)) continue
     // FLF-411 #25: dự án có sẵn — mục đã đổi so với lúc import (không nguyên trạng) mà bản in mới không còn dữ liệu (xoá qua CR) ⇒
     // bỏ thân gốc, giữ heading + chữ hướng dẫn của mẫu (BF §3.1.1: hướng dẫn chỉ xoá khi mục được điền). Trước đây slot trống bị
     // bỏ qua ⇒ dữ liệu đã xoá in lại nguyên văn từ file gốc. Mục nguyên trạng (kể cả vốn trống) vẫn giữ nguyên văn.
     if (keep && slot.section_id !== "fixed:I" && slot.sections.length && !slot.sections.every((s) => keep.has(s.id)) && guidanceOnly(slot.sections, slot.section_id)) {
       const guidance = slot.sections.flatMap((s) => s.blocks.flatMap((b) => (b.type === "paragraph" ? [b.runs] : [])))
       clearToGuidance(xml, slot.heading.element, slot.nodes, guidance, bodyPatternFor(bodyPattern, bodyStyleId))
+      removeSubSlots(slot)
       continue
     }
     if (!slot.sections.some((s) => s.blocks.length || s.id !== slot.section_id)) {
@@ -351,6 +387,8 @@ export async function writeTemplateDocx(
         if (replacedTables.has(node) || (isW(node, "p") && !isLayoutParagraph(node))) parent.removeChild(node)
         else if (sourceOptions.stripTemplateText && isW(node, "tbl")) stripSampleRows(node)
       }
+      // FLF-530: bản dựng lại đã gồm nội dung của tiêu đề con ⇒ bỏ tiêu đề con nguyên văn của file
+      removeSubSlots(slot)
     })
   }
   /**

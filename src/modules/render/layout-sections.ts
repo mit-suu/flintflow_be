@@ -95,6 +95,9 @@ export interface TemplateLayoutEntry {
   template_guidance?: string[]
 }
 
+/** Id slot của heading file không gán được mục riêng (tiêu đề con của mục chức năng, heading trùng mục…) — `group:source:<block>`. */
+export const SOURCE_GROUP = "group:source:"
+
 /** Restore headings omitted by old aggregate bindings, using the source as the authority. */
 export const repairFixedTemplateLayout = (
   layout: readonly TemplateLayoutEntry[],
@@ -115,7 +118,7 @@ export const repairFixedTemplateLayout = (
     if (existing) remaining.delete(existing)
     const bound = bindFixedTemplateSlots([{ ...source, section_id: existing?.section_id ?? source.section_id }])[0]
     let id = bound.section_id
-    if (id === "unmapped" || /^(feature|function):@/.test(id) || used.has(id)) id = `group:source:${source.block_id}`
+    if (id === "unmapped" || /^(feature|function):@/.test(id) || used.has(id)) id = `${SOURCE_GROUP}${source.block_id}`
     used.add(id)
     result.push({ order: result.length, heading_text: source.heading_text, level: source.level, section_id: id })
     if (existing?.section_id.startsWith("custom:") && existing.section_id !== id) {
