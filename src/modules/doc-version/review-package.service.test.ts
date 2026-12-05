@@ -38,6 +38,10 @@ vi.mock("../spine/flags.service.js", () => ({
   recompute: vi.fn().mockResolvedValue({ checked_at_version: 5, flags: [] })
 }))
 
+vi.mock("../comment/comment.service.js", () => ({
+  // Comment nguồn của CR: test này chỉ đọc các vòng yêu cầu sửa
+  sourceCommentsByCr: vi.fn().mockResolvedValue(new Map())
+}))
 vi.mock("../change-request/change-request.model.js", () => ({
   ChangeRequest: { find: vi.fn().mockReturnValue({ lean: vi.fn().mockResolvedValue([]) }) }
 }))

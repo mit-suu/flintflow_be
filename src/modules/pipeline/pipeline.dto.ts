@@ -23,7 +23,7 @@ import {
 } from "../spine/spine.schema.js"
 import { opSchema, userOpSchema } from "../spine/op.types.js"
 import { optionAnalysisSchema } from "../../shared/ai/option-analysis.js"
-import { COMMENT_ID_PATTERN, COMMENT_RESOLUTIONS, COMMENT_STATUSES, COMMENT_TEXT_MAX, KEEP_REASON_MIN_LENGTH } from "../comment/comment.model.js"
+import { COMMENT_ID_PATTERN, COMMENT_MENTION_MAX, COMMENT_RESOLUTIONS, COMMENT_STATUSES, COMMENT_TEXT_MAX, KEEP_REASON_MIN_LENGTH } from "../comment/comment.model.js"
 import { ORG_ROLES } from "../organization/membership.model.js"
 import { NEW_CR_SOURCE_KINDS } from "../change-request/change-request.constants.js"
 
@@ -225,10 +225,20 @@ export const reconcileRequestSchema = z.strictObject({
 /** GET /projects/:id/changes?from&to (seq, bao gồm hai đầu) */
 export const changesQuerySchema = z.object({
   from: z.coerce.number().int().min(1).optional(),
-  to: z.coerce.number().int().min(1).optional()
+  to: z.coerce.number().int().min(1).optional(),
+  /** Chỉ các op của một lượt thay đổi — "Xem thay đổi" từ comment đã sửa. */
+  txn: z.string().trim().min(1).max(100).optional()
 })
 
-export const changesListResponseSchema = z.array(changeSchema)
+/** Comment là nguồn của một lượt thay đổi (`Comment.resolution.txn`): Lead thấy "Nguồn: CM-012 của <tên>: <trích>". */
+export const sourceCommentSchema = z.object({
+  comment_id: z.string(),
+  author: z.object({ _id: z.string().min(1), name: z.string().nullable(), email: z.string().nullable() }),
+  excerpt: z.string()
+})
+
+/** Mỗi op kèm `source_comment` khi lượt thay đổi của nó đã sửa một comment; không có ⇒ `null`. */
+export const changesListResponseSchema = z.array(changeSchema.extend({ source_comment: sourceCommentSchema.nullable().default(null) }))
 
 // ─── steps ───────────────────────────────────────────────────────
 
@@ -820,6 +830,18 @@ const commentText = z
   .min(1, "Comment không được để trống.")
   .max(COMMENT_TEXT_MAX, `Comment dài quá ${COMMENT_TEXT_MAX} ký tự.`)
 
+/** Mã user (ObjectId), chuẩn về chữ thường để so khớp với `String(ObjectId)`. */
+const userIdString = z
+  .string()
+  .regex(/^[a-f0-9]{24}$/i, "Mã người dùng không hợp lệ.")
+  .transform((id) => id.toLowerCase())
+/** Người được tag `@`: thành viên org (service kiểm), không trùng, tối đa `COMMENT_MENTION_MAX`. */
+const mentionIds = z
+  .array(userIdString)
+  .max(COMMENT_MENTION_MAX, `Chỉ tag được tối đa ${COMMENT_MENTION_MAX} người.`)
+  .transform((ids) => [...new Set(ids)])
+  .default([])
+
 /** GET /projects/:id/comments?status= (28) — mặc định chỉ comment còn mở ("Show resolved" tắt). */
 export const listCommentsQuerySchema = z.object({
   status: z.enum(["open", "all"]).default("open")
@@ -836,11 +858,17 @@ export const createCommentSchema = z.strictObject({
     section_id: z.string().trim().min(1).max(200),
     block_index: z.number().int().min(0).nullable().default(null)
   }),
-  text: commentText
+  text: commentText,
+  /** Chỉ Lead gửi được (khác ⇒ 403 COMMENT_ASSIGN_FORBIDDEN); phải là Lead/Analyst của org (khác ⇒ 400). */
+  assignee_id: userIdString.nullish(),
+  mention_ids: mentionIds
 })
 
 /** POST /projects/:id/comments/:commentId/replies (30) */
-export const replyCommentSchema = z.strictObject({ text: commentText })
+export const replyCommentSchema = z.strictObject({ text: commentText, mention_ids: mentionIds })
+
+/** PATCH /projects/:id/comments/:commentId/assignee — Lead giao / đổi / bỏ giao (`null`). */
+export const assignCommentSchema = z.strictObject({ assignee_id: userIdString.nullable() })
 
 /** `:commentId` của 30, 31. */
 export const commentParamsSchema = z.object({
@@ -855,13 +883,15 @@ export const commentParamsSchema = z.object({
 export const resolveCommentSchema = z
   .strictObject({
     kind: z.enum(COMMENT_RESOLUTIONS),
-    reason: z.string().trim().max(COMMENT_TEXT_MAX).nullish()
+    reason: z.string().trim().max(COMMENT_TEXT_MAX).nullish(),
+    /** `fixed`: lượt thay đổi đã sửa theo comment (`Change.txn`) — thiếu ⇒ service trả 400 COMMENT_FIX_CHANGE_REQUIRED. */
+    txn: z.string().trim().min(1).max(100).nullish()
   })
   .refine((v) => v.kind !== "kept" || (v.reason?.length ?? 0) >= KEEP_REASON_MIN_LENGTH, {
     path: ["reason"],
     message: `Giữ nguyên thì phải nêu lý do (ít nhất ${KEEP_REASON_MIN_LENGTH} ký tự).`
   })
-  .transform((v) => ({ kind: v.kind, reason: v.kind === "kept" ? (v.reason as string) : null }))
+  .transform((v) => ({ kind: v.kind, reason: v.kind === "kept" ? (v.reason as string) : null, txn: v.kind === "fixed" ? (v.txn ?? null) : null }))
 
 const commentPersonSchema = z.object({ _id: z.string().min(1), name: z.string().nullable(), email: z.string().nullable() })
 const orgRole = z.enum(ORG_ROLES)
@@ -879,14 +909,33 @@ export const commentSchema = z.object({
   author: commentPersonSchema,
   author_role: orgRole,
   text: z.string().min(1).max(COMMENT_TEXT_MAX),
+  /** Người được giao; `null` = chưa giao. */
+  assignee: commentPersonSchema.nullable().default(null),
+  /** Người được tag `@` trong comment. */
+  mentions: z.array(commentPersonSchema).default([]),
   status: z.enum(COMMENT_STATUSES),
-  resolution: z.object({ kind: z.enum(COMMENT_RESOLUTIONS), reason: z.string().nullable() }).nullable().default(null),
+  resolution: z
+    .object({
+      kind: z.enum(COMMENT_RESOLUTIONS),
+      reason: z.string().nullable(),
+      /** Lượt thay đổi đã sửa comment; `kept` và comment `fixed` cũ ⇒ `null`. */
+      txn: z.string().nullable().default(null),
+      spine_version: z.number().int().nullable().default(null),
+      cr_id: z.string().nullable().default(null),
+      /** Người làm lượt sửa (có thể khác `handled_by`); tác nhân hệ thống ⇒ `null`. */
+      changed_by: commentPersonSchema.nullable().default(null),
+      changed_at: isoDateTime.nullable().default(null)
+    })
+    .nullable()
+    .default(null),
   /** FLF-271: bước sở hữu mục được ghim (`stepsOf(section_id)`) — FE hiện "thuộc bước …"; mục nhóm / ngoài mẫu ⇒ `[]`. */
   step_ids: z.array(z.string()).default([]),
   cr_id: z.string().nullable(),
   handled_by: commentPersonSchema.nullable(),
   handled_at: isoDateTime.nullable(),
-  replies: z.array(z.object({ author: commentPersonSchema, author_role: orgRole, text: z.string().min(1), at: isoDateTime })),
+  replies: z.array(
+    z.object({ author: commentPersonSchema, author_role: orgRole, text: z.string().min(1), mentions: z.array(commentPersonSchema).default([]), at: isoDateTime })
+  ),
   created_at: isoDateTime
 })
 export const commentsResponseSchema = z.array(commentSchema)
