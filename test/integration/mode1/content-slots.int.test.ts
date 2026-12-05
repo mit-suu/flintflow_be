@@ -11,7 +11,7 @@ import { fileOf, runExtraction } from "../../helpers/mode1-import-p4.js"
 import { seedFixture } from "../../setup.js"
 import { p, styled } from "../../../src/modules/docx-ooxml/testing/make-docx.js"
 import { makeSrsDocx } from "../../../src/modules/import/testing/srs-fixture.js"
-import { patchMapping, uploadImport } from "../../../src/modules/import/import.service.js"
+import { patchMapping, toProfileDto, uploadImport } from "../../../src/modules/import/import.service.js"
 import { ImportedDocument } from "../../../src/modules/import/imported-document.model.js"
 import { finalizeImport } from "../../../src/modules/import/finalize.service.js"
 import { TemplateProfile } from "../../../src/modules/import/template-profile.model.js"
@@ -44,7 +44,7 @@ describe("slot:* ở mapping review import", () => {
     // Phần nhỏ của chính mục đang có heading ⇒ nội dung in hai lần ⇒ từ chối, mapping giữ nguyên
     await expect(
       patchMapping(projectId, { import_id: String(doc._id), headings: [{ block_id: env.block_id, section_id: "slot:vision" }], tables: [], confirm_all: true })
-    ).rejects.toMatchObject({ code: "IMPORT_INVALID_STATE" })
+    ).rejects.toMatchObject({ code: "IMPORT_INVALID_STATE", meta: { overlaps: [{ section_id: "fixed:1", slot_id: "slot:vision" }] } })
     expect((await TemplateProfile.findOne({ projectId }))!.heading_map.find((h) => h.block_id === env.block_id)!.section_id).toBe("slot:platforms")
     expect(overview.section_id).toBe("fixed:1")
 
@@ -61,5 +61,34 @@ describe("slot:* ở mapping review import", () => {
     const slot = rendered.sections.find((s) => s.id === "slot:platforms")
     expect(slot?.heading).toBe("Target Platforms")
     expect(rendered.sections.filter((s) => s.id === "fixed:1")).toHaveLength(1)
+  })
+
+  it("màn đọc khung: một lệnh patch đổi cả lô heading (kéo cả chương), mục đang đoán được duyệt thì hết đoán; profile trả gợi ý thay thế", async () => {
+    const seeded = await seedFixture("minimal", { balance: 1000 })
+    const projectId = await createMode1Project(seeded)
+    const buffer = await makeSrsDocx({ extraBody: styled("u1", "6 Target Platforms") + p("The app runs on Android 10+ and iOS 15+.") })
+    const doc = await uploadImport(projectId, seeded.userId, fileOf(buffer))
+    await ImportedDocument.updateOne({ _id: doc._id }, { $set: { status: "mapping_review" } })
+    const profile = (await TemplateProfile.findOne({ projectId }))!
+    const guess = profile.heading_map.find((h) => h.auto_confirmed)!
+    const others = profile.heading_map.filter((h) => h.block_id !== guess.block_id && !h.section_id.startsWith("group:")).slice(0, 5)
+    expect(others.length).toBe(5)
+
+    const dto = toProfileDto(profile)
+    for (const h of dto.heading_map) {
+      if (!h.alternatives) continue
+      expect(h.alternatives.length).toBeLessThanOrEqual(3)
+      expect(h.alternatives.map((a) => a.score)).toEqual([...h.alternatives.map((a) => a.score)].sort((a, b) => b - a))
+    }
+
+    // Lô 6 heading: heading đang đoán giữ đúng mục (Approve), 5 heading khác gửi lại đúng mục của chúng
+    const headings = [guess, ...others].map((h) => ({ block_id: h.block_id, section_id: h.section_id }))
+    await patchMapping(projectId, { import_id: String(doc._id), headings, tables: [], confirm_all: false })
+    const after = (await TemplateProfile.findOne({ projectId }))!
+    for (const h of headings) {
+      const e = after.heading_map.find((x) => x.block_id === h.block_id)!
+      expect(e).toMatchObject({ section_id: h.section_id, confirmed: true })
+      expect(e.auto_confirmed).toBeFalsy()
+    }
   })
 })

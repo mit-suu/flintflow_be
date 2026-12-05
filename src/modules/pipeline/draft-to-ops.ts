@@ -200,15 +200,22 @@ const loadSpine = async (projectId: string, expectedVersion: number): Promise<Sp
   return spine
 }
 
-/** Mã câu hỏi mở đã từng bị xoá của dự án; không tải được thì chỉ còn kiểm trong chính lô (không làm hỏng lượt soạn). */
-const loadRetiredQuestionIds = async (loader: DraftOptions["retiredLoader"]): Promise<readonly string[]> => {
-  if (!loader) return []
-  try {
-    return (await loader()).get("other_requirements") ?? []
-  } catch (err) {
-    console.warn("[draft-to-ops] không tải được mã đã xoá", err)
-    return []
+/**
+ * Mã đã từng bị xoá của dự án, tải tối đa một lần cho cả lượt soạn (mọi lần thử dùng chung). Không tải được thì coi như
+ * chưa xoá mã nào — không làm hỏng lượt soạn; lượt ghi thật vẫn tự né mã đã xoá.
+ */
+const retiredOnce = (loader: DraftOptions["retiredLoader"]): (() => Promise<RetiredIds>) => {
+  let cached: Promise<RetiredIds> | null = null
+  const load = async (): Promise<RetiredIds> => {
+    if (!loader) return new Map()
+    try {
+      return await loader()
+    } catch (err) {
+      console.warn("[draft-to-ops] không tải được mã đã xoá", err)
+      return new Map()
+    }
   }
+  return () => (cached ??= load())
 }
 
 export const draftOps = async (projectId: string, stepId: string, ctx: StepContext, options: DraftOptions): Promise<DraftResult> => {
@@ -225,6 +232,7 @@ export const draftOps = async (projectId: string, stepId: string, ctx: StepConte
   const statusIds = callKind === "revision" ? (options.statusAssumptionIds ?? new Set<string>()) : undefined
   const extraPaths = gateIds ? spine.assumptions.filter((a) => gateIds.has(a.id)).map((a) => a.path) : undefined
   const language = { ...(options.replyLanguage ? { replyLanguage: options.replyLanguage } : {}), ...documentLanguageInput(options.documentLanguage) }
+  const retired = retiredOnce(options.retiredLoader)
   const attempts: DraftAttempt[] = []
   const usage: DraftUsage[] = []
   let errors: ValidationError[] = []
@@ -290,14 +298,16 @@ export const draftOps = async (projectId: string, stepId: string, ctx: StepConte
       // FLF-433: bản vá ghép sau lô đã giữ; đuôi tên entity kiểu "Exam List" code tự bỏ (không tốn lượt thử)
       if (sanitized.errors.length === 0) ops = normalizeEntityNames(patchBase ? [...patchBase, ...ops] : ops)
       // FLF-472 (#8): câu hỏi mở mới không dùng lại mã đã xoá — đổi sang mã tạm để server cấp mã kế tiếp
-      if (sanitized.errors.length === 0 && addsExplicitQuestionId(ops as Op[])) ops = renewReusedQuestionIds(ops as Op[], await loadRetiredQuestionIds(options.retiredLoader))
+      if (sanitized.errors.length === 0 && addsExplicitQuestionId(ops as Op[])) ops = renewReusedQuestionIds(ops as Op[], (await retired()).get("other_requirements") ?? [])
       // FLF-449 việc 16: chỗ thiếu của Brief không có câu trích thật (Brief / tài liệu / yêu cầu sửa) ⇒ bỏ, không đưa ra
       if (sanitized.errors.length === 0) {
         const grounded = dropUngroundedGaps(ops as Op[], stepId, briefQuoteSources(spine, [ctx.documents, options.revisionRequest]))
         if (grounded.dropped.length > 0) console.warn(`[draft-to-ops] ${stepId}: bỏ ${grounded.dropped.length} chỗ thiếu không có câu trích thật`, grounded.dropped)
         ops = grounded.ops
       }
-      errors = sanitized.errors.length > 0 ? sanitized.errors : validateOps(spine, ops, { writable: ctx.writable, stepId, visibleIds, ...(extraPaths ? { extraPaths } : {}) })
+      // Chạy thử cấp mã mới y như lượt ghi (né mã đã xoá) — chỉ tải sổ mã đã xoá khi lô có op thêm
+      const retiredForValidate = sanitized.errors.length === 0 && (ops as Op[]).some((op) => op.op === "add") ? await retired() : undefined
+      errors = sanitized.errors.length > 0 ? sanitized.errors : validateOps(spine, ops, { writable: ctx.writable, stepId, visibleIds, ...(extraPaths ? { extraPaths } : {}), ...(retiredForValidate ? { retired: retiredForValidate } : {}) })
       // FLF-472: đóng câu hỏi mở phải kèm câu trả lời (lưu vào sổ quyết định); không thì gửi lại model
       if (errors.length === 0) errors = answeredQuestionErrors(spine, ops as Op[], answered, callKind)
       // S-1.1 phải dựng vision/goals tiếng Anh từ addendum lõi — kể cả lô rỗng, nên kiểm sau validateOps

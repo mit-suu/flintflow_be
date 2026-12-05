@@ -133,3 +133,56 @@ describe("FLF-445 - CR từ nhóm cờ", () => {
     expect(cr.seed).toBeNull()
   })
 })
+
+describe("FLF-519 - CR từ cờ mâu thuẫn: hỏi một câu chọn bên, không hỏi lại", () => {
+  const SIDES = ["Tối đa 3 lần (theo NFR-27, NFR-33)", "Không giới hạn (theo FR-3.7.5)"]
+  const REFS = ["FR-3.7.5", "NFR-27", "NFR-33"]
+  /** Model giả: mỗi vòng thấy lại mâu thuẫn (tài liệu chưa sửa) và diễn đạt khác đi; vòng 1 gợi ý 2 bên, vòng sau không gợi ý. */
+  const rewordingModel = (p: string): string | undefined => {
+    if (!p.includes("# CR Clarify")) return undefined
+    const round = Number(/Round (\d+) of at most 3/.exec(p)?.[1] ?? 1)
+    const question =
+      round === 1
+        ? "FR-3.7.5 cho chạy lại không giới hạn, nhưng NFR-27 và NFR-33 giới hạn tối đa 3 lần. Áp dụng bên nào?"
+        : `Vòng ${round}: yêu cầu chạy lại ở FR-3.7.5 không có giới hạn trong khi NFR-27, NFR-33 chỉ cho thử lại 3 lần - theo quy định nào?`
+    return JSON.stringify({
+      ambiguous: false,
+      questions: [],
+      contradictions: [{ question, suggestions: round === 1 ? SIDES : [], refs: REFS }],
+      targets: { entity_paths: ["nfrs[id=NFR-01]"], keywords: [] }
+    })
+  }
+
+  it("mô tả rỗng + flag_ids ⇒ tạo được, mô tả lấy từ cờ; prompt C-2 có khối cờ; hỏi đúng 1 câu, gợi ý là 2 bên; trả lời xong không hỏi lại", async () => {
+    const prompts: string[] = []
+    mockOverrides.next = (p) => {
+      prompts.push(p)
+      return fakeMode1(p) ?? rewordingModel(p) ?? fakeCrPropose(p)
+    }
+    const { c } = await importedWithFlags()
+    const res = await c.post("/change-requests", { ...groupBody(["FX1"]), description: "" })
+    expect(res.status, JSON.stringify(res.body.error)).toBe(201)
+    const created = changeRequestDetailSchema.parse(res.body.data).change_request
+    expect(created.description).toBe("Cờ FX1")
+
+    const base = `/change-requests/${created.cr_id}`
+    const asked = changeRequestDetailSchema.parse((await c.post(`${base}/clarify`)).body.data)
+    expect(asked.change_request.status).toBe("awaiting_answers")
+    expect(asked.pending_questions).toHaveLength(1)
+    expect(asked.change_request.clarifications[0].suggestions).toEqual([SIDES])
+    const prompt = prompts.find((p) => p.includes("# CR Clarify"))!
+    expect(prompt).toContain("Flags this CR resolves")
+    expect(prompt).toContain("- FX1 (missing_measurable_criteria, element NFR-01, section fixed:4.2.3): Cờ FX1")
+
+    // vòng 2: model diễn đạt lại cùng mâu thuẫn ⇒ đã quyết, không hỏi; đi tiếp C-3
+    const answered = changeRequestDetailSchema.parse((await c.post(`${base}/answers`, { answers: [SIDES[0]] })).body.data)
+    expect(answered.change_request.status).toBe("impact_review")
+    expect(answered.change_request.clarifications).toHaveLength(1)
+  })
+
+  it("mô tả rỗng mà không có cờ ⇒ 400 như cũ", async () => {
+    const { c } = await importedWithFlags()
+    const res = await c.post("/change-requests", { title: "Faster", description: "", source: { kind: "verbal" }, requester: "PM" })
+    expect(res.status).toBe(400)
+  })
+})

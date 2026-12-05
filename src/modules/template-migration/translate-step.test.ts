@@ -1,9 +1,15 @@
+import fs from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it, vi } from "vitest"
+import { TransactionRejectedError, planTransaction } from "../spine/op-engine.js"
+import type { Op } from "../spine/op.types.js"
 import { createEmptySpine } from "../spine/spine.repository.js"
+import { spineSchema } from "../spine/spine.schema.js"
 import type { Spine } from "../spine/spine.types.js"
 import type { TranslateDocumentExecutor } from "../translation/translation-run.service.js"
 import { mockTranslateItems } from "../../shared/ai/providers/mock.provider.js"
-import { translateForMigration } from "./translate-step.js"
+import { rejectedTranslationPaths, translateForMigration } from "./translate-step.js"
 
 const spine = (): Spine => {
   const s = createEmptySpine({ name: "Lumen" })
@@ -170,5 +176,57 @@ describe("translateForMigration", () => {
     expect(call).toBe(3) // 1 lô ban đầu + 2 lô con (3, 3)
     expect(result.untranslated_keys).toEqual([])
     expect(result.ops.length).toBe(12)
+  })
+})
+
+const FIXTURE: Spine = spineSchema.parse(JSON.parse(fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../fixtures/spine-fixture-19-screens.json"), "utf8")))
+
+const violationsOf = (spine: Spine, ops: Op[]): TransactionRejectedError["violations"] => {
+  try {
+    planTransaction(spine, { base_version: spine.spine_version, ops, by: "test", step_id: null }, { startSeq: 1 })
+    return []
+  } catch (err) {
+    if (err instanceof TransactionRejectedError) return err.violations
+    throw err
+  }
+}
+
+describe("FLF-526: bản dịch không được làm hỏng schema Spine", () => {
+  it("không dịch relation_verbs (schema chỉ nhận động từ tiếng Anh) — không gửi AI, không có op, không tính là đơn vị hỏng", async () => {
+    const source = structuredClone(FIXTURE)
+    const entity = source.entities.find((e) => e.relations.length > 0)!
+    entity.relation_verbs = Object.fromEntries(entity.relations.map((id) => [id, "contains"]))
+    const calls: string[] = []
+    const result = await translateForMigration({ projectId: "p1", userId: "u1", spine: source, source: "en", target: "vi", executor: executorOf(calls) })
+    expect(calls.join("|")).not.toContain("relation_verbs")
+    expect(result.ops.some((o) => o.path.endsWith(".relation_verbs"))).toBe(false)
+    expect(result.untranslated_keys).toEqual([])
+    expect(result.ops.length).toBeGreaterThan(0)
+  })
+
+  it("rejectedTranslationPaths: chữ dịch có ký tự cấm ở transitions ⇒ trả đúng op đó; bỏ op đó thì lô qua kiểm", () => {
+    const spine = structuredClone(FIXTURE)
+    const entity = spine.entities[0]
+    entity.states = [
+      { id: `${entity.id}-ST1`, name: "Pending", initial: true },
+      { id: `${entity.id}-ST2`, name: "Active", final: true }
+    ]
+    entity.transitions = [{ from: `${entity.id}-ST1`, to: `${entity.id}-ST2`, event: "verify" }]
+    const ops: Op[] = [
+      { op: "set", path: `entities[id=${entity.id}].transitions`, value: [{ from: `${entity.id}-ST1`, to: `${entity.id}-ST2`, event: "xác minh, kích hoạt" }] },
+      { op: "set", path: `entities[id=${entity.id}].name`, value: "Tên đã dịch" }
+    ]
+    const violations = violationsOf(spine, ops)
+    expect(violations.length).toBeGreaterThan(0)
+    const drop = rejectedTranslationPaths(spine, ops, violations)
+    expect([...drop!]).toEqual([`entities[id=${entity.id}].transitions`])
+    expect(violationsOf(spine, ops.filter((o) => !drop!.has(o.path)))).toEqual([])
+  })
+
+  it("rejectedTranslationPaths: vi phạm không nằm dưới op dịch nào, hoặc không phải schema ⇒ null (báo lỗi như cũ)", () => {
+    const ops: Op[] = [{ op: "set", path: `entities[id=${FIXTURE.entities[0].id}].name`, value: "x" }]
+    expect(rejectedTranslationPaths(FIXTURE, ops, [{ rule: "schema_invalid", path: "screens.0.name" }])).toBeNull()
+    expect(rejectedTranslationPaths(FIXTURE, ops, [{ rule: "invariant_3_dead_reference", path: "entities.0.name" }])).toBeNull()
+    expect(rejectedTranslationPaths(FIXTURE, ops, [])).toBeNull()
   })
 })

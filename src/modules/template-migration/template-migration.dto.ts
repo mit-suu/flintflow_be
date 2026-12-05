@@ -29,6 +29,11 @@ export const patchPairsSchema = z.strictObject({
   pairs: z.array(z.strictObject({ old_key: key, new_key: key.nullable() })).min(1).max(1000)
 })
 
+/** Trả các mục cũ về chỗ hệ thống gợi ý ban đầu (kéo thẻ về cột mục cũ / bấm × trên chip). */
+export const revertPlacementsSchema = z.strictObject({
+  old_keys: z.array(key).min(1).max(1000)
+})
+
 /** Sửa mapping heading → mục của file mẫu tải lên (bản riêng của dự án) lúc `mapping_review`. `section_id` được kiểm theo danh mục mục của FlintFlow ở service. */
 export const patchMappingSchema = z.strictObject({
   edits: z.array(z.strictObject({ key: z.string().regex(/^n\d+$/, "Khoá heading không hợp lệ."), section_id: z.string().trim().min(1).max(100) })).min(1).max(1000)

@@ -231,3 +231,15 @@ describe("FLF-454 mục bìa / mục lục dạng chữ tổ hợp (NFD)", () =>
     expect(isDerivedHeading("custom:CS02", "Trang bìa".normalize("NFD"))).toBe(true)
   })
 })
+
+describe("mục Security của mẫu có dữ liệu khi bảo mật chỉ ở nfrs[security]", () => {
+  const layout = [entry(0, "slot:security", "3.3.2 Bảo mật", 3)]
+  const nfr = { id: "N31", category: "security" as const, statement: "ASVS level met.", kind: "quantitative" as const, metric: "ASVS requirements verified", threshold: "100 %", priority: null }
+
+  it("có nfrs[security] ⇒ present; không có ⇒ missing", () => {
+    const withNfr = compareTargetStructure(layout, new Set(), spineWith({ nfrs: [nfr] }), "fixed")
+    expect(withNfr.sections.find((s) => s.section_id === "slot:security")?.status).toBe("present")
+    const without = compareTargetStructure(layout, new Set(), spineWith(), "fixed")
+    expect(without.sections.find((s) => s.section_id === "slot:security")?.status).toBe("missing")
+  })
+})

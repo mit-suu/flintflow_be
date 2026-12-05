@@ -74,6 +74,7 @@ export const analyzeTemplateFile = async (buffer: Buffer): Promise<AnalyzedTempl
       section_id: h.section_id,
       ...(withText.has(h.block_id) ? { has_text: true } : {}),
       ...(h.auto_confirmed ? { auto_confirmed: true } : {}),
+      ...(h.auto_confirmed && h.alternatives?.length ? { alternatives: h.alternatives } : {}),
       ...(h.guidance ? { guidance: h.guidance } : {})
     })),
     table_map: toColumns(matched.table_map),

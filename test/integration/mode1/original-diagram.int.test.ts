@@ -19,6 +19,7 @@ import { clearImportMediaCache } from "../../../src/modules/render/import-media.
 import * as spineRepository from "../../../src/modules/spine/spine.repository.js"
 import { originalDiagramHash, scopeOf } from "../../../src/modules/spine/original-diagram.js"
 import { stripRecord } from "../../../src/modules/import/check.service.js"
+import { applyTransaction } from "../../../src/modules/spine/op-engine.js"
 
 const PNG = buildPlaceholderPng(12, 7, 0x40)
 const NEW_NAME = "Sign In"
@@ -132,5 +133,41 @@ describe("§4.13 sơ đồ gốc của người dùng", () => {
     expect(kept?.diagram?.source_hash).toBe(originalDiagramHash(stripRecord(spine), "usecase", null, scopeOf(kept!.diagram!)))
     expect(spine.flags.filter((f) => f.rule_id === "original_diagram_stale" && !f.resolved_at)).toEqual([])
     expect((await mediaOf(projectId, "0.2")).some((m) => m.equals(PNG))).toBe(true)
+  })
+})
+
+describe("hai người sửa cùng lúc ở vị trí hình gốc (BF §3.2)", () => {
+  it("người khác đổi khối hình trước ⇒ so sánh 3 cột phân biệt hình gốc / hình vẽ lại; 'AI soạn lại' tính lại trên nội dung hiện tại và hết xung đột", async () => {
+    const { projectId, c } = await importWithDiagram()
+    const res = await c.post("/change-requests", { title: "Rename login", description: `Rename use case UC-02 to "${NEW_NAME}".`, ...CR_BODY })
+    const cr = `/change-requests/${res.body.data.change_request.cr_id as string}`
+    detail(await c.post(`${cr}/clarify`))
+    const diagramId = detail(await c.post(`${cr}/impact`)).locations.find((l) => l.found_by.includes("diagram"))!.location_id
+    detail(await c.post(`${cr}/propose`))
+    expect(detail(await c.post(`${cr}/verify`)).change_request.status).toBe("ready_to_submit")
+
+    // Người khác (CR-099) ghi trước: bỏ hẳn khối ảnh gốc khỏi mục, đúng khối mà đề xuất định thay
+    const spine = (await spineRepository.get(projectId))!
+    const custom = spine.custom_sections.find((s) => s.blocks.some((b) => b.kind === "image" && b.diagram))!
+    const ops = [{ op: "set" as const, path: `custom_sections[id=${custom.id}].blocks`, value: custom.blocks.filter((b) => b.kind !== "image") }]
+    await applyTransaction(projectId, { base_version: spine.spine_version, ops, by: "CR-099", reason: "CR-099: sửa trước", step_id: null })
+
+    const conflicted = detail(await c.post(`${cr}/submit`))
+    expect(conflicted.change_request.status).toBe("manual_fix")
+    const before = conflicted.locations.find((l) => l.location_id === diagramId)!
+    expect(before.conflict).toMatchObject({ changed_by: "CR-099" })
+    expect(before.conflict!.at_proposal).toContain("[hình]")
+    expect(before.conflict!.proposal).toContain("[hình vẽ lại từ dữ liệu]")
+    expect(before.conflict!.proposal).not.toBe(before.conflict!.at_proposal)
+
+    // Ảnh của từng cột: lúc AI soạn = ảnh gốc theo bản chụp (Spine hiện tại đã bỏ ảnh); hiện tại = không còn hình loại đó
+    const img = (variant: string) => c.get(`${cr}/locations/${diagramId}/diagram-preview.png?kind=usecase&variant=${variant}`)
+    const at = await img("at_proposal")
+    expect(at.status).toBe(200)
+    expect(Buffer.from(at.body as Buffer).equals(PNG)).toBe(true)
+    expect((await img("current")).status).toBe(404)
+
+    const redone = detail(await c.post(`${cr}/locations/${diagramId}/owner-step-draft`, { instruction: "Áp yêu cầu gốc lên nội dung hiện tại" }))
+    expect(redone.locations.find((l) => l.location_id === diagramId)!.conflict).toBeNull()
   })
 })

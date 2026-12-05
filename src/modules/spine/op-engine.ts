@@ -203,7 +203,7 @@ const withAllocatedId = (state: WorkState, path: string, value: unknown): unknow
   if (!isRecord(value)) return value
   const segments = parsePath(path)
   const collection = segments[segments.length - 1].key
-  const nested = segments.length === 2 && (collection === "validations" || collection === "states" || collection === "activity_nodes")
+  const nested = segments.length === 2 && (collection === "validations" || collection === "statements" || collection === "states" || collection === "activity_nodes")
   if (!allocatesIds(collection) || (segments.length !== 1 && !nested)) return value
 
   const current = value.id
@@ -255,7 +255,7 @@ const expandEntityArraySet = (state: WorkState, op: Op, current: unknown): boole
 /** Mảng tuỳ chọn của phần tử (entity, function, use case): Spine cũ / phần tử chưa điền thì vắng, `add` vào đó tạo mảng rỗng trước (ghi thành một change). */
 const OPTIONAL_ARRAYS: Readonly<Record<string, ReadonlySet<string>>> = {
   entities: new Set(["attributes", "feature_ids", "states", "transitions"]),
-  functions: new Set(["interactions", "component_interactions"]),
+  functions: new Set(["interactions", "component_interactions", "statements"]),
   use_cases: new Set(["activity_nodes", "activity_flows"])
 }
 

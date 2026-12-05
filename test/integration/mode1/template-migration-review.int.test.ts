@@ -552,6 +552,32 @@ describe("sửa mapping file mẫu tải lên (R12)", () => {
     expect(locked.status).toBe(409)
     expect(locked.body.error.code).toBe("TEMPLATE_MIGRATION_MAPPING_LOCKED")
   })
+
+  it("trả style heading của mẫu đích; edit giữ nguyên mục ('Duyệt') bỏ cờ chưa chắc + gợi ý của đúng heading đó", async () => {
+    const seeded = await seedFixture("minimal", { balance: 1000 })
+    const projectId = await baselinedProject(seeded, await makeSrsDocx())
+    const started = await request(app).post(url(projectId)).set(H(seeded.token)).attach("file", await makeSrsDocx({ extraBody: EXTRA }), "Mau.docx")
+    expect(started.status, JSON.stringify(started.body.error)).toBe(201)
+    const dto = started.body.data as MigrationDto
+    expect(dto.to.heading_styles?.map((s) => s.level)).toContain(1)
+
+    // Giả lập hai heading "chưa chắc" có gợi ý (mapping tự nhận của file mẫu tải lên)
+    const [a, b] = dto.to.headings.filter((h) => h.section_id !== "unmapped")
+    const alternatives = [{ section_id: "fixed:5.4", score: 0.6, matched_title: "Other Requirements" }]
+    await TemplateMigration.updateOne(
+      { _id: dto.id },
+      { $set: { "to.headings": dto.to.headings.map((h) => (h.key === a.key || h.key === b.key ? { ...h, auto_confirmed: true, alternatives } : h)) } }
+    )
+    const approved = await request(app).patch(url(projectId, dto.id, "/mapping")).set(H(seeded.token)).send({ edits: [{ key: a.key, section_id: a.section_id }] })
+    expect(approved.status, JSON.stringify(approved.body.error)).toBe(200)
+    const after = (approved.body.data as MigrationDto).to.headings
+    expect(after.find((h) => h.key === a.key)).toMatchObject({ section_id: a.section_id })
+    expect(after.find((h) => h.key === a.key)!.auto_confirmed).toBeUndefined()
+    expect(after.find((h) => h.key === a.key)!.alternatives).toBeUndefined()
+    // Heading khác vẫn chưa chắc, giữ gợi ý
+    expect(after.find((h) => h.key === b.key)).toMatchObject({ auto_confirmed: true, alternatives })
+    expect((approved.body.data as MigrationDto).to.heading_styles?.length).toBeGreaterThan(0)
+  })
 })
 
 describe("mẫu trước của dự án từng theo mẫu tự do (R13)", () => {

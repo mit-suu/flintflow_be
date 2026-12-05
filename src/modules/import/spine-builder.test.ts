@@ -817,6 +817,38 @@ describe("FLF-365 - trích tài liệu tham khảo / ma trận kiểm chứng (m
   })
 })
 
+describe("trích ràng buộc / câu yêu cầu / category NFR mới (mẫu IEEE 29148)", () => {
+  it("constraints vào Spine (kind lạ ⇒ design, id CON-nn); statements của function nhận id <fn>-S<n>; category NFR mới giữ nguyên", () => {
+    const spine = createEmptySpine({ name: "EduSchedule" })
+    const ops = buildImportOps(spine, [
+      { entity: "features", id: "F-01", value: { name: "Scheduling" } },
+      {
+        entity: "functions",
+        id: "FR-01",
+        value: {
+          name: "Create timetable",
+          feature_id: "F-01",
+          statements: [{ text: "The system shall create a timetable.", condition: "When the admin submits", constraint: "within 2 s" }, { text: "" }, { condition: "no text" }]
+        }
+      },
+      { entity: "nfrs", id: "NFR-01", value: { statement: "Passwords are hashed", kind: "descriptive", category: "security" } },
+      { entity: "nfrs", id: "NFR-02", value: { statement: "Runs on Windows and Linux", kind: "descriptive", category: "portability" } },
+      { entity: "nfrs", id: "NFR-03", value: { statement: "Something else", kind: "descriptive", category: "weird" } },
+      { entity: "constraints", id: "CON-01", value: { kind: "regulatory", statement: "Comply with decree 13", source_ref: "ND13" } },
+      { entity: "constraints", id: "CON-02", value: { kind: "mystery", statement: "Use PostgreSQL" } },
+      { entity: "constraints", id: "CON-03", value: { kind: "design" } }
+    ])
+    const plan = planTransaction(spine, { base_version: spine.spine_version, ops, by: "import" }, { startSeq: 1 })
+    expect(plan.spine.constraints.map((k) => [k.id, k.kind, k.statement, k.source_ref])).toEqual([
+      ["CON-01", "regulatory", "Comply with decree 13", "ND13"],
+      ["CON-02", "design", "Use PostgreSQL", undefined]
+    ])
+    const fn = plan.spine.functions[0]
+    expect(fn.statements).toEqual([{ id: `${fn.id}-S1`, text: "The system shall create a timetable.", condition: "When the admin submits", constraint: "within 2 s" }])
+    expect(plan.spine.nfrs.map((n) => n.category)).toEqual(["security", "portability", "other"])
+  })
+})
+
 describe("FLF-390 actor kế thừa, luồng ngữ cảnh, actor User cho use case đăng nhập dùng chung", () => {
   const actor = (id: string, name: string, extra: Record<string, unknown> = {}) => ({ entity: "actors", id, value: { name, kind: "human", description: "", ...extra } })
   const techMart = () => [

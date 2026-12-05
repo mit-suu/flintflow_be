@@ -26,7 +26,7 @@ import type { BaselineSubmission, Flag } from "../spine/spine.types.js"
 import type { ReviewPackageDto, ReviewPackageCrDto, ReviewPackageRoundDto, ReviewPackageSystemChangeDto } from "./doc-version.dto.js"
 import { Change as ChangeModel } from "../spine/change.model.js"
 import { DERIVED_PATH } from "../template-migration/apply-plan.js"
-import { listDocVersions } from "./doc-version.service.js"
+import { listDocVersionsMeta } from "./doc-version.service.js"
 import { DocVersion } from "./doc-version.model.js"
 import { nextMajor } from "./versioning.js"
 import { assertNoRunningStep } from "../pipeline/run-state.service.js"
@@ -48,7 +48,7 @@ export interface PackageActor {
  * (đổi mẫu, hoàn tác, vẽ lại / dùng ảnh gốc), version bản nháp mới nhất và bản phát hành gốc.
  */
 export const pendingCrIds = async (projectId: string): Promise<{ crIds: string[]; systemChanges: Omit<ReviewPackageSystemChangeDto, "created_by_name" | "created_by_email">[]; latest: string | null; base: string | null }> => {
-  const versions = await listDocVersions(projectId)
+  const versions = await listDocVersionsMeta(projectId)
   const latest = versions[0] ?? null
   const lastRelease = versions.find((v) => v.kind === "release") ?? null
   const crIds = [
@@ -93,12 +93,11 @@ const toCrDto = (cr: IChangeRequest, who: UserIdentity | undefined): ReviewPacka
  * dựng lại các vòng đã bị ghi đè kể từ lần phát hành gần nhất (hoặc từ đầu nếu chưa phát hành bản nào), mới nhất trước.
  */
 const previousRounds = async (projectId: string, submission: BaselineSubmission | null): Promise<ReviewPackageRoundDto[]> => {
-  const versions = await listDocVersions(projectId)
+  const versions = await listDocVersionsMeta(projectId)
   const lastRelease = versions.find((v) => v.kind === "release") ?? null
-  const changes = await spineRepository.listChanges(projectId)
+  const changes = await spineRepository.listChangesAt(projectId, "baseline_submission")
   const rounds: ReviewPackageRoundDto[] = []
   for (const change of changes) {
-    if (change.path !== "baseline_submission") continue
     if (lastRelease && new Date(change.at).getTime() <= lastRelease.createdAt.getTime()) continue
     const value = change.value as BaselineSubmission | null
     if (value?.status === "rejected" && value.decided_by && value.decided_at) {
@@ -143,7 +142,7 @@ export const getPackage = async (projectId: string): Promise<ReviewPackageDto> =
     draft_label: draftLabel(base, crIds.length + systemChanges.length),
     change_requests: crIds.map((id) => byId.get(id)).filter((c): c is IChangeRequest => !!c).map((c) => toCrDto(c, people.get(String(c.created_by)))),
     system_changes: systemChanges.map((s) => ({ ...s, ...byFields(people.get(s.created_by)) })),
-    tracked_unavailable_reason: (await trackedUnavailableReasonFor(projectId, await listDocVersions(projectId))) === "template_translated" ? "template_translated" : null,
+    tracked_unavailable_reason: (await trackedUnavailableReasonFor(projectId, await listDocVersionsMeta(projectId))) === "template_translated" ? "template_translated" : null,
     red_open: redOpen,
     concise_record_credits: await conciseRecordCredits(projectId, record, crIds),
     submission,

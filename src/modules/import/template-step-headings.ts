@@ -15,7 +15,7 @@
 import type { Spine } from "../spine/spine.types.js"
 import { FIXED_OWNER_STEPS, stepsOf } from "../spine/section-registry.js"
 import { loadStepRegistry } from "../pipeline/step-registry.js"
-import { bindFixedTemplateHeadings, contentSlot, isContentSlot } from "./content-slots.js"
+import { AVAILABILITY_OWNER_STEP, bindFixedTemplateHeadings, contentSlot, holdsAvailabilityNfrs, isContentSlot, isIeee29148Layout } from "./content-slots.js"
 import type { LayoutEntry } from "./template-profile.model.js"
 import { templateWrapperIds } from "./template-wrappers.js"
 import { isPlaceholderText } from "./template-markers.js"
@@ -49,23 +49,92 @@ export const slotOwnerSteps = (slotId: string, spine?: Spine): string[] => {
  */
 export const CUSTOM_SECTION_OWNER_STEP = "S-8.1"
 
+/** Bước giữ một phần nhỏ chỉ có ở mẫu IEEE 29148 + đường ghi thêm của nó (`slotWrites`, hẹp nhất; không bao giờ cả khối `project`). */
+export interface SlotOwner {
+  step: string
+  writes: readonly string[]
+  /** Mục cha đã có bước sở hữu (4.2.4 ⇒ S-6.5, 5.4 ⇒ S-7.4) nhưng ô này vẫn do `step` soạn: `step` là chủ duy nhất của ô. */
+  exclusive?: boolean
+  /** Skill của chính bước đã là skill của ô ⇒ không nạp thêm lần nữa vào prompt. */
+  coveredByStepSkill?: boolean
+}
+
 /**
  * FLF-378 (C2.4): phần nhỏ chỉ có ở mẫu IEEE 29148 (FLF-365) mà không bước pipeline nào ghi — soạn bằng skill của ngân hàng
  * phần ở bước có dữ liệu cần thiết: References / Verification ⇒ S-8.1 (ghi `references[]` / `verifications[]`), Apportioning
  * ⇒ S-9.4 (xếp ưu tiên — được ghi `functions` / `nfrs`, nơi có `release` của yêu cầu).
  */
-export const SLOT_FALLBACK_OWNER: Readonly<Record<string, { step: string; writes: readonly string[] }>> = {
+export const SLOT_FALLBACK_OWNER: Readonly<Record<string, SlotOwner>> = {
   "slot:references": { step: CUSTOM_SECTION_OWNER_STEP, writes: ["references"] },
   "slot:verification": { step: CUSTOM_SECTION_OWNER_STEP, writes: ["verifications"] },
-  "slot:apportioning": { step: "S-9.4", writes: [] }
+  "slot:apportioning": { step: "S-9.4", writes: [] },
+  // Design constraints / Standards compliance: cùng bước với giao tiếp ngoài (nơi chốt công nghệ, chuẩn), ghi `constraints[]`
+  "slot:constraints": { step: "S-6.1", writes: ["constraints", "assumptions"], exclusive: true },
+  "slot:standards": { step: "S-6.1", writes: ["constraints", "assumptions"], exclusive: true },
+  // Security là thuộc tính chất lượng: S-6.5 ghi `nfrs[security]`; S-7.2 (cha 5.2) bị cấm ghi security nên không thể là chủ của ô.
+  // Mẫu chỉ có Common Requirements / heading Security riêng không có mục NFR vẫn được soạn ở S-6.5
+  "slot:security": { step: "S-6.5", writes: [], exclusive: true, coveredByStepSkill: true }
+}
+
+export { isIeee29148Layout }
+
+/** Ô "Yêu cầu chức năng" - chung cho mọi mẫu; chỉ khung 29148 (`isIeee29148Layout`) mới gắn skill 29148 vào ô này. */
+export const FUNCTIONAL_REQUIREMENTS_SLOT = "slot:functional_requirements"
+
+/** Skill 29148 gắn vào ô chức năng của khung 29148: bước nhận nó và đường ghi thêm (`[]` = mọi phần tử của collection). */
+export interface FunctionalSlotWiring {
+  skill: string
+  writes: readonly string[]
+  /** `organizationFixed`: file / mẫu đã có mục con theo feature dưới ô chức năng (cách tổ chức đã được mẫu chốt). */
+  appliesTo: (stepId: string, spine: Spine, organizationFixed: boolean) => boolean
+  /** Dữ liệu chỉ đọc bước cần thấy để chạy skill nhưng registry của bước không đọc (khoá = selector như `reads`). */
+  context?: (spine: Spine) => Record<string, unknown>
+}
+
+const pickFields = <T extends object>(rows: readonly T[], fields: readonly (keyof T)[]): Record<string, unknown>[] =>
+  rows.map((row) => Object.fromEntries(fields.map((f) => [f as string, row[f] ?? null])))
+
+export const FUNCTIONAL_SLOT_WIRING: readonly FunctionalSlotWiring[] = [
+  {
+    // Câu yêu cầu theo từng màn (S-5.4); chức năng không thuộc màn do S-4.4 (bước vòng `@nonscreen` không soạn lần hai)
+    skill: "requirement-statements",
+    writes: ["functions[].statements", "functions[].rationale", "assumptions"],
+    appliesTo: (stepId) => {
+      const [base, key] = stepId.split("@")
+      return base === "S-4.4" || (base === "S-5.4" && !!key && key !== "nonscreen")
+    }
+  },
+  {
+    // Cách tổ chức mục yêu cầu chọn một lần cho cả tài liệu, ở S-4.4 (S-3.6 chạy trước khi có function): chỉ khi dự án chưa chọn
+    // và mẫu chưa có cách tổ chức (file đã có mục con theo feature ⇒ giữ). S-4.4 chỉ đọc function không màn nên thêm danh sách đủ
+    skill: "requirements-organization",
+    writes: ["project.req_organization", "project.org_groups", "assumptions"],
+    appliesTo: (stepId, spine, organizationFixed) => stepId.split("@")[0] === "S-4.4" && !spine.project.req_organization && !organizationFixed,
+    context: (spine) => ({
+      "functions:id,name,screen_id,feature_id": pickFields(spine.functions, ["id", "name", "screen_id", "feature_id"]),
+      "actors:id,name,kind": pickFields(spine.actors, ["id", "name", "kind"]),
+      "use_cases:id,name,actor_ids,function_ids": pickFields(spine.use_cases, ["id", "name", "actor_ids", "function_ids"])
+    })
+  }
+]
+
+/** Dấu của khung mẫu giúp chọn bước sở hữu mục riêng: khung 29148 + heading của mục (chưa có trong Spine lúc nhập file). */
+export interface TemplateFrameHint {
+  ieee29148?: boolean
+  heading?: string
 }
 
 /** Bước soạn một mục của mẫu (`fixed:*`, `feature:*`, `function:*`, `slot:*` hoặc mục riêng `custom:*`). */
-export const templateSectionOwnerSteps = (sectionId: string, spine?: Spine): string[] => {
-  if (sectionId.startsWith("custom:")) return [CUSTOM_SECTION_OWNER_STEP]
+export const templateSectionOwnerSteps = (sectionId: string, spine?: Spine, frame: TemplateFrameHint = {}): string[] => {
+  if (sectionId.startsWith("custom:")) {
+    // Heading Availability riêng của khung 29148 in NFR availability (S-6.3), không phải chữ tự do của bước cuối
+    const heading = frame.heading ?? spine?.custom_sections.find((c) => c.id === sectionId.slice("custom:".length))?.heading
+    return [heading && holdsAvailabilityNfrs(heading, frame.ieee29148 === true) ? AVAILABILITY_OWNER_STEP : CUSTOM_SECTION_OWNER_STEP]
+  }
   if (!isContentSlot(sectionId)) return stepsOf(sectionId, spine)
-  const owners = slotOwnerSteps(sectionId, spine)
   const fallback = SLOT_FALLBACK_OWNER[sectionId]
+  if (fallback?.exclusive) return [fallback.step]
+  const owners = slotOwnerSteps(sectionId, spine)
   return owners.length || !fallback ? owners : [fallback.step]
 }
 
@@ -85,7 +154,9 @@ export const sectionsOfStep = (stepId: string, spine: Spine, layout: readonly La
   for (const entry of [...layout].sort((a, b) => a.order - b.order)) {
     if (isTemplateSection(entry.section_id)) candidates.add(entry.section_id)
   }
-  return [...candidates].filter((id) => templateSectionOwnerSteps(id, spine).some((owner) => owner === stepId || owner === base))
+  const ieee29148 = isIeee29148Layout(layout.map((e) => e.section_id))
+  const headingOf = new Map(layout.filter((e) => e.heading_text.trim()).map((e) => [e.section_id, e.heading_text.trim()] as const))
+  return [...candidates].filter((id) => templateSectionOwnerSteps(id, spine, { ieee29148, heading: headingOf.get(id) }).some((owner) => owner === stepId || owner === base))
 }
 
 const isTemplateSection = (id: string): boolean => id !== "unmapped" && !id.startsWith("group:")
@@ -115,12 +186,13 @@ export const templateSectionsByStep = (layout: readonly LayoutEntry[], spine?: S
   const byStep = new Map<string, string[]>()
   const seen = new Set<string>()
   const wrappers = templateWrapperIds(headings)
+  const ieee29148 = isIeee29148Layout(layout.map((e) => e.section_id))
   for (const entry of bound) {
     // Heading bao của mẫu (chỉ chứa mục con) không phải mục cần soạn
     if (!isTemplateSection(entry.section_id) || wrappers.has(entry.section_id)) continue
     const title = frameTitle(entry.section_id, entry.heading_text.trim(), spine)
     if (title === null) continue
-    for (const step of templateSectionOwnerSteps(entry.section_id, spine)) {
+    for (const step of templateSectionOwnerSteps(entry.section_id, spine, { ieee29148, heading: entry.heading_text.trim() })) {
       const key = `${step}\u0000${title}`
       if (seen.has(key)) continue
       seen.add(key)

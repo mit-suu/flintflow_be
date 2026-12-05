@@ -63,8 +63,8 @@ export interface DocDiffSection {
   level: number
   /** Vị trí `edit` của CR nằm ở mục này — FE cuộn tới mục khi một vị trí không có block / dòng riêng (dòng bảng không gắn phần tử). */
   location_ids: string[]
-  /** `removed` / `added` khi cả mục bị xoá / thêm; còn lại `modified`. */
-  change: "added" | "removed" | "modified"
+  /** `removed` / `added` khi cả mục bị xoá / thêm; `unchanged` = mục CR không đụng (để FE hiện cả tài liệu); còn lại `modified`. */
+  change: "added" | "removed" | "modified" | "unchanged"
   blocks: DocDiffBlock[]
 }
 
@@ -324,7 +324,8 @@ export const diffSection = (
   before: RenderedSection | undefined,
   after: RenderedSection | undefined,
   resolve: (entityPath: string | null | undefined, sectionId: string) => string | undefined,
-  sectionLocationIds: (sectionId: string) => string[] = () => []
+  sectionLocationIds: (sectionId: string) => string[] = () => [],
+  keepUnchanged = false
 ): DocDiffSection | null => {
   const sectionId = (after ?? before)!.id
   const locate = (path: string | null | undefined): string | undefined => resolve(path, sectionId)
@@ -370,7 +371,7 @@ export const diffSection = (
   }
   const headingChanged = !!before && !!after && before.heading !== after.heading
   const touched = countChanges(out) > 0 || headingChanged
-  if (!touched) return null
+  if (!touched && !keepUnchanged) return null
   const shown = (after ?? before)!
   return {
     id: shown.id,
@@ -379,7 +380,7 @@ export const diffSection = (
     ...(headingChanged ? { heading_before: before!.heading } : {}),
     level: shown.level,
     location_ids: sectionLocationIds(sectionId),
-    change: !before ? "added" : !after ? "removed" : "modified",
+    change: !touched ? "unchanged" : !before ? "added" : !after ? "removed" : "modified",
     blocks: out
   }
 }
@@ -411,12 +412,13 @@ export const diffSections = (
   before: readonly RenderedSection[],
   after: readonly RenderedSection[],
   resolve: (entityPath: string | null | undefined, sectionId: string) => string | undefined,
-  sectionLocationIds: (sectionId: string) => string[] = () => []
+  sectionLocationIds: (sectionId: string) => string[] = () => [],
+  keepUnchanged = false
 ): DocDiffSection[] => {
   const beforeById = new Map(before.map((s) => [s.id, s]))
   const afterById = new Map(after.map((s) => [s.id, s]))
   return sectionOrder(before, after).flatMap((id) => {
-    const section = diffSection(beforeById.get(id), afterById.get(id), resolve, sectionLocationIds)
+    const section = diffSection(beforeById.get(id), afterById.get(id), resolve, sectionLocationIds, keepUnchanged)
     return section ? [section] : []
   })
 }
@@ -473,7 +475,9 @@ export const crDocumentDiff = async (
     layoutSections(spine, template),
     layoutSections(spineAfterCr(spine, locations), template),
     locationResolver(locations),
-    (sectionId) => locations.filter((l) => l.conclusion === "edit" && l.section_id === sectionId).map((l) => l.location_id)
+    (sectionId) => locations.filter((l) => l.conclusion === "edit" && l.section_id === sectionId).map((l) => l.location_id),
+    // Cả tài liệu, không chỉ mục có đổi: người dùng đọc chỗ sửa trong ngữ cảnh trang
+    true
   )
   const result: CrDocumentDiff = {
     cr_id: cr.cr_id,

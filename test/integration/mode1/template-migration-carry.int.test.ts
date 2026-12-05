@@ -76,7 +76,7 @@ const migrate = async (token: string, projectId: string, body: object): Promise<
 const openMissingFlags = async (projectId: string) => {
   spineRepository.clearReadCache()
   const spine = (await spineRepository.get(projectId))!
-  return spine.flags.filter((f) => f.rule_id === "template_section_migration_missing" && !f.resolved_at)
+  return spine.flags.filter((f) => f.rule_id === "template_section_empty" && !f.resolved_at)
 }
 
 describe("đổi mẫu liên tiếp — mục thiếu", () => {

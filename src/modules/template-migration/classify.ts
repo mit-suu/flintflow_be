@@ -424,16 +424,19 @@ export const classify = (input: ClassifyInput): MigrationGroups => {
       // Chỉ mục chữ tự do chuyển vào mục có cấu trúc mới gọi AI (resolve-step); mục khung chuyển chỗ in không gọi AI ⇒ không nhãn "dùng
       // AI", không tính credit (test tay 11/11: ước tính 3 credit, thực tế 0)
       const free = isFreeTextSection(o.section_id)
-      const ai_choices = free ? aiMoves : []
+      const size = dataSize(o)
+      // Đích cần AI (mục chữ tự do vào mục có cấu trúc): không bao giờ đoán sẵn. Mục trống không có chữ để AI chuyển ⇒ không đưa lựa chọn AI
+      // (khỏi tốn credit vô ích), nhưng đích đó vẫn không được đoán sẵn
+      const aiTargets = free ? aiMoves : []
+      const ai_choices = size > 0 ? aiTargets : []
       // "Không in ra" an toàn cho cả mục chữ tự do (dữ liệu giữ trong Spine). Đổi mẫu không xoá dữ liệu (BF §3.7, FLF-466): không có lựa chọn "xoá" ở nhóm Thừa
       const choices = ["keep_custom", DROP_FROM_PRINT, ...moveChoices]
       const ranked = rankTargets(sourceOf(o), placeTargets(o.key))
       const confidence = confidenceOf(ranked)
       const top = ranked[0] ? newByKey.get(ranked[0].new_key) : undefined
-      const size = dataSize(o)
       // Không bao giờ đoán sẵn một lựa chọn cần AI; mục có dữ liệu không bao giờ bị chọn sẵn "Không in ra" với độ tin cao
       const suggestion: Suggestion =
-        confidence && top && !ai_choices.includes(`move_to:${top.key}`)
+        confidence && top && !aiTargets.includes(`move_to:${top.key}`)
           ? { suggested: `move_to:${top.key}`, suggested_reason: reasonFor(o, top), confidence }
           : size > 0
             ? // Mục hợp nhất cần AI ⇒ không chọn sẵn, nhưng câu giải thích nói đúng lý do (không phải "không mục nào hợp")

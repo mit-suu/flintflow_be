@@ -115,6 +115,7 @@ vi.mock("../spine/spine.repository.js", async (importOriginal) => {
     get: spineMocks.spineRepository.get,
     // FLF-480 (B13): gói duyệt dựng lại các vòng "Yêu cầu sửa" từ change log
     listChanges: async () => [],
+    listChangesAt: async () => [],
     repository: spineMocks.spineRepository,
     spineRepository: spineMocks.spineRepository
   }
@@ -213,11 +214,10 @@ vi.mock("../comment/comment.anchor.js", () => ({
   resolveAnchor: commentMocks.resolveAnchor
 }))
 
-vi.mock("../doc-version/doc-version.service.js", () => ({
-  listDocVersions: vi.fn().mockResolvedValue([
-    { version: "0.1", kind: "cr_revision", cr_ids: ["CR-01", "CR-02"], createdAt: new Date() }
-  ])
-}))
+vi.mock("../doc-version/doc-version.service.js", () => {
+  const versions = [{ version: "0.1", kind: "cr_revision", cr_ids: ["CR-01", "CR-02"], createdAt: new Date() }]
+  return { listDocVersions: vi.fn().mockResolvedValue(versions), listDocVersionsMeta: vi.fn().mockResolvedValue(versions) }
+})
 
 vi.mock("../doc-version/doc-version.model.js", () => ({
   DocVersion: {

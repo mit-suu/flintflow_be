@@ -205,6 +205,21 @@ export const TABLE_ENTITIES: readonly TableEntityDef[] = [
       { field: "evidence", headers: ["evidence", "bằng chứng"] }
     ],
     required: ["requirement_id", "method"]
+  },
+  // 29148: bảng ràng buộc (thiết kế / chuẩn / pháp lý); cột Kind cho phép bảng chung đặt vào hai phần nhỏ
+  {
+    entity: "constraints",
+    sections: ["slot:constraints", "slot:standards"],
+    columns: [
+      { field: "id", headers: ["id", "constraint id", "mã", "mã ràng buộc"] },
+      { field: "kind", headers: ["kind", "type", "category", "loại", "nhóm"] },
+      {
+        field: "statement",
+        headers: ["constraint", "statement", "description", "requirement", "standard", "tiêu chuẩn", "ràng buộc", "mô tả", "nội dung", "quy định"]
+      },
+      { field: "source_ref", headers: ["source", "reference", "clause", "nguồn", "điều khoản", "tham chiếu"] }
+    ],
+    required: ["statement"]
   }
 ]
 

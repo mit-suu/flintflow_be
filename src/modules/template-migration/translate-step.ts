@@ -90,16 +90,66 @@ const slotOf = (spine: Spine, ref: UnitRef): { owner: Row; field: string } | nul
   }
   if (ref.group === "diagrams") return null
   const element = byId(spine[ref.group], ref.id)
-  const owner = element && ref.validation_id !== undefined ? byId(element.validations, ref.validation_id) : element
+  const owner = !element ? undefined : ref.validation_id !== undefined ? byId(element.validations, ref.validation_id) : ref.statement_id !== undefined ? byId(element.statements, ref.statement_id) : element
   return owner ? { owner, field: ref.field } : null
 }
 
 /** Name-first: tên dịch trước để thuật ngữ dùng thống nhất ở thân. Giữ thứ tự gốc trong mỗi nhóm. */
 const nameFirst = (units: readonly TranslationUnit[]): TranslationUnit[] => [...units.filter(isNameUnit), ...units.filter((u) => !isNameUnit(u))]
 
+/**
+ * FLF-526: field mà schema Spine chỉ nhận tiếng Anh — `entities[].relation_verbs` là động từ tiếng Anh viết thường (`contains`), như lúc
+ * import. Dịch đè vào Spine ⇒ op engine từ chối cả lô (409 SPINE_REJECTED). Không dịch, không tính là đơn vị dịch hỏng: chữ in trên
+ * sơ đồ theo ngôn ngữ tài liệu đi qua lớp bản dịch ngoài Spine (N1).
+ */
+const ENGLISH_ONLY_FIELDS: Readonly<Partial<Record<TranslationUnit["ref"]["group"], readonly string[]>>> = { entities: ["relation_verbs"] }
+
+export const isEnglishOnlyUnit = (unit: TranslationUnit): boolean => ENGLISH_ONLY_FIELDS[unit.ref.group]?.includes(unit.ref.field) ?? false
+
+/** Đường dẫn theo khoá của op (`functions[id=F01].validations[id=V1].message`) ⇒ đường dẫn chỉ số mà kiểm schema báo (`functions.3.validations.0.message`). */
+const indexPathOf = (spine: Spine, keyPath: string): string | null => {
+  const out: string[] = []
+  let node: unknown = spine
+  for (const segment of keyPath.split(".")) {
+    const keyed = /^(\w+)\[id=([^\]]+)\]$/.exec(segment)
+    if (!keyed) {
+      out.push(segment)
+      node = isRow(node) ? node[segment] : undefined
+      continue
+    }
+    const list = isRow(node) ? node[keyed[1]] : undefined
+    const index = Array.isArray(list) ? list.findIndex((r) => isRow(r) && r.id === keyed[2]) : -1
+    if (index < 0) return null
+    out.push(keyed[1], String(index))
+    node = (list as unknown[])[index]
+  }
+  return out.join(".")
+}
+
+/**
+ * FLF-526: lô dịch bị kiểm schema từ chối ⇒ tìm op dịch gây ra từng vi phạm (vd chữ dịch có `,` `[` `]` ở `event` / `message`). Mọi vi
+ * phạm đều là `schema_invalid` nằm dưới một op dịch ⇒ trả đường dẫn các op đó để bỏ (giữ chữ gốc); còn vi phạm khác ⇒ `null` (lỗi
+ * không phải do bản dịch, người gọi báo như cũ).
+ */
+export const rejectedTranslationPaths = (spine: Spine, ops: readonly Op[], violations: readonly { rule: string; path?: string | null }[]): Set<string> | null => {
+  if (!violations.length) return null
+  const prefixes = ops.flatMap((op) => {
+    const at = indexPathOf(spine, op.path)
+    return at ? [{ at, path: op.path }] : []
+  })
+  const hit = new Set<string>()
+  for (const v of violations) {
+    if (v.rule !== "schema_invalid" || !v.path) return null
+    const owner = prefixes.find((p) => v.path === p.at || v.path!.startsWith(`${p.at}.`))
+    if (!owner) return null
+    hit.add(owner.path)
+  }
+  return hit
+}
+
 export const translateForMigration = async (input: TranslateStepInput): Promise<TranslateStepResult> => {
   const executor = input.executor ?? defaultTranslateDocumentExecutor
-  const all = translationUnits(input.spine).filter((u) => !input.filter || input.filter(u))
+  const all = translationUnits(input.spine).filter((u) => !isEnglishOnlyUnit(u) && (!input.filter || input.filter(u)))
   const units = all.filter((u) => u.ref.group !== "diagrams")
   const skipped = all.length - units.length
 
