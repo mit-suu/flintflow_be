@@ -91,4 +91,27 @@ describe("slot:* ở mapping review import", () => {
       expect(e.auto_confirmed).toBeFalsy()
     }
   })
+
+  it("cặp trùng có sẵn trong mapping (dữ liệu cũ) không chặn lần sửa heading khác; lần sửa tạo cặp mới vẫn bị chặn", async () => {
+    const seeded = await seedFixture("minimal", { balance: 1000 })
+    const projectId = await createMode1Project(seeded)
+    const buffer = await makeSrsDocx({ extraBody: styled("u1", "6 Target Platforms") + p("The app runs on Android 10+ and iOS 15+.") })
+    const doc = await uploadImport(projectId, seeded.userId, fileOf(buffer))
+    await ImportedDocument.updateOne({ _id: doc._id }, { $set: { status: "mapping_review" } })
+    const profile = (await TemplateProfile.findOne({ projectId }))!
+    expect(profile.heading_map.some((h) => h.section_id === "fixed:1")).toBe(true)
+    const env = profile.heading_map.find((h) => h.heading_text.includes("Target Platforms"))!
+    // Dữ liệu cũ: một heading khác đã lỡ nhận phần nhỏ của chính fixed:1
+    const legacy = profile.heading_map.find((h) => h.block_id !== env.block_id && h.section_id !== "fixed:1" && !h.section_id.startsWith("group:"))!
+    legacy.section_id = "slot:goals"
+    profile.markModified("heading_map")
+    await profile.save()
+
+    await patchMapping(projectId, { import_id: String(doc._id), headings: [{ block_id: env.block_id, section_id: "unmapped" }], tables: [], confirm_all: false })
+    expect((await TemplateProfile.findOne({ projectId }))!.heading_map.find((h) => h.block_id === env.block_id)).toMatchObject({ section_id: "unmapped", confirmed: true })
+
+    await expect(
+      patchMapping(projectId, { import_id: String(doc._id), headings: [{ block_id: env.block_id, section_id: "slot:vision" }], tables: [], confirm_all: false })
+    ).rejects.toMatchObject({ code: "IMPORT_INVALID_STATE", meta: { overlaps: [{ section_id: "fixed:1", slot_id: "slot:vision" }] } })
+  })
 })
