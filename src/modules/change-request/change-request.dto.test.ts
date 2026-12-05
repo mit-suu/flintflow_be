@@ -114,6 +114,7 @@ describe("change-request DTO - response", () => {
         missing_info: [],
         withdraw_suggested: false,
         amendments: [{ text: "Thêm cả app mobile", at: AT }],
+    side_messages: [{ question: "Có cần vẽ lại hình không?", reply: "Không cần.", at: AT }],
         created_at: AT,
         updated_at: AT
       },

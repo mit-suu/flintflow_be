@@ -29,6 +29,9 @@ describe("POST /change-requests/:crId/messages", () => {
     const doc = (await ChangeRequest.findOne({ projectId, cr_id: crId }).lean())!
     expect(doc.amendments).toEqual([])
     expect(doc.status).toBe("ready_to_submit")
+    // FLF-529: cặp hỏi-đáp lưu theo CR và trả về trong chi tiết CR ⇒ tải lại trang vẫn thấy
+    expect(doc.side_messages.map((m) => ({ question: m.question, reply: m.reply }))).toEqual([{ question: QUESTION, reply: REPLY }])
+    expect(res.body.data.change_request.side_messages).toMatchObject([{ question: QUESTION, reply: REPLY }])
     const prompt = prompts.filter((p) => p.includes(QUESTION)).at(-1)!
     expect(prompt).toContain(`Open change request ${crId}`)
   })

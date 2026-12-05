@@ -113,6 +113,7 @@ const toCrDto = (cr: IChangeRequest): ChangeRequestDetail["change_request"] => (
   missing_info: [...(cr.missing_info ?? [])],
   withdraw_suggested: cr.withdraw_suggested ?? false,
   amendments: (cr.amendments ?? []).map((a) => ({ text: a.text, at: toIso(a.at)! })),
+  side_messages: (cr.side_messages ?? []).map((m) => ({ question: m.question, reply: m.reply, at: toIso(m.at)! })),
   created_at: toIso(cr.createdAt)!,
   updated_at: toIso(cr.updatedAt)!
 })

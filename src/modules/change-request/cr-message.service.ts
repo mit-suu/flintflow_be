@@ -114,5 +114,10 @@ export const handleCrMessage = async (
     return { kind: "amended" }
   }
   // CR không gộp được (đang duyệt…) ⇒ vẫn trả lời, câu hỏi in thành danh sách để không mất
-  return { kind: "answer", reply: asks.length ? [reply.trim(), "", ...asks.map((q, i) => `${i + 1}. ${q.question}`)].join("\n") : reply }
+  const answer = asks.length ? [reply.trim(), "", ...asks.map((q, i) => `${i + 1}. ${q.question}`)].join("\n") : reply
+  // FLF-529: lưu cặp hỏi-đáp vào CR - tải lại trang / mở lại CR vẫn thấy, không chỉ nằm trong bộ nhớ trình duyệt
+  cr.side_messages = [...(cr.side_messages ?? []), { question: text.trim().slice(0, 5000), reply: answer.slice(0, 20000), at: new Date() }]
+  cr.markModified("side_messages")
+  await cr.save()
+  return { kind: "answer", reply: answer }
 }
