@@ -18,6 +18,7 @@ import {
 import { getSkill, getPromptTemplate, REFERENCE_HEADING } from "./prompt-registry.service.js"
 import { OUTPUT_SCHEMA_BY_ACTION_TYPE } from "./response-parser.js"
 import { UI_TERM_BLACKLIST, USE_CASE_VERB_BLACKLIST } from "../../modules/spine/deterministic-check.js"
+import { reviewLensesOf } from "../../modules/pipeline/s9/ai-review.js"
 
 beforeEach(() => {
   invalidatePromptAssetCache()
@@ -76,7 +77,7 @@ describe("prompt phẳng trên đĩa (assets/prompts)", () => {
 describe("skill trên đĩa (assets/skills)", () => {
   // Phases §8.2 đếm 29 (12 content); task-03 thêm content/product-brief cho B-0…B-2 (T20)
   // ⇒ 30. Ghi ở docs/spec-gaps.md.
-  it("đủ 50 skill: 22 action · 18 content · 8 renderer · 2 output", () => {
+  it("đủ 50 skill: 22 action · 21 content · 8 renderer · 2 output", () => {
     const byKind = (k: string) => listSkillAssets().filter((s) => s.kind === k).length
 
     // +2 so với 30 ban đầu: content/prioritization (S-9.4, T19) thay UC34/UC35 cũ,
@@ -97,9 +98,9 @@ describe("skill trên đĩa (assets/skills)", () => {
     // +1 renderer FLF-390: renderer/deployment (deployment diagram của hệ thống, §4.1).
     // +1 action FLF-492: cr-record-summary (viết gọn mô tả dòng CR trong Record of Changes khi phát hành).
     // +1 action FLF-453: import-review-existing (vòng rà soát phần có sẵn chế độ 3/4, business-flow §3.1.2).
-    expect(listSkillAssets()).toHaveLength(54)
+    expect(listSkillAssets()).toHaveLength(57)
     expect(byKind("action")).toBe(24)
-    expect(byKind("content")).toBe(18)
+    expect(byKind("content")).toBe(21)
     expect(byKind("renderer")).toBe(10)
     expect(byKind("output")).toBe(2)
   })
@@ -142,6 +143,10 @@ describe("skill trên đĩa (assets/skills)", () => {
     "content/references-list",
     "content/requirement-apportioning",
     "content/verification-matrix",
+    // Skill 29148 nối vào ô của mẫu qua bước sở hữu sẵn có (nội dung hoàn thiện ở các phase skill)
+    "content/requirement-statements",
+    "content/constraints-and-compliance",
+    "content/requirements-organization",
     "output/srs-completeness-score",
     "renderer/activity",
     "renderer/class",
@@ -222,9 +227,9 @@ describe("FLF-449 N3: skill hành động nạp reference khai ở prompt_refere
     expect((await getPromptTemplate(ActionType.CONSISTENCY_PASS)).template).toBe(template)
   })
 
-  it("FLF-449 việc 5, 6 + FLF-509: review-section 1.3.0 gọn ≤ 150 dòng, có luật quote và các lens mới ở reference", async () => {
+  it("FLF-449 việc 5, 6 + FLF-509: review-section 1.4.0 gọn ≤ 150 dòng, có luật quote và các lens mới ở reference", async () => {
     const skill = getSkill("review-section", { references: ["lenses"] })
-    expect(skill.version).toBe("1.3.0")
+    expect(skill.version).toBe("1.4.0")
     expect(skill.template.split("\n").length).toBeLessThanOrEqual(150)
     const { template } = await getPromptTemplate(ActionType.REVIEW)
     expect(template).toContain("verbatim")
@@ -236,7 +241,13 @@ describe("FLF-449 N3: skill hành động nạp reference khai ở prompt_refere
     expect(template).toContain("{{assumptions}}")
     expect(template).toContain("{{documents}}")
     expect(template).toContain("{{domain_checklist}}")
-    for (const lens of ["requirement_conflict", "decision_conflict", "assumption_conflict", "source_conflict", "cross_section_gap", "feature_no_goal", "domain_gap"]) {
+    // 3 lăng kính câu chữ 29148 vào bảng lens của S-9.2 và vào danh sách lens code gửi cho model
+    for (const lens of ["design_in_requirement", "negative_statement", "passive_voice"]) expect(template, lens).toContain(lens)
+    expect(reviewLensesOf("quality")).toEqual(expect.arrayContaining(["design_in_requirement", "negative_statement", "passive_voice", "ambiguity"]))
+    expect(reviewLensesOf("consistency")).not.toContain("passive_voice")
+    const importReview = (await getPromptTemplate(ActionType.IMPORT_REVIEW_EXISTING)).template
+    for (const lens of ["design_in_requirement", "negative_statement", "passive_voice"]) expect(importReview, lens).toContain("| `" + lens + "`")
+    for (const lens of ["requirement_conflict", "decision_conflict", "assumption_conflict", "source_conflict", "cross_section_gap", "feature_no_goal", "domain_gap", "design_in_requirement", "negative_statement", "passive_voice"]) {
       expect(skill.references.lenses, lens).toContain(`## \`${lens}\``)
     }
   })

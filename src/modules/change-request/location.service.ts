@@ -23,6 +23,25 @@ const proceedWithWarning = async (cr: IChangeRequest, loc: IChangeLocation, user
 }
 
 /**
+ * "Đưa lại" đề xuất đã bỏ: chép bản AI soạn (kể cả chữ cũ lúc soạn, để bước kiểm vẫn phát hiện tài liệu đã đổi) về `proposal`,
+ * chờ người dùng quyết lại như mọi đề xuất. Không gọi AI.
+ */
+const restoreDropped = async (cr: IChangeRequest, loc: IChangeLocation): Promise<void> => {
+  const dropped = loc.dropped_proposal
+  if (!dropped) throw new ApiError(409, "Chỗ này không có đề xuất đã bỏ để đưa lại - gõ hướng sửa để AI soạn", "CR_NOTHING_TO_RESTORE", { location_ids: [loc.location_id] })
+  loc.conclusion = dropped.conclusion
+  loc.reason = dropped.reason
+  loc.proposal = dropped.proposal
+  loc.dropped_proposal = null
+  loc.manual = false
+  loc.verify = null
+  loc.conflict = null
+  loc.markModified("dropped_proposal")
+  await loc.save()
+  if (cr.status === "ready_to_submit") await transitionCr(cr, "verifying")
+}
+
+/**
  * C-5 "giữ theo ý mình": sau khi AI làm lại vẫn trượt **luật**, BA chấp nhận vi phạm. Chỉ chỗ `manual_fix` mà mọi lỗi là lỗi
  * luật (ghi vẫn được, chỉ sinh cờ đỏ trên tài liệu); lỗi "chữ cũ không còn khớp" và lỗi cấu trúc không giữ được.
  */
@@ -51,11 +70,14 @@ import { isKeepable } from "./verify.service.js"
 import { snapshotOf } from "./spine-location.js"
 
 export const patchLocation = async (cr: IChangeRequest, locationId: string, body: PatchLocationRequest, userId: string): Promise<void> => {
-  assertCrStatus(cr, ["impact_review", "proposing", "manual_fix", "ready_to_submit"], "verifying")
+  // `verifying` cũng là trạng thái chờ người dùng: "Sửa lại" sau khi đã đạt đưa CR về đây với đề xuất mới chưa ai quyết ⇒ phải
+  // đồng ý / bỏ được, không thì kẹt (nút bấm được mà BE báo "đang kiểm tra"). Lượt kiểm đang chạy thì FE khoá nút.
+  assertCrStatus(cr, ["impact_review", "proposing", "verifying", "manual_fix", "ready_to_submit"], "verifying")
   const loc = await ChangeLocation.findOne({ projectId: cr.projectId, cr_id: cr.cr_id, location_id: locationId })
   if (!loc) throw new Mode1Error("CR_LOCATION_NOT_FOUND", "Không tìm thấy vị trí cần sửa này")
   if (body.action === "proceed") return proceedWithWarning(cr, loc, userId)
   if (body.action === "keep") return keepViolations(cr, loc)
+  if (body.action === "restore") return restoreDropped(cr, loc)
   const conclusion = body.conclusion ?? loc.conclusion
   if (!conclusion) throw new Mode1Error("CR_LOCATION_UNCONCLUDED", "Cần chọn kết luận cho vị trí", { location_ids: [locationId] })
   // Nguyên tắc 6: "Chấp nhận" chỉ nhận đúng nội dung AI đã soạn — chưa có thì gõ hướng sửa ("Sửa lại"), không gõ thay AI
@@ -71,6 +93,27 @@ export const patchLocation = async (cr: IChangeRequest, locationId: string, body
   const spine = stripRecord(record)
   const ops: unknown[] = conclusion === "edit" ? (loc.proposal?.spine_ops ?? []) : []
 
+  // Bỏ một đề xuất AI đã soạn ⇒ giữ bản đó để "Đưa lại" một bấm; quyết khác (đồng ý…) thì không còn gì để đưa lại
+  const hadDraft = (loc.conclusion === "edit" && !!loc.proposal?.spine_ops?.length) || (loc.conclusion === "comment" && !!loc.proposal?.comment_text)
+  if (conclusion === "not_related" && hadDraft && loc.proposal) {
+    const p = loc.proposal
+    loc.dropped_proposal = {
+      conclusion: loc.conclusion!,
+      reason: loc.reason ?? null,
+      proposal: {
+        old_text: p.old_text,
+        base_hash: p.base_hash ?? null,
+        new_text: p.new_text,
+        comment_text: p.comment_text,
+        spine_ops: [...p.spine_ops],
+        assumptions: [...(p.assumptions ?? [])],
+        explanation: p.explanation ?? null,
+        proposed_at: p.proposed_at ?? null
+      }
+    }
+  } else if (conclusion !== "not_related") loc.dropped_proposal = null
+  loc.markModified("dropped_proposal")
+
   loc.conclusion = conclusion
   if (body.reason !== undefined) loc.reason = body.reason
   loc.proposal = {
@@ -79,7 +122,9 @@ export const patchLocation = async (cr: IChangeRequest, locationId: string, body
     new_text: conclusion === "edit" ? previewAfter(spine, loc.path, ops) : null,
     comment_text: conclusion === "comment" ? (loc.proposal?.comment_text ?? null) : null,
     spine_ops: ops,
-    assumptions: conclusion === "not_related" ? [] : [...(loc.proposal?.assumptions ?? [])]
+    assumptions: conclusion === "not_related" ? [] : [...(loc.proposal?.assumptions ?? [])],
+    // Người dùng tự quyết ⇒ câu AI giải thích đề xuất cũ không còn đúng
+    explanation: null
   }
   // `manual` = người dùng đã tự quyết chỗ này (giữ nguyên / bỏ) — AI không đè quyết định đó
   loc.manual = true

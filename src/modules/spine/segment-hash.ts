@@ -12,7 +12,8 @@
  */
 
 import { createHash } from "node:crypto"
-import type { CustomBlock, OriginalDiagramKind, Spine } from "./spine.types.js"
+import type { CustomBlock, NfrCategory, OriginalDiagramKind, Spine } from "./spine.types.js"
+import { NFR_SECTION_BY_CATEGORY } from "./section-registry.js"
 
 /** Field `project` mà mục 1 (Product Overview) in ra — khoá phần tử `project:<field>`. */
 export const PROJECT_SEGMENT_FIELDS = ["vision", "goals", "release_scope"] as const
@@ -44,7 +45,8 @@ export const SECTION_ITEM_ARRAYS: Readonly<Record<string, readonly string[]>> = 
   "fixed:5.5": ["glossary"]
 }
 
-const NFR_CATEGORY: Readonly<Record<string, string>> = {
+/** Nhóm gốc của mục NFR: đoạn dựng lại cho mục đó mang nhóm này (mọi nhóm cùng mục in vào đúng mục, xem `NFR_SECTION_BY_CATEGORY`). */
+const NFR_CATEGORY: Readonly<Record<string, NfrCategory>> = {
   "fixed:4.1": "interface",
   "fixed:4.2.1": "usability",
   "fixed:4.2.2": "reliability",
@@ -68,7 +70,7 @@ export const printsIn = (sectionId: string, array: string, el: Element): boolean
     if (array === "actors") return el.kind !== "human"
   }
   if (sectionId === "fixed:5.1" && array === "business_rules") return el.tier === "detail"
-  if (array === "nfrs") return el.category === NFR_CATEGORY[sectionId]
+  if (array === "nfrs") return typeof el.category === "string" && NFR_SECTION_BY_CATEGORY[el.category as NfrCategory] === sectionId
   return true
 }
 

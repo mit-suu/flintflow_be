@@ -110,3 +110,135 @@ describe("resolveAiChoices", () => {
     expect(saved).toHaveLength(1)
   })
 })
+
+describe("resolveAiChoices — AI xếp cột theo nội dung, AI chia mục bị tách", () => {
+  const tableDoc = (decisions: { id: string; choice: string }[], resolved: ITemplateMigration["resolved_items"] = []): ITemplateMigration =>
+    ({
+      ...doc(decisions, resolved),
+      groups: {
+        ...groups,
+        conflict: [
+          {
+            id: "c:record_of_changes:fixed:I",
+            kind: "record_of_changes",
+            old_key: "fixed:I",
+            new_key: "n4",
+            candidate_keys: [],
+            old_columns: [["Ver.", "Date", "Description"]],
+            new_columns: [["Version", "Date", "Author", "Change details"]],
+            choices: ["map_by_header", "keep_old_table", "ai_resolve"],
+            ai_choices: ["ai_resolve"],
+            decision_required: true
+          }
+        ]
+      }
+    }) as unknown as ITemplateMigration
+  const region = async () => ({ blocks: [], tables: [[["Ver.", "Date", "Description"], ["1.0", "2026-01-01", "Initial"], ["1.1", "2026-02-01", "Second"]]] })
+  const decision = { id: "c:record_of_changes:fixed:I", choice: "ai_resolve" }
+
+  it("cột đổi tên: AI nhận tên cột + dòng mẫu, trả column_map ⇒ map_by_header kèm map; cột mới AI bỏ sót ⇒ để trống", async () => {
+    const executor = vi.fn<ResolveExecutor>(async () =>
+      ok({ ops: [], choice: null, notes: null, column_map: [{ new_column: "Version", old_column: "Ver." }, { new_column: "date", old_column: "Date" }, { new_column: "Change details", old_column: "Description" }] })
+    )
+    const r = await resolveAiChoices({ ...base, doc: tableDoc([decision]), executor, sourceRegion: region })
+    const vars = executor.mock.calls[0][0].promptVariables!
+    expect(vars).toMatchObject({ kind: "table_map" })
+    expect(vars.text).toContain("1.0 | 2026-01-01 | Initial")
+    expect(r.decisions).toEqual([{ id: decision.id, choice: "map_by_header" }])
+    expect(r.details.get(decision.id)?.column_map).toEqual([
+      { new_column: "Version", old_column: "Ver." },
+      { new_column: "Date", old_column: "Date" },
+      { new_column: "Change details", old_column: "Description" },
+      { new_column: "Author", old_column: null }
+    ])
+  })
+
+  it("AI trả tên cột không có / dùng một cột cũ hai lần ⇒ bỏ cả kết quả, ghép theo tên + cảnh báo; chạy lại không gọi AI lần hai", async () => {
+    const wrong = [[{ new_column: "Version", old_column: "Revision" }], [{ new_column: "Version", old_column: "Ver." }, { new_column: "Author", old_column: "Ver." }]]
+    for (const column_map of wrong) {
+      const r = await resolveAiChoices({ ...base, doc: tableDoc([decision]), executor: async () => ok({ ops: [], choice: null, notes: null, column_map }), sourceRegion: region })
+      expect(r.decisions).toEqual([{ id: decision.id, choice: "map_by_header" }])
+      expect(r.details.size).toBe(0)
+      expect(r.warnings.join("\n")).toContain("không xếp được cột")
+    }
+    const first = await resolveAiChoices({
+      ...base,
+      doc: tableDoc([decision]),
+      executor: async () => ok({ ops: [], choice: null, notes: null, column_map: [{ new_column: "Version", old_column: "Ver." }] }),
+      sourceRegion: region
+    })
+    const executor = vi.fn<ResolveExecutor>()
+    const again = await resolveAiChoices({ ...base, doc: tableDoc([decision], first.items), executor, sourceRegion: region })
+    expect(executor).not.toHaveBeenCalled()
+    expect(again.details.get(decision.id)?.column_map?.[0]).toEqual({ new_column: "Version", old_column: "Ver." })
+  })
+
+  const splitDoc = (sectionId: string, decisions: { id: string; choice: string }[]): ITemplateMigration =>
+    ({
+      ...doc(decisions),
+      from: { headings: [{ key: "o1", heading_text: "4 Non-functional", level: 1, section_id: sectionId }] },
+      to: { headings: [{ key: "n12", heading_text: "4.1 Performance", section_id: "fixed:4.1" }, { key: "n13", heading_text: "4.2 Security", section_id: "unmapped" }] },
+      groups: {
+        ...groups,
+        extra: [],
+        conflict: [
+          {
+            id: "c:split_section:o1",
+            kind: "split_section",
+            old_key: "o1",
+            new_key: "n12",
+            candidate_keys: ["n12", "n13"],
+            old_columns: [],
+            new_columns: [],
+            choices: ["to:n12", "to:n13", "distribute", "ai_resolve"],
+            ai_choices: ["ai_resolve"],
+            decision_required: true
+          }
+        ]
+      }
+    }) as unknown as ITemplateMigration
+  const splitDecision = { id: "c:split_section:o1", choice: "ai_resolve" }
+
+  it("mục bị tách có phần tử Spine: AI chia từng phần tử ⇒ distribute + item_targets; phần tử AI bỏ sót ⇒ heading đầu", async () => {
+    const s = spine()
+    const executor = vi.fn<ResolveExecutor>(async () => ok({ ops: [], choice: null, notes: null, item_targets: [{ id: "NFR-01", new_key: "n12" }, { id: "NFR-02", new_key: "n13" }] }))
+    s.nfrs.push(...(["NFR-01", "NFR-02", "NFR-03"].map((id) => ({ id, category: "performance", statement: `Statement ${id}` })) as never[]))
+    const r = await resolveAiChoices({ ...base, spine: s, doc: splitDoc("fixed:4.2.3", [splitDecision]), executor })
+    expect(executor.mock.calls[0][0].promptVariables).toMatchObject({ kind: "split_map" })
+    expect(executor.mock.calls[0][0].promptVariables!.text).toContain("- id: NFR-03 |")
+    expect(r.decisions).toEqual([{ id: splitDecision.id, choice: "distribute" }])
+    expect(r.details.get(splitDecision.id)?.item_targets).toEqual([
+      { id: "NFR-01", new_key: "n12" },
+      { id: "NFR-02", new_key: "n13" },
+      { id: "NFR-03", new_key: "n12" }
+    ])
+  })
+
+  it("mục chữ tự do: AI chia khối ⇒ block_targets cho mọi khối (khối không gửi đi theo khối trước); khóa lạ ⇒ đặt cả mục một chỗ", async () => {
+    const blocks = ["Performance", "Pages load fast.", "", "Security", "Passwords are hashed."]
+    const sourceRegion = async () => ({ blocks, tables: [] })
+    const executor = vi.fn<ResolveExecutor>(async () => ok({ ops: [], choice: null, notes: null, block_targets: [{ index: 0, new_key: "n12" }, { index: 3, new_key: "n13" }] }))
+    const r = await resolveAiChoices({ ...base, doc: splitDoc("custom:NF", [splitDecision]), executor, sourceRegion })
+    expect(executor.mock.calls[0][0].promptVariables!.text).toContain("- index: 3 | Security")
+    expect(executor.mock.calls[0][0].promptVariables!.text).not.toContain("- index: 2")
+    expect(r.decisions).toEqual([{ id: splitDecision.id, choice: "distribute" }])
+    expect(r.details.get(splitDecision.id)?.block_targets?.map((b) => b.new_key)).toEqual(["n12", "n12", "n12", "n13", "n13"])
+
+    const bad = await resolveAiChoices({
+      ...base,
+      doc: splitDoc("custom:NF", [splitDecision]),
+      executor: async () => ok({ ops: [], choice: null, notes: null, block_targets: [{ index: 0, new_key: "n99" }] }),
+      sourceRegion
+    })
+    expect(bad.decisions).toEqual([{ id: splitDecision.id, choice: "to:n12" }])
+    expect(bad.warnings.join("\n")).toContain("không chia được")
+  })
+
+  it("mục chữ tự do không có file nền ⇒ không gọi AI (không tốn credit), đặt cả mục một chỗ + cảnh báo", async () => {
+    const executor = vi.fn<ResolveExecutor>()
+    const r = await resolveAiChoices({ ...base, doc: splitDoc("custom:NF", [splitDecision]), executor })
+    expect(executor).not.toHaveBeenCalled()
+    expect(r.decisions).toEqual([{ id: splitDecision.id, choice: "to:n12" }])
+    expect(r.warnings.join("\n")).toContain("Không có nội dung để chia")
+  })
+})

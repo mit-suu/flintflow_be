@@ -25,6 +25,7 @@ import { wrapperKeys, type NewHeading, type OldHeading, type PairingResult } fro
 import { numberingOfHeadings, renumberEntries, type HeadingNumbering } from "./numbering.js"
 import { isPartialSlotOf, overlapsOf } from "../import/content-slots.js"
 import { targetsOf } from "../import/extract-targets.js"
+import type { AiDetail, ColumnMapEntry, SourceRegion } from "./resolve-step.js"
 import { foldText, splitHeadingNumber } from "../import/text-similarity.js"
 
 // ─── kiểu công khai ──────────────────────────────────────────────
@@ -85,6 +86,11 @@ export interface BuildBaseFileInput {
   numbering?: HeadingNumbering
   /** Layout đã lập ở bước áp dụng (cùng id mục riêng với Spine) — thiếu ⇒ lập lại từ kế hoạch. */
   plannedLayout?: PlannedLayout
+  /**
+   * Chi tiết AI theo `id` quyết định (bước AI lúc áp dụng): `column_map` thay cách ghép cột theo tên, `item_targets` thay cách chia phần tử
+   * tự động, `block_targets` chia khối chữ của mục bị tách. Thiếu ⇒ cách ghép tự động như cũ.
+   */
+  aiDetails?: ReadonlyMap<string, AiDetail>
 }
 
 export type SectionMode = "transplant" | "table_mapped" | "spine" | "guidance" | "restored" | "custom" | "moved" | "removed"
@@ -217,20 +223,37 @@ const setCellText = (tc: Element, text: string): void => {
   }
 }
 
-/** Ghi bảng cũ vào bảng mẫu đích: cột ghép theo định danh tiêu đề, cột mới của mẫu để trống, giữ hàng tiêu đề + định dạng hàng của mẫu. */
-const fillTable = (target: Element, source: Element, sectionId: string): void => {
+/**
+ * Ghi bảng cũ vào bảng mẫu đích: cột ghép theo định danh tiêu đề (hoặc theo `columnMap` AI xếp), cột mới của mẫu không có nguồn để trống,
+ * giữ hàng tiêu đề + định dạng hàng của mẫu.
+ */
+const fillTable = (target: Element, source: Element, sectionId: string, columnMap?: readonly ColumnMapEntry[]): void => {
   const srcRows = wKids(source, "tr")
   if (!srcRows.length) return
-  fillRows(target, rowTexts(srcRows[0]).map((h) => columnIdentity(h, null, sectionId)), srcRows.slice(1).map(rowTexts), sectionId)
+  const srcHeaders = rowTexts(srcRows[0])
+  fillRows(target, srcHeaders.map((h) => columnIdentity(h, null, sectionId)), srcRows.slice(1).map(rowTexts), sectionId, columnMap ? { columnMap, srcHeaders } : undefined)
+}
+
+/** Vị trí cột nguồn cho từng cột của bảng đích theo `columnMap` (so tên đã gập); cột đích AI không nhắc tới ⇒ `undefined` (ghép theo định danh). */
+const mappedColumns = (tgtHeaders: readonly string[], srcHeaders: readonly string[], columnMap: readonly ColumnMapEntry[]): (number | undefined)[] => {
+  const srcAt = (name: string): number => srcHeaders.findIndex((h) => foldText(h) === foldText(name))
+  return tgtHeaders.map((h) => {
+    const entry = columnMap.find((m) => foldText(m.new_column) === foldText(h))
+    if (!entry) return undefined
+    return entry.old_column === null ? -1 : srcAt(entry.old_column)
+  })
 }
 
 /** Ghi các dòng (đã biết định danh cột nguồn) vào bảng mẫu đích: giữ hàng tiêu đề, dòng mẫu đầu tiên làm khuôn, bỏ mọi dòng mẫu còn lại. */
-const fillRows = (target: Element, srcIds: readonly string[], rows: readonly (readonly string[])[], sectionId: string): void => {
+const fillRows = (target: Element, srcIds: readonly string[], rows: readonly (readonly string[])[], sectionId: string, ai?: { columnMap: readonly ColumnMapEntry[]; srcHeaders: readonly string[] }): void => {
   const trs = wKids(target, "tr")
   if (!trs.length) return
-  const tgtIds = rowTexts(trs[0]).map((h) => columnIdentity(h, null, sectionId))
-  const used = new Set<number>()
-  const map = tgtIds.map((id) => {
+  const tgtHeaders = rowTexts(trs[0])
+  const tgtIds = tgtHeaders.map((h) => columnIdentity(h, null, sectionId))
+  const explicit = ai ? mappedColumns(tgtHeaders, ai.srcHeaders, ai.columnMap) : []
+  const used = new Set<number>(explicit.filter((at): at is number => at !== undefined && at >= 0))
+  const map = tgtIds.map((id, k) => {
+    if (explicit[k] !== undefined) return explicit[k]!
     const at = srcIds.findIndex((s, i) => s === id && !used.has(i))
     if (at >= 0) used.add(at)
     return at
@@ -244,11 +267,15 @@ const fillRows = (target: Element, srcIds: readonly string[], rows: readonly (re
   }
 }
 
-/** Mức trùng cột giữa hai bảng (theo định danh tiêu đề). */
-const columnOverlap = (a: Element, b: Element, sectionId: string): number => {
-  const ids = (t: Element): string[] => (wKids(t, "tr")[0] ? rowTexts(wKids(t, "tr")[0]).map((h) => columnIdentity(h, null, sectionId)) : [])
+/** Mức trùng cột giữa hai bảng (theo định danh tiêu đề; có `columnMap` ⇒ cộng số cột của bảng mẫu `b` mà AI xếp được cột cũ). */
+const columnOverlap = (a: Element, b: Element, sectionId: string, columnMap?: readonly ColumnMapEntry[]): number => {
+  const headers = (t: Element): string[] => (wKids(t, "tr")[0] ? rowTexts(wKids(t, "tr")[0]) : [])
+  const ids = (t: Element): string[] => headers(t).map((h) => columnIdentity(h, null, sectionId))
   const bs = new Set(ids(b))
-  return ids(a).filter((id) => bs.has(id)).length
+  const byName = ids(a).filter((id) => bs.has(id)).length
+  if (!columnMap) return byName
+  const mapped = new Set(columnMap.filter((m) => m.old_column !== null).map((m) => foldText(m.new_column)))
+  return Math.max(byName, headers(b).filter((h) => mapped.has(foldText(h))).length)
 }
 
 // ─── kế hoạch ────────────────────────────────────────────────────
@@ -270,6 +297,10 @@ interface Placement {
   items?: string[]
   /** Chia theo phần tử: heading đầu (cặp gốc) giữ `section_id` của mục, in phần tử còn lại; heading khác thành mục riêng có lát phần tử. */
   primary?: boolean
+  /** Chia theo khối chữ (AI): chỉ số các khối của vùng mục cũ chép dưới heading này. Heading không phải `primary` thành mục riêng. */
+  blocks?: number[]
+  /** Bảng xếp cột theo AI (`table_columns` / `record_of_changes` chọn AI). */
+  columnMap?: ColumnMapEntry[]
 }
 
 interface CustomPlan {
@@ -280,7 +311,7 @@ interface CustomPlan {
 const TABLE_CONFLICTS = new Set(["table_columns", "record_of_changes"])
 
 /** Phần của đầu vào đủ để lập kế hoạch đặt mục (không cần file). */
-export type PlanInput = Pick<BuildBaseFileInput, "targetHeadings" | "oldHeadings" | "pairing" | "groups" | "decisions" | "targetIsSnapshot" | "hasSpineElements" | "numbering" | "needsTranslation"> &
+export type PlanInput = Pick<BuildBaseFileInput, "targetHeadings" | "oldHeadings" | "pairing" | "groups" | "decisions" | "targetIsSnapshot" | "hasSpineElements" | "numbering" | "aiDetails" | "needsTranslation"> &
   Partial<Pick<BuildBaseFileInput, "direction">>
 
 /** Đổi xuôi sang mẫu khác ngôn ngữ: mọi mục dựng từ Spine (chữ đã dịch), không chép khối file cũ. */
@@ -312,7 +343,7 @@ const placedSectionIds = (input: PlanInput, byNew: ReadonlyMap<string, readonly 
   return ids
 }
 
-const planOf = (input: PlanInput): { byNew: Map<string, Placement[]>; customs: CustomPlan[]; removed: { oldKey: string; reason: string }[]; records: string[] } => {
+const planOf = (input: PlanInput): { byNew: Map<string, Placement[]>; customs: CustomPlan[]; removed: { oldKey: string; reason: string }[]; records: string[]; recordMaps: Map<string, ColumnMapEntry[]> } => {
   const decision = new Map(input.decisions.map((d) => [d.id, readChoice(input.groups, d.id, d.choice)]))
   const conflictsOf = new Map<string, MigrationGroups["conflict"]>()
   for (const c of input.groups.conflict) conflictsOf.set(c.old_key, [...(conflictsOf.get(c.old_key) ?? []), c])
@@ -322,6 +353,9 @@ const planOf = (input: PlanInput): { byNew: Map<string, Placement[]>; customs: C
   const removed: { oldKey: string; reason: string }[] = []
   /** Record of Changes cũ ghép theo tên cột vào bảng lịch sử đứng trước heading đầu của mẫu (mẫu không có heading riêng cho nó). */
   const records: string[] = []
+  /** Bảng lịch sử cũ ghép theo cột AI xếp (`old_key` ⇒ map). */
+  const recordMaps = new Map<string, ColumnMapEntry[]>()
+  const detail = (id: string): AiDetail | undefined => input.aiDetails?.get(id)
   const add = (newKey: string, p: Placement): void => void byNew.set(newKey, [...(byNew.get(newKey) ?? []), p])
   const dropped = new Set(input.groups.structure_only_dropped)
   const oldSection = new Map(input.oldHeadings.map((h) => [h.key, h.section_id]))
@@ -346,23 +380,41 @@ const planOf = (input: PlanInput): { byNew: Map<string, Placement[]>; customs: C
       }
       let newKey = pair.new_key
       let tableAction: TableAction = "none"
-      let distribute: MigrationGroups["conflict"][number] | null = null
+      let columnMap: ColumnMapEntry[] | undefined
+      let distribute: { conflict: MigrationGroups["conflict"][number]; items: { id: string; new_key: string }[] | null; blocks: { index: number; new_key: string }[] | null } | null = null
       for (const c of conflictsOf.get(pair.old_key) ?? []) {
         const choice = decision.get(c.id)
-        if (choice === "ai_resolve") notes.push("ai_resolve chưa chạy ở bước dựng file: dùng cách ghép tự động")
-        if (TABLE_CONFLICTS.has(c.kind)) tableAction = choice === "keep_old_table" || choice === "keep_custom" ? "keep" : choice === "delete" || choice === DROP_FROM_PRINT ? "drop" : "map"
-        else if (c.kind === "split_section" && choice?.startsWith("to:") && validNew.has(choice.slice(3))) newKey = choice.slice(3)
-        else if (c.kind === "split_section" && choice === "distribute" && c.item_targets?.length) distribute = c
+        const ai = detail(c.id)
+        if (choice === "ai_resolve") notes.push("AI chưa có kết quả cho mục này: dùng cách ghép tự động")
+        if (TABLE_CONFLICTS.has(c.kind)) {
+          tableAction = choice === "keep_old_table" || choice === "keep_custom" ? "keep" : choice === "delete" || choice === DROP_FROM_PRINT ? "drop" : "map"
+          if (tableAction === "map" && ai?.column_map?.length) columnMap = ai.column_map
+        } else if (c.kind === "split_section" && choice?.startsWith("to:") && validNew.has(choice.slice(3))) newKey = choice.slice(3)
+        else if (c.kind === "split_section" && choice === "distribute") {
+          // Kết quả AI (theo phần tử / theo khối) thay cách chia tự động; không có thì chia theo phân loại lúc chuẩn bị
+          const items = ai?.item_targets?.length ? ai.item_targets : (c.item_targets ?? [])
+          if (ai?.block_targets?.length) distribute = { conflict: c, items: null, blocks: ai.block_targets }
+          else if (items.length) distribute = { conflict: c, items, blocks: null }
+        }
       }
       if (distribute) {
-        // Mỗi heading của mục bị tách nhận đúng phần tử của nó; heading đầu nhận cả phần tử không phân loại được
-        for (const k of distribute.candidate_keys.filter((key) => validNew.has(key))) {
-          const items = distribute.item_targets!.filter((t) => t.new_key === k).map((t) => t.id)
+        const keys = distribute.conflict.candidate_keys.filter((key) => validNew.has(key))
+        // Heading đầu (cặp gốc) thêm sau cùng: phần tử / phần nối của mục đi theo nó
+        const ordered = [...keys.filter((k) => k !== newKey), ...keys.filter((k) => k === newKey)]
+        for (const k of ordered) {
+          if (distribute.blocks) {
+            // Mỗi heading nhận đúng các khối chữ AI chia cho nó (giữ thứ tự gốc); heading đầu luôn có mặt
+            const blocks = distribute.blocks.filter((t) => t.new_key === k).map((t) => t.index)
+            if (k === newKey || blocks.length) add(k, { oldKey: pair.old_key, tableAction, notes: [...notes, "Chia theo đoạn (AI)"], moved: false, blocks, primary: k === newKey, ...(columnMap ? { columnMap } : {}) })
+            continue
+          }
+          // Mỗi heading của mục bị tách nhận đúng phần tử của nó; heading đầu nhận cả phần tử không phân loại được
+          const items = distribute.items!.filter((t) => t.new_key === k).map((t) => t.id)
           if (k === newKey || items.length) add(k, { oldKey: pair.old_key, tableAction, notes: [...notes, "Chia theo từng phần tử: dựng từ Spine"], moved: false, items, primary: k === newKey })
         }
         continue
       }
-      add(newKey, { oldKey: pair.old_key, tableAction, notes, moved: false })
+      add(newKey, { oldKey: pair.old_key, tableAction, notes, moved: false, ...(columnMap ? { columnMap } : {}) })
       continue
     }
     if (dropped.has(pair.old_key)) {
@@ -370,12 +422,16 @@ const planOf = (input: PlanInput): { byNew: Map<string, Placement[]>; customs: C
       continue
     }
     const extra = decision.get(`e:${pair.old_key}`) ?? decision.get(`c:record_of_changes:${pair.old_key}`)
-    if (extra === "map_by_header" && oldSection.get(pair.old_key) === RECORD_OF_CHANGES) records.push(pair.old_key)
+    if (extra === "map_by_header" && oldSection.get(pair.old_key) === RECORD_OF_CHANGES) {
+      records.push(pair.old_key)
+      const map = detail(`c:record_of_changes:${pair.old_key}`)?.column_map
+      if (map?.length) recordMaps.set(pair.old_key, map)
+    }
     else if (extra === DROP_FROM_PRINT) removed.push({ oldKey: pair.old_key, reason: "BA chọn bỏ khỏi bản in (dữ liệu giữ trong Spine)" })
     else if (extra?.startsWith("move_to:") && validNew.has(extra.slice(8))) moves.push({ newKey: extra.slice(8), oldKey: pair.old_key, notes, free: isFreeTextSection(oldSection.get(pair.old_key) ?? "") })
     else {
       if (extra === undefined) notes.push("Chưa có quyết định cho mục này: giữ thành mục riêng để không mất nội dung")
-      if (extra === "ai_resolve") notes.push("ai_resolve chưa chạy ở bước dựng file: giữ thành mục riêng")
+      if (extra === "ai_resolve") notes.push("AI chưa có kết quả cho mục này: giữ thành mục riêng")
       customs.push({ oldKey: pair.old_key, notes })
     }
   }
@@ -384,20 +440,20 @@ const planOf = (input: PlanInput): { byNew: Map<string, Placement[]>; customs: C
   // heading nhóm ⇒ mỗi phần giữ heading cũ ở cấp đích + 1, cuối cây con. Mục chữ tự do luôn giữ heading của nó.
   const partsOf = new Map<string, number>()
   for (const m of moves) partsOf.set(m.newKey, (partsOf.get(m.newKey) ?? 0) + 1)
-  const spineOnly = allFromSpine(input)
+  const allSpine = allFromSpine(input)
   for (const m of moves) {
     const target = targetByKey.get(m.newKey)!
     const movedId = oldSection.get(m.oldKey) ?? ""
     // FLF-526: dựng từ Spine mà mục đích mang đúng id của phần chuyển vào ("High-Level Business Rules" `fixed:1` ⇒ "2.1 Góc nhìn sản phẩm"
     // `fixed:1`): dữ liệu in một lần dưới mục đích (writer lấy lần đầu của id) ⇒ heading cũ chèn thêm luôn trống, không tạo
-    if ((filled.has(m.newKey) && relatedIds(movedId, target.section_id)) || (spineOnly && movedId !== UNMAPPED_SECTION && movedId === target.section_id)) {
+    if ((filled.has(m.newKey) && relatedIds(movedId, target.section_id)) || (allSpine && movedId !== UNMAPPED_SECTION && movedId === target.section_id)) {
       add(m.newKey, { oldKey: m.oldKey, tableAction: "none", notes: [...m.notes, "Dữ liệu đã in từ Spine ở mục đích: không chép lần hai"], moved: true, skip: true })
       continue
     }
     const hasContent = (byNew.get(m.newKey) ?? []).some((p) => !p.moved) || filled.has(m.newKey) || wrappers.has(m.newKey) || (partsOf.get(m.newKey) ?? 0) > 1
     add(m.newKey, { oldKey: m.oldKey, tableAction: "none", notes: m.notes, moved: m.free || hasContent })
   }
-  return { byNew, customs, removed, records }
+  return { byNew, customs, removed, records, recordMaps }
 }
 
 /** `old_key` của mục cũ ⇒ vị trí heading mẫu đích nó ghép cặp (không tính mục chuyển vào). */
@@ -527,8 +583,13 @@ export const planLayout = (input: PlanInput, nextCustomId: () => string): Planne
       // của mẫu chỉ là một phần của mục cũ (3.3.2 Bảo mật ↔ 5.2 Yêu cầu chung) ⇒ mang id mục cũ: in đủ dữ liệu, không chỉ phần bảo mật
       const id = heading.section_id === UNMAPPED_SECTION || (first && isPartialSlotOf(heading.section_id, first.section_id)) ? (first?.section_id ?? heading.section_id) : heading.section_id
       const split = pairPl.find((p) => p.items)
+      const blockSplit = pairPl.find((p) => p.blocks)
       let sectionId = id
-      if (split && !split.primary && !snapshot && first) {
+      if (blockSplit && !blockSplit.primary && !snapshot && first) {
+        // Heading lặp lại mục nhận một phần khối chữ (AI chia): mục riêng của heading này, khối chép từ file nền
+        sectionId = `custom:${nextCustomId()}`
+        newCustoms.push({ section_id: sectionId, heading_text: heading.heading_text, level })
+      } else if (split && !split.primary && !snapshot && first) {
         // Heading lặp lại mục: mục riêng trống + lát phần tử (renderer in phần tử dưới chính heading này)
         sectionId = `custom:${nextCustomId()}`
         newCustoms.push({ section_id: sectionId, heading_text: heading.heading_text, level })
@@ -537,8 +598,8 @@ export const planLayout = (input: PlanInput, nextCustomId: () => string): Planne
       }
       slots[i].head.push({ heading_text: heading.heading_text, level, section_id: sectionId, kind: "target", new_key: heading.key, old_key: pairPl[0].oldKey, missing: false, guidance: null, ...(split ? { items: split.items } : {}) })
       for (const pl of pairPl) {
-        // Mục chia theo phần tử dựng từ Spine: phần tử / phần nối của khối cũ không chép theo
-        if (pl.items) continue
+        // Mục chia theo phần tử dựng từ Spine: phần tử / phần nối của khối cũ không chép theo; chia theo khối: chỉ heading đầu nhận
+        if (pl.items || (pl.blocks && !pl.primary)) continue
         containerOf.set(pl.oldKey, slots[i].head)
         const o = oldByKey.get(pl.oldKey)
         if (o) shiftOf.set(pl.oldKey, level - o.level)
@@ -887,7 +948,7 @@ const buildOnce = async (input: BuildBaseFileInput, forced: ReadonlySet<string>,
   const indexOfKey = new Map(targetHeadings.map((h, i) => [h.key, i]))
   const isTargetStop = (n: Element): boolean => headingSet.has(n)
 
-  const { byNew, customs, removed, records } = planOf(input)
+  const { byNew, customs, removed, records, recordMaps } = planOf(input)
   // Phần tử theo mục cha có cặp: chép riêng vào cuối cây con của heading đích (như `planLayout`) ⇒ vùng chép của mục khác dừng ở đó.
   // Bản chụp (đổi ngược) đã chứa heading phần tử của chính nó: không dời.
   const relocated = input.targetIsSnapshot ? new Map<string, string>() : relocatedFollowers(input.oldHeadings, pairing, pairedIndexOf(byNew, targetHeadings))
@@ -1046,7 +1107,7 @@ const buildOnce = async (input: BuildBaseFileInput, forced: ReadonlySet<string>,
       const asSpine = (reason: string, flag?: "yellow"): void => {
         const r = report({ ...base, key: heading.key, old_key: oldKey, mode: "spine", ...(flag ? { flag } : {}), reason, warnings: notes })
         // Heading lặp lại mục (chia theo phần tử) mang id mục riêng của layout — writer điền đúng lát phần tử của nó
-        const layoutId = pairPl.some((p) => p.items && !p.primary) ? input.plannedLayout?.entries.find((e) => e.kind === "target" && e.new_key === heading.key)?.section_id : undefined
+        const layoutId = pairPl.some((p) => (p.items || p.blocks) && !p.primary) ? (input.plannedLayout ?? plan).entries.find((e) => e.kind === "target" && e.new_key === heading.key)?.section_id : undefined
         spineSlots.push({ el, sectionId: layoutId ?? pairedSectionId(heading), report: r })
       }
 
@@ -1094,7 +1155,10 @@ const buildOnce = async (input: BuildBaseFileInput, forced: ReadonlySet<string>,
 
       for (const { p, elements } of regions) {
         let pending: Element[] = []
-        for (const node of elements!) {
+        const own = p.blocks ? new Set(p.blocks) : null
+        for (const [idx, node] of elements!.entries()) {
+          // Chia theo khối (AI): heading này chỉ chép các khối được chia cho nó
+          if (own && !own.has(idx)) continue
           if (isW(node, "tbl") && p.tableAction === "drop") {
             itemWarnings.push("Bảng cũ bị bỏ theo quyết định của BA")
             continue
@@ -1102,13 +1166,14 @@ const buildOnce = async (input: BuildBaseFileInput, forced: ReadonlySet<string>,
           if (isW(node, "tbl") && p.tableAction === "map") {
             const best = guidanceTables
               .filter((t) => !usedTables.has(t))
-              .map((t) => ({ t, score: columnOverlap(node, t, heading.section_id) }))
+              .map((t) => ({ t, score: columnOverlap(node, t, heading.section_id, p.columnMap) }))
               .sort((a, b) => b.score - a.score)[0]
             if (best && best.score > 0) {
               await flush(p.oldKey, pending, shiftOf(p.oldKey, i))
               pending = []
               if (failure) break
-              fillTable(best.t, node, heading.section_id)
+              fillTable(best.t, node, heading.section_id, p.columnMap)
+              if (p.columnMap) itemWarnings.push("Bảng xếp cột theo AI")
               // Bảng đã nằm ngay sau con trỏ thì không cần dời (xmldom lỗi khi chèn nút trước chính nó)
               if (cursor.nextSibling !== best.t) insertAfter(best.t, cursor)
               usedTables.add(best.t)
@@ -1249,10 +1314,15 @@ const buildOnce = async (input: BuildBaseFileInput, forced: ReadonlySet<string>,
     const firstHeading = headingEls.find((h) => h.parentNode)
     const before: Element[] = []
     for (let n = bodyEl.firstChild; n && n !== firstHeading; n = n.nextSibling) if (n.nodeType === 1) before.push(n as Element)
-    const target = before.filter((n) => isW(n, "tbl")).find((t) => { const tr = wKids(t, "tr")[0]; return !!tr && rowTexts(tr).filter((h) => columnIdentity(h, null, RECORD_OF_CHANGES).startsWith("roc:")).length >= 2 })
+    const recordMap = recordMaps.get(oldKey)
+    const mappedNames = new Set((recordMap ?? []).filter((m) => m.old_column !== null).map((m) => foldText(m.new_column)))
+    const target = before.filter((n) => isW(n, "tbl")).find((t) => {
+      const tr = wKids(t, "tr")[0]
+      return !!tr && (rowTexts(tr).filter((h) => columnIdentity(h, null, RECORD_OF_CHANGES).startsWith("roc:")).length >= 2 || rowTexts(tr).filter((h) => mappedNames.has(foldText(h))).length >= 2)
+    })
     const source = view?.region(oldKey)?.find((n) => isW(n, "tbl"))
     if (target && source) {
-      fillTable(target, source, RECORD_OF_CHANGES)
+      fillTable(target, source, RECORD_OF_CHANGES, recordMap)
       report({ key: oldKey, old_key: oldKey, new_key: null, section_id: RECORD_OF_CHANGES, mode: "table_mapped", reason: "Ghép vào bảng lịch sử sửa đổi đầu tài liệu của mẫu" })
     } else report({ key: oldKey, old_key: oldKey, new_key: null, section_id: RECORD_OF_CHANGES, mode: "removed", flag: "yellow", reason: "Không ghép được bảng lịch sử cũ vào bảng lịch sử của mẫu" })
   }
@@ -1373,4 +1443,25 @@ const buildOnce = async (input: BuildBaseFileInput, forced: ReadonlySet<string>,
   const out = await finalPkg.toBuffer()
   const problems = (await validateDocxStructure(await DocxPackage.load(out))).filter((p) => !baseline.has(p))
   return { buffer: out, sections: reports, dropped, problems, warnings, fellBackToSpine: false, unwritten, refs }
+}
+
+/**
+ * Vùng của mục cũ trong file nền đúng như lượt dựng sẽ chép (cùng ranh giới vùng): chữ từng khối (bảng ⇒ các dòng nối ` | `) và các bảng.
+ * Bước AI dùng để lấy dòng mẫu của bảng cũ và chia khối chữ của mục bị tách — chỉ số khối khớp chỉ số lượt dựng dùng. Không đọc được ⇒ `null`.
+ */
+export const sourceRegionOf = async (source: BaseFileSource, input: PlanInput, oldKey: string): Promise<SourceRegion | null> => {
+  try {
+    const { byNew } = planOf(input)
+    const relocated = input.targetIsSnapshot ? new Map<string, string>() : relocatedFollowers(input.oldHeadings, input.pairing, pairedIndexOf(byNew, input.targetHeadings))
+    const anchorKeys = new Set([...input.pairing.pairs.map((p) => p.old_key), ...relocated.keys()])
+    const { view } = await loadSource(source, anchorKeys)
+    const elements = view?.region(oldKey)
+    if (!elements) return null
+    const tables = elements.filter((n) => isW(n, "tbl")).map((t) => wKids(t, "tr").map(rowTexts))
+    const blocks = elements.map((n) => (isW(n, "tbl") ? wKids(n, "tr").map((tr) => rowTexts(tr).join(" | ")).join("\n") : paragraphText(n)))
+    return { blocks, tables }
+  } catch (error) {
+    console.error("[TemplateMigration] không đọc được vùng mục của file nền cho bước AI:", error instanceof Error ? error.message : error)
+    return null
+  }
 }

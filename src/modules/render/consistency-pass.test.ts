@@ -25,6 +25,7 @@ const emptySpine = (): Spine => ({
   custom_sections: [],
   references: [],
   verifications: [],
+  constraints: [],
   deployment_nodes: [],
   deployment_links: [],
   diagrams: [],

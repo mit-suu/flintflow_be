@@ -122,12 +122,32 @@ router.get("/:id/import", authMiddleware, importController.getImport)
  *       - { in: path, name: id, required: true, schema: { type: string } }
  *       - { in: header, name: If-None-Match, schema: { type: string }, description: "ETag của lần tải trước" }
  *     responses:
- *       200: { description: "`{ import_id, sections: [{ section_id, title, level, blocks: [{ block_id, kind, text }] }] }` theo thứ tự trong file; bảng = các hàng `| ô | ô |`; ảnh = text rỗng. Header `ETag`." }
+ *       200: { description: "`{ import_id, sections: [{ section_id, title, level, blocks: [{ block_id, kind, text, image? }] }] }` theo thứ tự trong file; bảng = các hàng `| ô | ô |`; ảnh = text rỗng + `image` (part ảnh, tải qua /import/source/image). Header `ETag`." }
  *       304: { description: Chưa đổi so với ETag gửi lên }
  *       404: { description: IMPORT_NOT_FOUND (project chưa upload) }
  *       409: { description: PROJECT_MODE_MISMATCH }
  */
 router.get("/:id/import/source", authMiddleware, importController.getImportSource)
+
+/**
+ * @swagger
+ * /api/v1/projects/{id}/import/source/image:
+ *   get:
+ *     summary: Một ảnh của file import (màn đọc file hiện ảnh thật)
+ *     tags: [Import (mode 1)]
+ *     security:
+ *       - BearerAuth: []
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *       - { in: query, name: import_id, required: true, schema: { type: string } }
+ *       - { in: query, name: part, required: true, schema: { type: string }, description: "`image` của block ảnh trong GET /import/source" }
+ *     responses:
+ *       200: { description: Bytes PNG / JPEG }
+ *       404: { description: "IMAGE_NOT_FOUND (part không thuộc block ảnh của lần import này, hoặc import đã thay)" }
+ *       415: { description: "MEDIA_NOT_EMBEDDABLE (EMF / WMF…, không xem trước được)" }
+ *       503: { description: "IMAGE_UNAVAILABLE (không tải được file gốc, thử lại)" }
+ */
+router.get("/:id/import/source/image", authMiddleware, importController.getImportSourceImage)
 
 /**
  * @swagger

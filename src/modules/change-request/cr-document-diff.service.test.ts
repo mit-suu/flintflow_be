@@ -217,9 +217,11 @@ const cr = { projectId: "p1", cr_id: "CR-001" } as never
 beforeEach(() => _clearDocumentDiffCache())
 
 describe("crDocumentDiff", () => {
-  it("không đề xuất ⇒ không có mục đổi", async () => {
+  it("không đề xuất ⇒ không có mục đổi; vẫn trả cả tài liệu (mọi mục unchanged) để hiện đủ trang", async () => {
     const res = await crDocumentDiff(cr, deps(baseSpine(), []))
-    expect(res).toMatchObject({ cr_id: "CR-001", change_count: 0, sections: [] })
+    expect(res).toMatchObject({ cr_id: "CR-001", change_count: 0 })
+    expect(res.sections.length).toBeGreaterThan(0)
+    expect(res.sections.every((s) => s.change === "unchanged")).toBe(true)
   })
 
   it("xoá chức năng ⇒ mục của nó hiện removed, mỗi block gắn đúng vị trí; không ghi Spine", async () => {
@@ -250,7 +252,9 @@ describe("crDocumentDiff", () => {
       conclusion: "comment",
       proposal: { old_text: "", new_text: null, comment_text: "x", spine_ops: [{ op: "remove", path: "functions[id=FN01]" }] }
     })
-    expect((await crDocumentDiff(cr, deps(baseSpine(), [loc]))).sections).toEqual([])
+    const res = await crDocumentDiff(cr, deps(baseSpine(), [loc]))
+    expect(res.change_count).toBe(0)
+    expect(res.sections.every((s) => s.change === "unchanged")).toBe(true)
   })
 
   it("dự án không có layout file ⇒ rỗng", async () => {

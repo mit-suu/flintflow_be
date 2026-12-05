@@ -21,7 +21,7 @@ import { z } from "zod"
 import { planTransaction, TransactionRejectedError } from "../spine/op-engine.js"
 import { userOpSchema, type Op } from "../spine/op.types.js"
 import { parsePath, PathError, tryResolve } from "../spine/path-resolver.js"
-import { isPlaceholderId } from "../spine/id-allocator.js"
+import { isPlaceholderId, type RetiredIds } from "../spine/id-allocator.js"
 import type { Spine } from "../spine/spine.types.js"
 import { CONTROL_LIFELINE, SYSTEM_LIFELINE } from "../spine/spine.schema.js"
 import { entitiesOfFeature } from "../spine/entity-features.js"
@@ -64,6 +64,11 @@ export interface ValidateOptions {
    * `writable` / projection của step — user sửa điều AI tạm hiểu thì sửa ở chỗ nó nằm, không phải ở bước của nó.
    */
   extraPaths?: readonly string[]
+  /**
+   * Mã đã từng bị xoá của dự án (`spine/change-log.ts` `retiredIds`). Lượt ghi thật (`applyTransaction`) né các mã này khi
+   * cấp mã mới; chạy thử phải né y hệt, không thì lô "thêm không id + thêm id tự đặt" qua kiểm rồi chết `duplicate_id` lúc ghi.
+   */
+  retired?: RetiredIds
 }
 
 /** `op.path` đúng bằng hoặc nằm dưới một path trong `extraPaths` (đã chuẩn hoá selector). */
@@ -1441,7 +1446,7 @@ export const validateOps = (spine: Spine, ops: unknown, options: ValidateOptions
   }
 
   try {
-    const plan = planTransaction(spine, { base_version: spine.spine_version, ops: parsed, by: "op-validator", step_id: options.stepId ?? null }, { startSeq: 1 })
+    const plan = planTransaction(spine, { base_version: spine.spine_version, ops: parsed, by: "op-validator", step_id: options.stepId ?? null }, { startSeq: 1, ...(options.retired ? { retired: options.retired } : {}) })
     return [...(touchesErd(spine, parsed) ? erdShapeErrors(plan.spine) : []), ...interactionErrors(plan.spine, interactionOwners(parsed)), ...componentInteractionErrors(plan.spine, componentInteractionOwners(parsed)), ...activityErrors(plan.spine, activityOwners(parsed)), ...(touchesDeployment(parsed) ? deploymentErrors(plan.spine) : [])]
   } catch (err) {
     if (err instanceof TransactionRejectedError) {

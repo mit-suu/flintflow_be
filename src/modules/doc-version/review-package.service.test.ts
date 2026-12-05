@@ -44,12 +44,13 @@ vi.mock("../change-request/change-request.model.js", () => ({
 
 // Không có bản release nào — mọi change kể "từ đầu" đều tính vào rounds.
 vi.mock("./doc-version.service.js", () => ({
-  listDocVersions: vi.fn().mockResolvedValue([{ version: "0.1", kind: "cr_revision", cr_ids: ["CR-01"], createdAt: new Date(0) }])
+  listDocVersionsMeta: vi.fn().mockResolvedValue([{ version: "0.1", kind: "cr_revision", cr_ids: ["CR-01"], createdAt: new Date(0) }])
 }))
 
 vi.mock("../spine/spine.repository.js", () => ({
   get: vi.fn(async () => state.record),
   listChanges: vi.fn(async () => changeLog),
+  listChangesAt: vi.fn(async (_projectId: string, path: string) => changeLog.filter((c) => c.path === path)),
   SPINE_NOT_FOUND: "SPINE_NOT_FOUND",
   SPINE_VERSION_CONFLICT: "SPINE_VERSION_CONFLICT"
 }))

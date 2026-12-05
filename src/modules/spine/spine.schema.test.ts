@@ -171,6 +171,39 @@ describe.each([
   })
 })
 
+describe("dữ liệu 29148 trong Spine", () => {
+  it("Spine cũ không có constraints => đọc ra []; field mới đều tuỳ chọn", () => {
+    const { constraints: _omit, ...old } = createEmptySpine()
+    const parsed = spineSchema.parse(old)
+    expect(parsed.constraints).toEqual([])
+  })
+
+  it("giá trị mới hợp lệ: 4 category NFR, constraints, statements, characteristics, org_groups", () => {
+    const s = sampleSpine()
+    s.nfrs = (["security", "availability", "maintainability", "portability"] as const).map((category, i) => ({
+      id: `NFR${i + 1}`, category, statement: "x", kind: "descriptive" as const, priority: null, rationale: "why", risk: "high" as const, stability: "volatile" as const
+    }))
+    s.constraints = [{ id: "CON-01", kind: "regulatory", statement: "Comply with decree 13", source_ref: "ND13" }]
+    s.functions[0].statements = [{ id: `${s.functions[0].id}-S1`, text: "The system shall log in.", condition: "when valid", constraint: "within 2 s" }]
+    s.actors[0].characteristics = { expertise: "novice", frequency: "daily" }
+    s.project.req_organization = "mode"
+    s.project.limitations = ["offline"]
+    s.project.org_groups = [{ key: "g1", label: "Mode A", function_ids: [s.functions[0].id] }]
+    const result = spineSchema.safeParse(s)
+    expect(result.success, result.error?.message).toBe(true)
+  })
+
+  it.each<[string, (s: Spine) => void]>([
+    ["constraints[].kind", (s) => (s.constraints = [{ id: "CON-01", kind: "legal" as never, statement: "x" }])],
+    ["functions[].risk", (s) => (s.functions[0].risk = "extreme" as never)],
+    ["project.req_organization", (s) => (s.project.req_organization = "alphabet" as never)]
+  ])("từ chối enum sai: %s", (_label, mutate) => {
+    const s = sampleSpine()
+    mutate(s)
+    expect(spineSchema.safeParse(s).success).toBe(false)
+  })
+})
+
 describe("spineSchema", () => {
   it("Spine rỗng hợp lệ", () => {
     const result = spineSchema.safeParse(createEmptySpine())
@@ -188,7 +221,7 @@ describe("spineSchema", () => {
     ["steps[].status", (s) => (s.steps[0].status = "regenerated" as never)],
     ["project.working_mode", (s) => (s.project.working_mode = "slow" as never)],
     ["flags[].level", (s) => (s.flags[0].level = "orange" as never)],
-    ["nfrs[].category", (s) => (s.nfrs[0].category = "security" as never)],
+    ["nfrs[].category", (s) => (s.nfrs[0].category = "scalability" as never)],
     ["functions[].priority", (s) => (s.functions[0].priority = "high" as never)],
     ["diagrams[].kind", (s) => (s.diagrams[0].kind = "timing" as never)],
     ["assumptions[].status", (s) => (s.assumptions[0].status = "maybe" as never)]

@@ -1,7 +1,7 @@
 ---
 skill_id: import-review-existing
 kind: action
-version: 1.0.0
+version: 1.1.0
 description: FLF-453 - review of existing content before Flow 2 (mode 3/4, business-flow §3.1.2) → yellow findings only
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -35,7 +35,10 @@ sections, broken references) are decided by code rules: you never decide or re-j
 
 | rule | Raise when |
 |---|---|
-| `ambiguity` | Wording is vague or untestable: "fast", "user-friendly", "etc.", "as needed", "some" |
+| `ambiguity` | Wording is vague or untestable: "fast", "user-friendly", "etc.", "as needed", "some"; also a requirement no test could verify, or an absolute with no measure ("completely", "no errors", "luôn", "hoàn toàn") |
+| `design_in_requirement` | A requirement states how to build it (technology, library, table) instead of the capability needed, and it is not a constraint the customer set |
+| `negative_statement` | A requirement is a prohibition although a positive form is possible ("shall not let X edit" vs "shall permit only Y to edit"); a deliberate prohibition is fine |
+| `passive_voice` | Passive voice hides the actor ("a confirmation email shall be sent", "Email sẽ được gửi"); "được" that hides nobody is fine |
 | `fr_nfr_conflict` | A function contradicts an NFR or business rule (e.g. 5 s timeout vs 2 s response time) |
 | `semantic_duplicate` | Two elements say the same thing with different ids or names |
 | `term_drift` | One concept has several names (Learner / Student / User) or a glossary term is used differently |

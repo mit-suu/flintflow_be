@@ -75,8 +75,9 @@ import { defaultSectionTitle, functionDiagramBlocks, generatedDiagramBlocks, ren
 import { sentencesFor } from "./labels.js"
 import { originalSectionOfScreen } from "../diagram/screen-originals.js"
 import type { ScreenMockupState } from "../../shared/diagram/screen-theme.js"
-import { bindFixedTemplateSlots, isContentSlot, slotParents } from "../import/content-slots.js"
+import { availabilityNfrKeys, bindFixedTemplateSlots, holdsAvailabilityNfrs, isContentSlot, slotParents } from "../import/content-slots.js"
 import { isInstructionText, isRealText, splitInstruction, tableBodyHasRealText, tableHasRealText } from "../../shared/utils/instruction-text.js"
+import { isIeee29148Layout } from "../import/template-step-headings.js"
 import { templateWrapperIds } from "../import/template-wrappers.js"
 import { isPlaceholderText } from "../import/template-markers.js"
 import { foldText } from "../import/text-similarity.js"
@@ -966,6 +967,30 @@ export const renameHeadingRefs = (sections: RenderedSection[], renames: readonly
   }
 }
 
+const RELIABILITY_SECTION = "fixed:4.2.2"
+
+/**
+ * Khung 29148 tách Reliability và Availability thành hai heading: NFR `category = availability` in dưới heading Availability
+ * (mục riêng, vì `fixed:4.2.2` thuộc heading Reliability), heading Reliability chỉ in phần còn lại. File import đã chia theo
+ * khối nguồn (`sectionSlices` của heading đó) thì giữ phần đã chia và chỉ thêm NFR availability chưa thuộc heading nào khác -
+ * kể cả NFR do bước soạn thêm sau.
+ */
+const withAvailabilitySlice = (template: TemplateLayout, spine: Spine): readonly SectionSliceView[] => {
+  const explicit = template.sectionSlices ?? []
+  const ids = template.layout.map((e) => e.section_id)
+  // Mục 4.2.2 đã có đoạn nguyên văn của file (SRS import giữ đoạn gốc): việc chia theo khối nguồn đã quyết, không chia lại theo nhóm
+  if (!isIeee29148Layout(ids) || (template.sectionSegments ?? []).some((r) => r.section_id === RELIABILITY_SECTION)) return explicit
+  const entry = template.layout.find((e) => e.section_id.startsWith(CUSTOM_PREFIX) && holdsAvailabilityNfrs(e.heading_text, true))
+  if (!entry) return explicit
+  const customId = entry.section_id.slice(CUSTOM_PREFIX.length)
+  const own = explicit.find((s) => s.custom_id === customId)
+  if (own && own.section_id !== RELIABILITY_SECTION) return explicit
+  const takenElsewhere = new Set(explicit.filter((s) => s.custom_id !== customId).flatMap((s) => s.items))
+  const items = [...new Set([...(own?.items ?? []), ...availabilityNfrKeys(spine).filter((k) => !takenElsewhere.has(k))])]
+  if (!items.length) return explicit
+  return [...explicit.filter((s) => s.custom_id !== customId), { custom_id: customId, section_id: RELIABILITY_SECTION, items }]
+}
+
 export const buildLayoutSections = (
   spine: Spine,
   template: TemplateLayout,
@@ -1114,11 +1139,12 @@ export const buildLayoutSections = (
   }
   const fromOriginal = new Set<RenderedSection>()
   // Mẫu IEEE: phần tử của heading lặp in dưới heading đó; lần đầu của section bỏ chúng
-  const sliceOf = new Map((template.sectionSlices ?? []).map((sl) => [`${CUSTOM_PREFIX}${sl.custom_id}`, sl]))
+  const sectionSlices = withAvailabilitySlice(template, spine)
+  const sliceOf = new Map(sectionSlices.map((sl) => [`${CUSTOM_PREFIX}${sl.custom_id}`, sl]))
   const claimedBy = new Map<string, Set<string>>()
   /** FLF-453: phần tử đã in nguyên văn ở mục riêng của heading tự đặt (`section_id` = "verbatim") — mục FlintFlow nào cũng không in lại. */
   const verbatimClaimed = new Set<string>()
-  for (const sl of template.sectionSlices ?? []) {
+  for (const sl of sectionSlices) {
     if (sl.section_id === "verbatim") {
       sl.items.forEach((k) => verbatimClaimed.add(k))
       continue
@@ -1134,6 +1160,8 @@ export const buildLayoutSections = (
     }
   }
   const useCaseIds = template.relabelUseCases ? useCaseDisplayIds(spine) : undefined
+  // Khung 29148 (có ô chỉ 29148 mới có): ô chức năng in thêm câu yêu cầu `statements`; mẫu khác không đổi
+  const ieee29148 = isIeee29148Layout(template.layout.map((e) => e.section_id))
   const contextFor = (sectionId: string, number: string): SectionRenderContext => {
     const state = stateById.get(sectionId)
     return {
@@ -1143,6 +1171,7 @@ export const buildLayoutSections = (
       language: template.language,
       ...(useCaseIds ? { useCaseIds } : {}),
       ...(distributionSlot ? { distributionSlot: true } : {}),
+      ...(ieee29148 ? { ieee29148: true } : {}),
       ...(template.fixedTemplate ? { fixedTemplate: true, representedSlots: new Set([...template.layout.filter((e) => isContentSlot(e.section_id)).map((e) => e.section_id), ...(template.printSuppressed ?? []).filter((id) => isContentSlot(id))]) } : {}),
       ...(nonScreen ? { nonScreenFunctionIds: nonScreen } : {}),
       // FLF-361: tài liệu nhập tự do — mục chức năng dựng từ Spine theo khung FPT (Function trigger / Function description /
@@ -1457,7 +1486,10 @@ export const buildLayoutSections = (
       continue
     }
     const taken = claimed.get(n.section_id)
-    const section = renderSection(taken ? filterSliceItems(contentSpine, taken, false) : contentSpine, n.section_id, contextFor(n.section_id, n.number))
+    const section = renderSection(taken ? filterSliceItems(contentSpine, taken, false) : contentSpine, n.section_id, {
+      ...contextFor(n.section_id, n.number),
+      ...(template.fixedTemplate && n.title ? { headingTitle: n.title } : {})
+    })
     // Đổi mẫu "chia theo từng phần tử": phần tử đã chia sang heading khác (lát của mục) mà đoạn nguyên văn của mục vẫn chứa ⇒ in
     // nguyên văn là lặp phần tử đó (3.3.3 Độ tin cậy vẫn in dòng 99,9 % đã chia sang 3.3.4) — mục dựng từ Spine, bỏ phần tử đã chia
     const sliced = claimedBy.get(n.section_id)

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 import { createEmptySpine } from "../spine/spine.repository.js"
 import { titleOfSection } from "../import/gap-report.service.js"
 import type { LayoutEntry } from "../import/template-profile.model.js"
-import { changedProjectFields, locationDisplay } from "./location-display.js"
+import { changedProjectFields, conflictTexts, elementText, locationDisplay } from "./location-display.js"
 import { projectFieldsOfOps, projectSectionOf, valueText } from "./spine-location.js"
 
 const spine = () => {
@@ -143,5 +143,34 @@ describe("phần tử chữ nằm ở tham chiếu", () => {
     expect(d.before).toBe("My Orders - List orders\n→ Write Review (Tap Review)\n→ Order Details")
     expect(d.after).not.toContain("Write Review")
     expect(d.after).toContain("→ Order Details")
+  })
+})
+
+describe("FLF-524: chữ của so sánh 3 cột (hai người sửa cùng lúc)", () => {
+  const uc = (over: Record<string, unknown> = {}) => valueText({ id: "UC-04", name: "Switch Language", description: "User changes language", actor_ids: ["A01"], priority: "should", ...over })
+
+  it("người khác đổi field ngoài chữ chính (actor, độ ưu tiên) ⇒ thêm dòng 'Nhãn: giá trị' cho cả ba bản, không in tên field nội bộ", () => {
+    const [at, current, yours] = conflictTexts([uc(), uc({ actor_ids: ["A01", "A02"] }), uc({ priority: "could" })])
+    expect(at).toContain("Actor: A01")
+    expect(current).toContain("Actor: A01, A02")
+    expect(yours).toContain("Độ ưu tiên: could")
+    expect(at).toContain("Độ ưu tiên: should")
+    expect([at, current, yours].join("\n")).not.toMatch(/actor_ids|priority/)
+    expect(new Set([at, current, yours]).size).toBe(3)
+  })
+
+  it("chỉ chữ chính khác ⇒ y như elementText (không thêm dòng); bản không có giữ null; phần tử đã bị xoá ⇒ chữ rỗng", () => {
+    const [at, current, yours] = conflictTexts([uc(), uc({ name: "Change Language" }), null])
+    expect(at).toBe(elementText(JSON.parse(uc())))
+    expect(current).toContain("Change Language")
+    expect(yours).toBeNull()
+    expect(conflictTexts([uc(), "", uc()])[1]).toBe("")
+  })
+
+  it("khối hình: chỗ vẽ lại khác chữ với ảnh gốc", () => {
+    const section = (imageRef: string | null) => valueText({ id: "CS01", heading: "", blocks: [{ kind: "image", text: "", rows: null, image_ref: imageRef, diagram: { kind: "usecase", source_hash: "x" } }, { kind: "paragraph", text: "Use Cases - Account", rows: null, image_ref: null }] })
+    const [at, current] = conflictTexts([section("word/media/image1.png"), section(null)])
+    expect(at).toBe("[hình]\nUse Cases - Account")
+    expect(current).toBe("[hình vẽ lại từ dữ liệu]\nUse Cases - Account")
   })
 })

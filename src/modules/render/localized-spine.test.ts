@@ -73,6 +73,7 @@ const spine = (): Spine => ({
   custom_sections: [],
   references: [],
   verifications: [],
+  constraints: [],
   deployment_nodes: [],
   deployment_links: [],
   diagrams: [{ id: "D01", kind: "erd", section: "fixed:3.1.5", owner_kind: null, owner_id: null, format: "puml", source: '@startchen\nentity "Order"\n@endchen', render_status: "ok", source_hash: "h1", rendered_at: "2026-09-01T00:00:00.000Z" }],
@@ -97,6 +98,27 @@ const deepFreeze = <T>(value: T): T => {
   }
   return value
 }
+
+describe("localizeSpine - dữ liệu 29148", () => {
+  it("thay câu yêu cầu, lý do, ràng buộc, đặc điểm người dùng, giới hạn và nhãn nhóm in; giữ id / enum", () => {
+    const source = spine()
+    source.actors[0].characteristics = { expertise: "novice", frequency: "daily" }
+    source.functions[0].rationale = "Needed to buy."
+    source.functions[0].statements = [{ id: "FN1-S1", text: "The system shall create the order.", rationale: "Goal G1." }]
+    source.constraints = [{ id: "CON-01", kind: "design", statement: "Runs in a web browser." }]
+    source.project.limitations = ["No offline use."]
+    source.project.org_groups = [{ key: "G1", label: "Ordering", function_ids: ["FN1"] }]
+    const view = renderView(localizeSpine(source, translationUnits(source), fullOverlay(source)))
+
+    expect(view.functions[0].statements).toEqual([{ id: "FN1-S1", text: "vi:The system shall create the order.", rationale: "vi:Goal G1." }])
+    expect(view.functions[0].rationale).toBe("vi:Needed to buy.")
+    expect(view.constraints).toEqual([{ id: "CON-01", kind: "design", statement: "vi:Runs in a web browser." }])
+    expect(view.actors[0].characteristics).toEqual({ expertise: "vi:novice", frequency: "vi:daily" })
+    expect(view.project.limitations).toEqual(["vi:No offline use."])
+    expect(view.project.org_groups).toEqual([{ key: "G1", label: "vi:Ordering", function_ids: ["FN1"] }])
+    expect(source.functions[0].statements?.[0].text).toBe("The system shall create the order.")
+  })
+})
 
 describe("localizeSpine (FLF-265 D11)", () => {
   it("thay theo key: field chuỗi, mảng chuỗi, project.release_scope.in/out, validation theo id của function + validation", () => {

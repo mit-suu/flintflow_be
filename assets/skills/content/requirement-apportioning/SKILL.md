@@ -2,7 +2,7 @@
 skill_id: requirement-apportioning
 kind: content
 version: 0.1.0
-description: "IEEE 29148 Apportioning of requirements - set functions[].release / nfrs[].release per release (Mode 1 slot:apportioning)"
+description: "IEEE 29148 Apportioning of requirements - set functions[].release / nfrs[].release per release (slot:apportioning, only when the template has this section)"
 provider: anthropic
 aiModel: claude-haiku-5-5
 maxTokens: 6144
@@ -23,7 +23,7 @@ stub: false
 # Requirement apportioning
 
 Covers **Apportioning of Requirements** of an ISO/IEC/IEEE 29148 / IEEE 830 template (§2.6) - feeds
-`slot:apportioning` (Mode 1 only). The section renders as a table: one row per requirement, one column per release,
+`slot:apportioning` (only when the template has this section). The section renders as a table: one row per requirement, one column per release,
 plus a "Deferred" column. Assign a release to **every** `functions[]` and `nfrs[]` row by `set`-ing its `release`
 field. `references/*.md` are **not loaded at runtime**; rules are inlined.
 

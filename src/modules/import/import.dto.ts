@@ -132,7 +132,9 @@ export const headingMapEntrySchema = z.object({
   guidance_by: z.enum(["brackets", "brackets+format"]).optional(),
   guidance_blocks: z.array(z.string()).optional(),
   /** FLF-362: nhãn số Word tự đánh của heading ("2.1", "II.") — không nằm trong `heading_text`; hiển thị = nhãn + tiêu đề. */
-  number_label: z.string().optional()
+  number_label: z.string().optional(),
+  /** Gợi ý mục thay thế của heading đang đoán (`auto_confirmed`), điểm giảm dần, tối đa 3 - "Suggestions" của Move to… ở màn đọc khung. */
+  alternatives: z.array(z.object({ section_id: z.string().min(1), score: z.number(), matched_title: z.string() })).max(3).optional()
 })
 
 /** Nhãn họ mẫu của tài liệu upload (FLF-363: `fpt` · `ieee29148` · `mixed`, tính sau khi khớp — chỉ để báo cáo). */
@@ -230,6 +232,8 @@ export const reviewFieldSchema = z.object({
   entity_name: z.string().optional()
 })
 
+const foundGroupSchema = z.object({ entity: z.string(), count: z.number().int().min(1), names: z.array(z.string()).max(3) })
+
 export const extractionSectionSchema = z.object({
   section_id: z.string().min(1),
   status: z.enum(EXTRACTION_STATUSES),
@@ -239,7 +243,9 @@ export const extractionSectionSchema = z.object({
   /** AI đang đọc mục này (nhiều mục có thể đang đọc cùng lúc); dấu cũ của lần chạy đã chết ⇒ `false`. */
   reading: z.boolean(),
   /** Đã tìm thấy gì ở mục: đếm theo loại + tối đa 3 tên (không có nội dung đầy đủ). Rỗng khi chưa đọc gì. */
-  found: z.array(z.object({ entity: z.string(), count: z.number().int().min(1), names: z.array(z.string()).max(3) }))
+  found: z.array(foundGroupSchema),
+  /** Ảnh AI đã đọc trong mục: loại sơ đồ, `other` (không phải sơ đồ, bỏ qua) hoặc `unsupported` / `unavailable` / `failed` (không đọc được). Ảnh chưa tới lượt không có mặt. */
+  images: z.array(z.object({ block_id: blockId, kind: z.string() }))
 })
 
 /** `GET /projects/:id/import/source` — chữ gốc của file theo mục, tải một lần. */
@@ -250,7 +256,8 @@ export const importSourceResponseSchema = z.object({
       section_id: z.string().min(1),
       title: z.string(),
       level: z.number().int().min(0).max(9),
-      blocks: z.array(z.object({ block_id: blockId, kind: z.enum(DOC_BLOCK_KINDS), text: z.string() }))
+      /** `image`: part ảnh trong file gốc của block ảnh, tải qua `GET /import/source/image?import_id=&part=`. */
+      blocks: z.array(z.object({ block_id: blockId, kind: z.enum(DOC_BLOCK_KINDS), text: z.string(), image: z.string().optional() }))
     })
   )
 })
@@ -375,9 +382,15 @@ export const structurePreviewSchema = z.object({
       block_id: z.string().optional(),
       uncertain: z.boolean().optional(),
       matched_title: z.string().optional(),
-      scope_label: z.enum(["out_of_scope", "in_scope"]).optional()
+      scope_label: z.enum(["out_of_scope", "in_scope"]).optional(),
+      /** Mục chuẩn file không có (không `block_id`): heading của file mà mục đứng ngay sau; `null` = đầu tài liệu. */
+      after_block_id: z.string().nullable().optional()
     })
   ),
+  /** Heading của file theo thứ tự (cây "Your document"); bản sơ bộ cũ không có. */
+  headings: z
+    .array(z.object({ block_id: z.string(), title: z.string(), level: z.number().int().min(1).max(9), number_label: z.string().optional(), section_id: z.string() }))
+    .optional(),
   resolved_mode: z.union([z.literal(1), z.literal(3), z.literal(4)]),
   intent: z.enum(["fixed", "free"]),
   computed_at: isoDateTime
@@ -404,6 +417,8 @@ export const getImportResponseSchema = z.object({
   profile: templateProfileDtoSchema.nullable(),
   extraction: z.object({
     sections: z.array(extractionSectionSchema),
+    /** Tổng đã tìm thấy của cả file, mỗi phần tử một lần dù nhắc ở nhiều mục (cộng `found` của từng mục sẽ đếm trùng). */
+    found_total: z.array(foundGroupSchema),
     /**
      * Số chỗ sẽ thành cờ "Cần xem" trong workspace (BF §3.1, không còn bước xác nhận): field độ tin < 0.7 / đọc từ ảnh + đoạn
      * AI không chắc là chữ hướng dẫn. Ước tính lúc đọc, cờ thật dựng ở finalize (gộp theo ảnh, bỏ phần tử không vào Spine).

@@ -1,7 +1,7 @@
 ---
 skill_id: review-section
 kind: action
-version: 1.3.0
+version: 1.4.0
 description: LLM lens review of one section or the assembled draft → yellow flags only
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -48,7 +48,10 @@ Definitions, examples and when each applies: *Reference: lenses* at the end of t
 | --- | --- |
 | `requirement_conflict` - two requirements say opposite things | S-9.2 |
 | `fr_nfr_conflict` - function contradicts an NFR | S-9.2 |
-| `ambiguity` - vague or untestable wording, vague names | S-9.2 |
+| `ambiguity` - vague or untestable wording, vague names, a requirement no test could verify, absolutes with no measure | S-9.2 |
+| `design_in_requirement` - a requirement states how to build it instead of the capability needed | S-9.2 |
+| `negative_statement` - a prohibition where a positive form is possible | S-9.2 |
+| `passive_voice` - passive voice hides who acts | S-9.2 |
 | `security_risk` - missing authz, sensitive data handling | S-9.2 |
 | `decision_conflict` - content contradicts a settled decision | S-9.2 |
 | `assumption_conflict` - two assumptions, or an assumption and the content, disagree | S-9.2 |
@@ -70,9 +73,9 @@ Definitions, examples and when each applies: *Reference: lenses* at the end of t
 5. `message` in the **user's language**: name the element by its **name** (not only its id), quote the problem phrase (in English as written), and say what would fix it. One problem per flag. Never write the lens name, `rule_id`, a step code or the word "Spine" in it. Never write an element id (`N23`, `BR04`, `A06`, `R03`, `FN006`, `AS43`): the name is enough, and the id only goes in `target_id`. Never write a field name (any word with an underscore such as `function_ids`, `spine_version`, `actor_ids`) or a sub-item id (`FN006-V2`, `UC04-S3`). Say it in plain words ("the use case's function list", "when the document version changes") and refer to a rule or validation by quoting its text. Good: "the use case's function list names Cancel Booking twice". Bad: "function_ids has a duplicate at FN006-V2".
 6. **Be specific or stay silent.** "Could be clearer" is not a flag. No flag without a concrete quote or element id.
 7. Do not repeat anything already in *Already open flags*.
-8. Do not raise what `deterministic-check` already covers (empty sections, dead references, missing NFR numbers, orphan actors, non-English content).
+8. Do not raise what `deterministic-check` already covers (empty sections, dead references, missing NFR numbers, orphan actors, non-English content, loophole phrases such as "if possible", TBD left in a requirement, "must" in a shall sentence).
 9. Do not propose ops. Fixes go through the owner step or a change request.
-10. Order flags by lens priority: conflicts first (`decision_conflict`, `assumption_conflict`, `requirement_conflict`, `fr_nfr_conflict`, `source_conflict`), then `security_risk`, `semantic_duplicate`, `cross_section_gap`, `term_drift`, then `ambiguity`. At most 15 flags per call, of which at most 5 `ambiguity`.
+10. Order flags by lens priority: conflicts first (`decision_conflict`, `assumption_conflict`, `requirement_conflict`, `fr_nfr_conflict`, `source_conflict`), then `security_risk`, `semantic_duplicate`, `cross_section_gap`, `term_drift`, then `design_in_requirement`, `negative_statement`, `passive_voice`, then `ambiguity`. At most 15 flags per call, of which at most 5 `ambiguity`.
 11. Every flag has `quote` = text copied **verbatim** from Content, a settled decision, an assumption or an uploaded document. For a flag that compares two places, quote the place in Content. Cannot quote it, no flag (a `cross_section_gap` about a wrong count may omit it).
 12. `target_id` = the id of the element the flag names, when there is one.
 13. `decision_conflict` only when a sentence in Content contradicts the **answer** of a settled decision. Name the decision by its topic in words, never by id.

@@ -4,6 +4,7 @@
  */
 
 import { createHash } from "node:crypto"
+import { currentImportFileRef, readImportImage } from "../render/import-media.js"
 import { IMPORTED_DOC_VERSIONS } from "../doc-version/versioning.js"
 import { capitalize, sectionLabel } from "../spine/human-labels.js"
 import { DocBlock } from "./doc-block.model.js"
@@ -35,7 +36,7 @@ export const importSourceEtag = async (projectId: string): Promise<{ importId: s
 /** Chữ gốc theo mục, đúng thứ tự xuất hiện trong file. Block chưa gắn mục (`section_id` null) không trả. */
 export const buildImportSource = async (projectId: string, importId: string): Promise<ImportSourceResponse> => {
   const [blocks, profile] = await Promise.all([
-    DocBlock.find(filterOf(projectId)).sort({ "anchor.ordinal": 1 }).select("block_id kind level text rows section_id number_label anchor.xml_path").lean(),
+    DocBlock.find(filterOf(projectId)).sort({ "anchor.ordinal": 1 }).select("block_id kind level text rows section_id number_label image_ref anchor.xml_path").lean(),
     TemplateProfile.findOne({ projectId }, { heading_map: 1 }).lean()
   ])
   const levelOf = new Map(blocks.map((b) => [b.block_id, b.level ?? 0]))
@@ -56,7 +57,33 @@ export const buildImportSource = async (projectId: string, importId: string): Pr
       sections.set(b.section_id, section)
     }
     const text = b.kind === "table" ? tableText(tableRows(b, blocks)) : b.kind === "image" ? "" : b.text
-    section.blocks.push({ block_id: b.block_id, kind: b.kind, text })
+    section.blocks.push({ block_id: b.block_id, kind: b.kind, text, ...(b.kind === "image" && b.image_ref ? { image: b.image_ref } : {}) })
   }
   return { import_id: importId, sections: [...sections.values()] }
+}
+
+/** Kết quả tải một ảnh của file import cho màn đọc file. */
+export type ImportSourceImage =
+  | { ok: true; data: Buffer; contentType: string }
+  | { ok: false; reason: "not_found" | "unsupported" | "unavailable" }
+
+/**
+ * Bytes của ảnh `part` trong file gốc của lần import `importId` (màn đọc file hiện ảnh thật cạnh chữ). Chỉ trả ảnh thuộc một block ảnh
+ * của chính lần import đang có (không đọc part tuỳ ý trong file); import đã thay bằng lần khác ⇒ `not_found`.
+ */
+export const readImportSourceImage = async (projectId: string, importId: string, part: string): Promise<ImportSourceImage> => {
+  const doc = await latestImport(projectId)
+  if (!doc || String(doc._id) !== importId) return { ok: false, reason: "not_found" }
+  const owned = await DocBlock.exists({ ...filterOf(projectId), kind: "image", image_ref: part })
+  if (!owned) return { ok: false, reason: "not_found" }
+  let fileRef: string | null
+  try {
+    fileRef = await currentImportFileRef(projectId)
+  } catch {
+    return { ok: false, reason: "unavailable" }
+  }
+  if (!fileRef) return { ok: false, reason: "not_found" }
+  const read = await readImportImage(fileRef, part).catch(() => ({ ok: false as const, reason: "unavailable" as const }))
+  if (!read.ok) return { ok: false, reason: read.reason === "missing" ? "not_found" : read.reason }
+  return { ok: true, data: Buffer.from(read.image.data, "base64"), contentType: read.image.mime }
 }

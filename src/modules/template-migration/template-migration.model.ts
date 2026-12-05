@@ -5,6 +5,8 @@
  * `applying` chạy quá số lần phục hồi ⇒ `apply_failed` (giữ snapshot, chờ "khôi phục từ snapshot" ⇒ `failed`).
  * Huỷ được trước `applying`; `applying` kẹt thì job phục hồi (`recover-applying.ts`) chạy tiếp hoặc trả về `ready`. `ready` ghim `prepared_spine_version` + `prepared_source_sha256` để bước áp dụng biết dữ liệu có đổi không.
  */
+import type { ResolvedItem } from "./resolve-step.js"
+import type { HeadingStyle } from "../import/heading-styles.js"
 import mongoose, { Schema, Document } from "mongoose"
 import type { Op } from "../spine/op.types.js"
 import type { MigrationGroups, OldSectionData, TableShape } from "./classify.js"
@@ -47,6 +49,8 @@ interface MigrationToBase {
   language: string
   template_family: string | null
   headings: NewHeading[]
+  /** Style heading cấp 1–3 của file mẫu đích (đọc lúc chuẩn bị). Bản ghi cũ không có ⇒ FE dùng style mặc định. */
+  heading_styles?: HeadingStyle[]
 }
 
 /**
@@ -122,6 +126,8 @@ export interface ITemplateMigration extends Document {
   from: MigrationFrom
   to: MigrationTo
   pairing: PairingResult
+  /** Cặp hệ thống gợi ý lúc chuẩn bị (trước mọi sửa tay của BA) — "trả về gợi ý ban đầu" đọc ở đây. Bản ghi cũ không có. */
+  pairing_initial?: PairingResult
   /** Dữ liệu đầu vào của `classify` ngoài heading — lưu để phân nhóm lại khi BA sửa cặp mà không đọc lại file. */
   analysis: MigrationAnalysis
   groups: MigrationGroups
@@ -138,7 +144,7 @@ export interface ITemplateMigration extends Document {
   prepared_source_sha256: string | null
   ready_at: Date | null
   /** Kết quả bước AI (D8) theo mục — lưu để áp dụng lại không gọi (không trừ credit) lần hai. */
-  resolved_items: { id: string; original_choice: string; source_hash: string; choice: string; ops: Op[]; removed_custom_ids: string[]; notes: string | null }[]
+  resolved_items: ResolvedItem[]
   /** Đã chạy bước dịch (D9): Spine của dự án được ghi chữ đã dịch; phát hành đọc để không tạo bản tracked. */
   translated: boolean
   translated_units: MigrationTranslatedUnit[]
@@ -213,13 +219,15 @@ const templateMigrationSchema = new Schema<ITemplateMigration>(
           sha256: { type: String, required: true },
           language: { type: String, required: true },
           template_family: { type: String, default: null },
-          headings: { type: [Schema.Types.Mixed], default: [] }
+          headings: { type: [Schema.Types.Mixed], default: [] },
+          heading_styles: { type: [Schema.Types.Mixed], default: undefined }
         },
         opts
       ),
       required: true
     },
     pairing: { type: Schema.Types.Mixed, required: true },
+    pairing_initial: { type: Schema.Types.Mixed, default: undefined },
     analysis: { type: Schema.Types.Mixed, required: true },
     groups: { type: Schema.Types.Mixed, required: true },
     decisions: {

@@ -11,7 +11,7 @@
  * Định dạng: tiền tố + số, độ rộng = max(độ rộng mặc định, độ rộng dài nhất đang có) — `FN01..FN04` (S-4.4
  * cũ) cùng tồn tại với `FN001..` thì phần tử mới vẫn là `FN005`, không sinh thêm kiểu thứ ba.
  * `validations` lồng trong function: `<function id>-V<n>`, duy nhất trên toàn Spine (bất biến 3 coi id
- * validation là một không gian chung).
+ * validation là một không gian chung). `statements` (29148) cùng cách: `<function id>-S<n>`.
  */
 
 import type { Spine } from "./spine.types.js"
@@ -40,6 +40,8 @@ export const ID_FORMATS: Readonly<Record<string, IdFormat>> = Object.freeze({
   // FLF-365: mẫu IEEE 29148
   references: { prefix: "REF-", width: 2 },
   verifications: { prefix: "VER-", width: 2 },
+  // 29148: ràng buộc thiết kế / chuẩn / pháp lý
+  constraints: { prefix: "CON-", width: 2 },
   // FLF-390: sơ đồ triển khai
   deployment_nodes: { prefix: "DN", width: 2 },
   addendum: { prefix: "AD", width: 2 },
@@ -108,7 +110,7 @@ export const formatFor = (existing: readonly string[], fallback: IdFormat): IdFo
 }
 
 /** Collection này có được server cấp id không. */
-export const allocatesIds = (collection: string): boolean => collection === "validations" || collection === "states" || collection === "activity_nodes" || collection in ID_FORMATS
+export const allocatesIds = (collection: string): boolean => collection === "validations" || collection === "statements" || collection === "states" || collection === "activity_nodes" || collection in ID_FORMATS
 
 /**
  * Id mới cho một phần tử thêm vào `collection`. `parentId` chỉ dùng cho `validations` (id function cha), `activity_nodes` (id use case) và `states` (id entity).
@@ -121,6 +123,11 @@ export const allocateId = (spine: Spine, collection: string, parentId: string | 
     if (!parentId) return null
     const all = spine.functions.flatMap((f) => f.validations.map((v) => v.id))
     return nextIdIn(all, { prefix: `${parentId}-V`, width: 1 }, retiredFor("validations"))
+  }
+  if (collection === "statements") {
+    // 29148: câu yêu cầu lồng trong function: `<function id>-S<n>`, duy nhất trên toàn Spine (verification trỏ tới bằng id)
+    if (!parentId) return null
+    return nextIdIn(spine.functions.flatMap((f) => (f.statements ?? []).map((s) => s.id)), { prefix: `${parentId}-S`, width: 1 }, retiredFor("statements"))
   }
   if (collection === "states") {
     // Trạng thái lồng trong entity: `<entity id>-ST<n>`, duy nhất trên toàn Spine (transition tham chiếu bằng id)

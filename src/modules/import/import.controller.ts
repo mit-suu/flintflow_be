@@ -36,7 +36,7 @@ import { assertImportStatus } from "./import.service.js"
 import { IMPORT_STATUS_LABELS } from "./import.state.js"
 import { TemplateProfile } from "./template-profile.model.js"
 import * as reviewService from "./review.service.js"
-import { buildImportSource, importSourceEtag } from "./import-source.service.js"
+import { buildImportSource, importSourceEtag, readImportSourceImage } from "./import-source.service.js"
 import * as reuploadService from "./reupload.service.js"
 import * as stepPlanService from "./step-plan.service.js"
 import { authorizeMode1, mode1Handler, parseInput } from "./mode1.http.js"
@@ -125,6 +125,26 @@ export const getImportSource = mode1Handler(async (req, res) => {
   res.setHeader("Cache-Control", "private, no-cache")
   if (req.headers["if-none-match"]?.split(",").some((t) => t.trim() === etag || t.trim() === `W/${etag}`)) return res.status(304).end()
   return sendSuccess(res, 200, await buildImportSource(auth.projectId, importId))
+})
+
+/**
+ * Một ảnh của file import cho màn đọc file (`?import_id=&part=`, `part` lấy từ `GET /import/source`). Bytes của một part trong file
+ * gốc không đổi theo lần import ⇒ cache riêng tư dài. Định dạng không nhúng được (EMF…) ⇒ 415, storage lỗi tạm ⇒ 503.
+ */
+export const getImportSourceImage = mode1Handler(async (req, res) => {
+  const auth = await authorizeMode1(req)
+  const importId = typeof req.query.import_id === "string" ? req.query.import_id : ""
+  const part = typeof req.query.part === "string" ? req.query.part : ""
+  if (!importId || !part) throw new ApiError(400, "Thiếu import_id hoặc part", "VALIDATION_ERROR")
+  const image = await readImportSourceImage(auth.projectId, importId, part)
+  if (!image.ok) {
+    if (image.reason === "unsupported") throw new ApiError(415, "Hình này không xem trước được (định dạng không hỗ trợ).", "MEDIA_NOT_EMBEDDABLE")
+    if (image.reason === "unavailable") throw new ApiError(503, "Tạm thời không tải được hình - thử lại sau.", "IMAGE_UNAVAILABLE")
+    throw new ApiError(404, "Không tìm thấy hình này", "IMAGE_NOT_FOUND")
+  }
+  res.setHeader("Content-Type", image.contentType)
+  res.setHeader("Cache-Control", "private, max-age=86400")
+  return res.status(200).end(image.data)
 })
 
 export const patchMapping = mode1Handler(async (req, res) => {

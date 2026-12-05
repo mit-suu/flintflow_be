@@ -8,14 +8,14 @@ const profile = (extra: Partial<RuleProfile>): { ruleProfile: RuleProfile } => (
 const byRule = (flags: FlagCandidate[], id: string) => flags.filter((f) => f.rule_id === id)
 const block = (text: string) => ({ kind: "paragraph" as const, text, rows: null, image_ref: null })
 
-describe("template_section_migration_missing — mục không có trong bảng dữ liệu của mục khung", () => {
+describe("template_section_empty của mục thiếu sau đổi mẫu — mục không có trong bảng dữ liệu của mục khung", () => {
   const missing = new Set(["slot:security"])
 
   it("phần nhỏ của mẫu (slot) chưa có dữ liệu ⇒ cờ đỏ chặn phát hành; có dữ liệu ⇒ hết", () => {
     const empty = { ...base, custom_sections: [], common_requirements: [] }
-    expect(byRule(runDeterministicCheck(empty, [], profile({ templateMissing: missing })), "template_section_migration_missing").map((f) => [f.level, f.section_id])).toEqual([["red", "slot:security"]])
+    expect(byRule(runDeterministicCheck(empty, [], profile({ templateMissing: missing })), "template_section_empty").map((f) => [f.level, f.section_id])).toEqual([["red", "slot:security"]])
     const filled = { ...base, custom_sections: [], common_requirements: [{ id: "CR-1", category: "security", statement: "Passwords are stored hashed." }] }
-    expect(byRule(runDeterministicCheck(filled, [], profile({ templateMissing: missing })), "template_section_migration_missing")).toEqual([])
+    expect(byRule(runDeterministicCheck(filled, [], profile({ templateMissing: missing })), "template_section_empty")).toEqual([])
   })
 })
 

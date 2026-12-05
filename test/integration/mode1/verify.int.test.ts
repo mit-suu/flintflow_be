@@ -15,6 +15,7 @@ import { ChangeLocation } from "../../../src/modules/change-request/change-locat
 import { SpineLock } from "../../../src/modules/change-request/spine-lock.model.js"
 import { runVerify } from "../../../src/modules/change-request/verify.service.js"
 import { CONTRADICTION_CHOICES } from "../../../src/modules/change-request/clarify.service.js"
+import { MAX_REDO_PER_LOCATION } from "../../../src/modules/change-request/change-request.state.js"
 import { Spine } from "../../../src/modules/spine/spine.model.js"
 
 const NFR = "nfrs[id=NFR-01]"
@@ -280,7 +281,7 @@ describe("C-5 redo ≤ 2 rồi manual_fix", () => {
 describe("FLF-367 C-5 thấy mâu thuẫn ⇒ hỏi người yêu cầu", () => {
   const CONFLICT = "CR đặt thời gian phản hồi 1 giây, nhưng quy tắc mật khẩu ở mục Business Rules vẫn giả định 2 giây"
 
-  it("contradiction ⇒ awaiting_answers (không tới ready_to_submit), khoá giữ nguyên; trả lời ⇒ đề xuất lại, mâu thuẫn đã hỏi chỉ còn vàng", async () => {
+  it("contradiction ⇒ awaiting_answers (không tới ready_to_submit), khoá giữ nguyên; trả lời ⇒ đề xuất lại; mâu thuẫn đã quyết không hỏi lại", async () => {
     routeCr((p) => {
       if (clarifyPerf(p)) return clarifyPerf(p)
       if (p.includes("# CR Consistency"))
@@ -312,12 +313,21 @@ describe("FLF-367 C-5 thấy mâu thuẫn ⇒ hỏi người yêu cầu", () => 
     detail(await c.post(`${cr}/impact`))
     detail(await c.post(`${cr}/propose`))
     expect(promptsOf("# CR Propose").at(-1)).toContain(CONTRADICTION_CHOICES.vi[0])
-    // model nêu lại đúng mâu thuẫn đã hỏi ⇒ không hỏi lần nữa, chỉ ghi chú vàng
-    const done = detail(await c.post(`${cr}/verify`))
-    expect(done.change_request.status).toBe("ready_to_submit")
+    // FLF-519: model nêu lại đúng mâu thuẫn đã quyết ⇒ không hỏi lần nữa; AI sửa lại theo câu trả lời đã chọn (tối đa
+    // MAX_REDO_PER_LOCATION lần), hết lượt tự sửa thì chỉ còn ghi chú vàng
+    let done = detail(await c.post(`${cr}/verify`))
+    expect(done.change_request.status).toBe("proposing")
     expect(done.change_request.clarifications).toHaveLength(1)
+    const decided = done.locations.flatMap((l) => l.verify?.violations ?? []).filter((v) => v.rule === "contradiction_decided")
+    expect(decided.length).toBeGreaterThan(0)
+    expect(decided[0].message).toContain(CONTRADICTION_CHOICES.vi[0])
+    for (let i = 0; i < MAX_REDO_PER_LOCATION && done.change_request.status === "proposing"; i++) {
+      detail(await c.post(`${cr}/propose`))
+      done = detail(await c.post(`${cr}/verify`))
+      expect(done.change_request.clarifications).toHaveLength(1)
+    }
+    expect(done.change_request.status).toBe("ready_to_submit")
     expect(done.locations.flatMap((l) => l.verify?.ai_flags.map((f) => f.rule) ?? [])).toContain("contradiction")
-    expect(promptsOf("# CR Consistency")).toHaveLength(2)
   })
 
   it("prompt C-5 có phần tử liên quan ở section khác và đoạn văn giữ nguyên liên quan", async () => {

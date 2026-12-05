@@ -12,7 +12,7 @@ vi.mock("./doc-file.store.js", () => ({ docFileStore: () => ({ load: m.load, sav
 vi.mock("../render/assemble.service.js", () => ({ loadBaselineSpine: m.loadBaseline }))
 vi.mock("../render/project-docx-writer.js", () => ({ loadFixedTemplateContext: m.resolveCurrent }))
 vi.mock("./render-version.js", () => ({ renderVersionFile: m.render }))
-vi.mock("../spine/spine.schema.js", () => ({ spineSchema: { safeParse: (value: unknown) => ({ success: !!value, data: value }) } }))
+vi.mock("../spine/spine.schema.js", async (importOriginal) => ({ ...(await importOriginal<typeof import("../spine/spine.schema.js")>()), spineSchema: { safeParse: (value: unknown) => ({ success: !!value, data: value }) } }))
 vi.mock("../project/project.model.js", () => ({ TEMPLATE_INTENTS: ["fixed", "free"], Project: { findById: () => ({ lean: async () => ({ template_intent: "fixed" }) }) } }))
 vi.mock("../import/template-profile.model.js", () => ({ TemplateProfile: { findOne: m.profile } }))
 vi.mock("../import/convert-from-fpt.service.js", () => ({ CONVERT_STAMP_SOURCE: "convert" }))

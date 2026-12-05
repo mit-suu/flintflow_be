@@ -51,6 +51,18 @@ describe("allocateId", () => {
     expect(FIXTURE.functions.flatMap((f) => f.validations.map((v) => v.id))).not.toContain(id)
   })
 
+  it("statements lấy id <function>-S<n> duy nhất toàn Spine; constraints cấp CON-nn", () => {
+    const s = structuredClone(FIXTURE)
+    const fn = s.functions[0]
+    fn.statements = [{ id: `${fn.id}-S1`, text: "a" }]
+    expect(allocateId(s, "statements", fn.id)).toBe(`${fn.id}-S2`)
+    expect(allocateId(s, "statements", null)).toBeNull()
+    expect(allocateId(s, "constraints")).toBe("CON-01")
+    s.constraints = [{ id: "CON-01", kind: "design", statement: "x" }]
+    expect(allocateId(s, "constraints")).toBe("CON-02")
+    expect(allocatesIds("statements")).toBe(true)
+  })
+
   it("FLF-307: tài liệu upload đánh id khác khuôn mặc định ⇒ nối tiếp khuôn của tài liệu", () => {
     const s = structuredClone(FIXTURE)
     s.use_cases = ["UC-78", "UC-125", "UC-1", "UC-14"].map((id) => ({ ...FIXTURE.use_cases[0], id }))

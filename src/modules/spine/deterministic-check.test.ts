@@ -6,6 +6,7 @@ import { spineSchema } from "./spine.schema.js"
 import type { Change, Spine, StepStatus } from "./spine.types.js"
 import { NON_WAIVABLE_RULES, RULES, checkTableStructure, checkUseCaseName, isAccountAccessUseCase, runDeterministicCheck, useCaseNameIssues, type FlagCandidate, type RuleProfile } from "./deterministic-check.js"
 import { buildIdIndex, sectionKeyExists } from "./reference-fields.js"
+import { segmentHash } from "./segment-hash.js"
 import { renderedDiagramHash } from "./source-hash.js"
 import { createEmptySpine } from "./spine.repository.js"
 import { MODE1_RULE_PROFILE } from "../import/mode1-rule-profile.js"
@@ -29,17 +30,81 @@ const withSystemNameStep = (s: Spine, status: StepStatus): void => {
 }
 
 describe("RULES", () => {
-  it("17 luật đỏ + 32 luật vàng (tầng 3 theo luật: duplicate_name, vague_wording, source_missing; tầng 2: content_type_missing; mục mẫu chuẩn thiếu: standard_section_missing; theo flow 18/11: template_section_empty và original_text_mentions_changed đỏ, section_stale_at_baseline và section_awaiting_reaccept vàng; FLF-428: screen_no_actor; FLF-418: sequence_component_missing; FLF-278: template_section_absent / _empty; FLF-365: verification_orphan; FLF-366: original_text_mentions_changed; FLF-370: actor_generalization_missing; FLF-483: actor_no_usecase); mọi luật đỏ không waive được (FLF-329)", () => {
-    expect(RULES.filter((r) => r.level === "red")).toHaveLength(17)
+  it("16 luật đỏ + 38 luật vàng (luật câu chữ 29148: loophole, absolute_claim, tbd_left, must_not_shall, compound_requirement, statement_stale; tầng 3 theo luật: duplicate_name, vague_wording, source_missing; tầng 2: content_type_missing; mục mẫu chuẩn thiếu: standard_section_missing; theo flow 18/11: template_section_empty và original_text_mentions_changed đỏ, section_stale_at_baseline và section_awaiting_reaccept vàng; FLF-428: screen_no_actor; FLF-418: sequence_component_missing; FLF-278: template_section_absent / _empty; FLF-365: verification_orphan; FLF-366: original_text_mentions_changed; FLF-370: actor_generalization_missing; FLF-483: actor_no_usecase); mọi luật đỏ không waive được (FLF-329)", () => {
+    expect(RULES.filter((r) => r.level === "red")).toHaveLength(16)
     // FLF-177: thêm screen_placeholder (BUG-03), function_without_uc (BUG-12),
     // derived_from_changed_assumption (BUG-14); mode 1 §4.13: original_diagram_stale;
     // FLF-225: orphan_entity, unresolved_many_to_many (ERD); actor_generalization_invalid, actor_generalization_children_unlisted; screen_actor_ambiguous đã bỏ cùng làn của luồng màn;
-    // FLF-370: actor_generalization_missing; FLF-365: verification_orphan; FLF-366: original_text_mentions_changed; đổi mẫu: template_section_migration_missing (đỏ) + section_reference_after_migration (vàng)
+    // FLF-370: actor_generalization_missing; FLF-365: verification_orphan; FLF-366: original_text_mentions_changed; đổi mẫu: mục thiếu dùng chung template_section_empty (đỏ) + section_reference_after_migration (vàng)
     // FLF-418: sequence_component_missing
     // FLF-428: screen_no_actor
-    expect(RULES.filter((r) => r.level === "yellow")).toHaveLength(32)
+    expect(RULES.filter((r) => r.level === "yellow")).toHaveLength(38)
     expect([...NON_WAIVABLE_RULES].sort()).toEqual(RULES.filter((r) => r.level === "red").map((r) => r.rule_id).sort())
     expect(RULES.filter((r) => r.level === "yellow").every((r) => r.waivable)).toBe(true)
+  })
+})
+
+describe("runDeterministicCheck - dữ liệu 29148", () => {
+  it("mỗi category NFR một dòng: không throw, không thiếu số đo / dead_reference", () => {
+    const s = variant((x) => {
+      x.nfrs = [...x.nfrs, ...(["interface", "usability", "reliability", "performance", "security", "availability", "maintainability", "portability", "other"] as const).map((category, i) => ({
+        id: `NFR9${i}`, category, statement: `The system shall satisfy ${category} needs of users.`, kind: "quantitative" as const, metric: "m", threshold: "1", priority: null
+      }))]
+    })
+    expect(() => runDeterministicCheck(s)).not.toThrow()
+    const flags = runDeterministicCheck(s)
+    for (const rule of ["nfr_missing_number", "dead_reference", "render_error"]) expect(byRule(flags, rule), rule).toEqual([])
+  })
+
+  it("verification_orphan chấp nhận id của statement và constraint", () => {
+    const s = variant((x) => {
+      x.constraints = [{ id: "CON-01", kind: "design", statement: "Must use PostgreSQL" }]
+      x.functions[0].statements = [{ id: `${x.functions[0].id}-S1`, text: "The system shall do X." }]
+      x.verifications = [
+        { id: "VER-01", requirement_id: "CON-01", method: "inspection" },
+        { id: "VER-02", requirement_id: `${x.functions[0].id}-S1`, method: "test" },
+        { id: "VER-03", requirement_id: "NOPE-99", method: "test" }
+      ]
+    })
+    const orphans = byRule(runDeterministicCheck(s), "verification_orphan")
+    expect(orphans).toHaveLength(1)
+    expect(JSON.stringify(orphans[0])).toContain("NOPE-99")
+  })
+})
+
+describe("statement_stale", () => {
+  const withStatements = (): Spine =>
+    variant((x) => {
+      x.functions[0].statements = [{ id: `${x.functions[0].id}-S1`, text: "The system shall do X." }]
+    })
+  const change = (seq: number, path: string, txn = `t${seq}`) => ({ seq, path, before: null, value: null, step_id: null, txn })
+
+  it("không phải luật không waive được", () => {
+    expect(NON_WAIVABLE_RULES.has("statement_stale")).toBe(false)
+    expect(RULES.find((r) => r.rule_id === "statement_stale")).toMatchObject({ level: "yellow", waivable: true })
+  })
+
+  it("trigger / luồng / validation đổi sau lần ghi statements ⇒ cờ vàng; soạn lại statements ⇒ gỡ", () => {
+    const s = withStatements()
+    const id = s.functions[0].id
+    expect(byRule(runDeterministicCheck(s, [change(1, `functions[id=${id}].statements`)]), "statement_stale")).toEqual([])
+    for (const field of ["trigger", "normal", "abnormal", "validations[statement=x]"]) {
+      const flags = byRule(runDeterministicCheck(s, [change(1, `functions[id=${id}].statements`), change(2, `functions[id=${id}].${field}`)]), "statement_stale")
+      expect(flags, field).toHaveLength(1)
+      expect(flags[0]).toMatchObject({ level: "yellow", section_id: `function:${id}`, target_id: id })
+    }
+    const rewritten = runDeterministicCheck(s, [change(2, `functions[id=${id}].trigger`), change(3, `functions[id=${id}].statements`)])
+    expect(byRule(rewritten, "statement_stale")).toEqual([])
+    // cùng một transaction sửa cả hai ⇒ khớp
+    expect(byRule(runDeterministicCheck(s, [change(5, `functions[id=${id}].statements`, "tx"), change(6, `functions[id=${id}].trigger`, "tx")]), "statement_stale")).toEqual([])
+  })
+
+  it("chức năng không có statements, hoặc sửa field khác (name, priority) ⇒ không cờ", () => {
+    const s = withStatements()
+    const id = s.functions[0].id
+    expect(byRule(runDeterministicCheck(s, [change(1, `functions[id=${id}].priority`)]), "statement_stale")).toEqual([])
+    const plain = variant((x) => void (x.functions[0].statements = []))
+    expect(byRule(runDeterministicCheck(plain, [change(1, `functions[id=${plain.functions[0].id}].trigger`)]), "statement_stale")).toEqual([])
   })
 })
 
@@ -48,7 +113,7 @@ describe("runDeterministicCheck", () => {
     expect(red(runDeterministicCheck(FIXTURE))).toEqual([])
     expect(red(runDeterministicCheck(FIXTURE, [], { atBaseline: true }))).toEqual([])
     const yellowRules = new Set(runDeterministicCheck(FIXTURE).filter((f) => f.level === "yellow").map((f) => f.rule_id))
-    for (const r of yellowRules) expect(["screen_no_function", "screen_placeholder", "function_without_uc", "actor_generalization_missing"]).toContain(r)
+    for (const r of yellowRules) expect(["screen_no_function", "screen_placeholder", "function_without_uc", "actor_generalization_missing", "absolute_claim"]).toContain(r)
     // FLF-370: fixture có trước luật — Log In gắn thẳng cho 4 actor người, không có actor tổng quát ⇒ đúng một cờ, ở Log In
     expect(byRule(runDeterministicCheck(FIXTURE), "actor_generalization_missing").map((f) => f.target_id)).toEqual(["UC02"])
   })
@@ -1127,6 +1192,21 @@ describe("tầng 3 theo luật: vague_wording", () => {
     expect(NON_WAIVABLE_RULES.has("vague_wording")).toBe(true)
   })
 
+  it("câu shall của chức năng cũng bị quét: 'shall respond fast' ⇒ vague_wording đỏ", () => {
+    const flags = withText((s) => {
+      s.functions[0].statements = [{ id: `${s.functions[0].id}-S1`, text: "The system shall respond fast." }]
+    })
+    const hit = flags.find((f) => f.target_id === FIXTURE.functions[0].id)
+    expect(hit).toMatchObject({ level: "red", rule_id: "vague_wording" })
+    expect(hit?.message).toContain('"fast"')
+    // câu shall đo được thì không bị cờ
+    expect(
+      withText((s) => {
+        s.functions[0].statements = [{ id: `${s.functions[0].id}-S1`, text: "The system shall respond within 2 seconds." }]
+      }).filter((f) => f.target_id === FIXTURE.functions[0].id)
+    ).toEqual([])
+  })
+
   it("từ mơ hồ tiếng Việt (dấu dựng sẵn hay rời) và áp ở chế độ 1", () => {
     const flags = withText((s) => {
       s.functions[0].description = "Hệ thống phản hồi nhanh chóng, giao diện thân thiện."
@@ -1279,6 +1359,19 @@ describe("mức cờ theo business-flow 18/11", () => {
     expect(byRule(runDeterministicCheck(empty, [], { ruleProfile: profile }), "template_section_absent").every((f) => f.level === "yellow")).toBe(true)
   })
 
+  it("khung 29148: heading Availability riêng không trống khi đã có NFR availability; chưa có ⇒ vẫn đỏ, về bước NFR; khung khác không đổi", () => {
+    const section = { id: "CS31", heading: "3.5.2 Availability", level: 3, blocks: [], source: "import" as const }
+    const nfr = { id: "N91", category: "availability" as const, statement: "Monthly availability is at least 99.5 percent.", kind: "quantitative" as const, metric: "uptime", threshold: ">= 99.5 %", priority: null, source_ref: "test" }
+    const without = { ...FIXTURE, nfrs: FIXTURE.nfrs.filter((n) => n.category !== "availability"), custom_sections: [section] } as Spine
+    const withIt = { ...without, nfrs: [...without.nfrs, nfr] } as Spine
+    const ieee = profileOf(["fixed:1", "fixed:4.2.2", "slot:constraints", "custom:CS31"])
+    expect(byRule(runDeterministicCheck(without, [], { ruleProfile: ieee }), "template_section_empty")).toMatchObject([{ level: "red", section_id: "custom:CS31", remediation_step: "S-6.3" }])
+    expect(byRule(runDeterministicCheck(withIt, [], { ruleProfile: ieee }), "template_section_empty")).toEqual([])
+    // Khung không có ô chỉ 29148 mới có (FU, IEEE 830): mục riêng trống vẫn đỏ dù Spine có NFR availability, chủ cũ của mục riêng
+    const plain = profileOf(["fixed:1", "fixed:4.2.2", "custom:CS31"])
+    expect(byRule(runDeterministicCheck(withIt, [], { ruleProfile: plain }), "template_section_empty")).toMatchObject([{ section_id: "custom:CS31", remediation_step: "S-9.1" }])
+  })
+
   it("đoạn nguyên văn nhắc phần tử đã đổi ⇒ đỏ không waive", () => {
     expect(RULES.find((r) => r.rule_id === "original_text_mentions_changed")).toMatchObject({ level: "red", waivable: false })
     expect(NON_WAIVABLE_RULES.has("original_text_mentions_changed")).toBe(true)
@@ -1326,5 +1419,174 @@ describe("FLF-480: câu cờ không lộ mã yêu cầu", () => {
     const flags = byRule(runDeterministicCheck(spine, []), "source_missing").filter((f) => [FIXTURE.nfrs[0].id, FIXTURE.business_rules[0].id].includes(f.target_id ?? ""))
     expect(flags).toHaveLength(2)
     for (const f of flags) expect(f.message).not.toContain(f.target_id)
+  })
+})
+
+describe("luật câu chữ 29148 §5.2.7 (đều vàng, waive được)", () => {
+  const WORDING_RULES = ["loophole", "absolute_claim", "tbd_left", "must_not_shall", "compound_requirement"]
+  const fnId = FIXTURE.functions[0].id
+  /** Cờ của một luật trên chức năng đầu tiên sau khi đặt `description` (chữ tự do, không phải câu shall). */
+  const onDescription = (rule: string, text: string): FlagCandidate[] =>
+    byRule(runDeterministicCheck(variant((s) => (s.functions[0].description = text))), rule).filter((f) => f.target_id === fnId)
+  /** Cờ của một luật khi chức năng đầu tiên có các câu shall. */
+  const onStatement = (rule: string, ...texts: string[]): FlagCandidate[] =>
+    byRule(
+      runDeterministicCheck(variant((s) => (s.functions[0].statements = texts.map((text, i) => ({ id: `${fnId}-S${i + 1}`, text })))), []),
+      rule
+    ).filter((f) => f.target_id === fnId)
+
+  it("năm luật đều vàng, waive được, không nằm trong NON_WAIVABLE_RULES; vague_wording vẫn đỏ", () => {
+    for (const r of WORDING_RULES) {
+      expect(RULES.find((x) => x.rule_id === r), r).toMatchObject({ level: "yellow", waivable: true, at_baseline: false })
+      expect(NON_WAIVABLE_RULES.has(r), r).toBe(false)
+    }
+    expect(NON_WAIVABLE_RULES.has("vague_wording")).toBe(true)
+  })
+
+  it("fixture đầy đủ: dạng cấm hợp lệ ('must never', 'is never persisted', ', never from') không bị cờ; chỉ còn câu dùng always / never như khẳng định", () => {
+    const flags = runDeterministicCheck(FIXTURE)
+    for (const r of WORDING_RULES.filter((x) => x !== "absolute_claim")) expect(byRule(flags, r), r).toEqual([])
+    expect(byRule(flags, "absolute_claim").map((f) => f.target_id).sort()).toEqual(["FN010", "N02", "N10"].sort())
+  })
+
+  it("loophole: cụm EN và VI (dấu dựng sẵn, dấu rời, tuỳ / tùy) bị cờ vàng, nêu cụm", () => {
+    expect(onDescription("loophole", "The system shall export the report as appropriate.")[0]).toMatchObject({ level: "yellow", message: expect.stringContaining('"as appropriate"') })
+    expect(onDescription("loophole", "Output includes charts, including but not limited to bar charts.")).toHaveLength(1)
+    expect(onDescription("loophole", "Hệ thống phải xuất báo cáo khi cần.")[0].message).toContain('"khi cần"')
+    expect(onDescription("loophole", "Hệ thống gửi thư nếu có thể.".normalize("NFD"))).toHaveLength(1)
+    expect(onDescription("loophole", "Hạn mức tùy trường hợp")).toHaveLength(1)
+    expect(onDescription("loophole", "Hạn mức tuỳ trường hợp")).toHaveLength(1)
+    // cụm dài thắng cụm ngắn: một cụm một mục trong câu cờ
+    expect(onDescription("loophole", "Xuất báo cáo khi cần thiết.")[0].message).toContain('"khi cần thiết"')
+  })
+
+  it("loophole: không cờ ở ranh giới từ, 'khi cần thiết lập', tên riêng, ngoặc kép, 'as required by law', 'tuỳ theo vai trò'", () => {
+    expect(onDescription("loophole", "Hệ thống khi cần thiết lập kết nối thì mở cổng.")).toEqual([])
+    expect(onDescription("loophole", "The unnecessary step if needless is dropped.")).toEqual([])
+    expect(onDescription("loophole", 'Mode label is "If Possible".')).toEqual([])
+    expect(onDescription("loophole", "User opens the If Possible tab.")).toEqual([])
+    expect(onDescription("loophole", "Retention is kept as required by law.")).toEqual([])
+    expect(onDescription("loophole", "Quyền hiển thị tuỳ theo vai trò của người dùng.")).toEqual([])
+    // "etc." / "v.v." thuộc vague_wording (đỏ): không thành cờ loophole
+    expect(onDescription("loophole", "Reports, charts, etc.")).toEqual([])
+  })
+
+  it("absolute_claim: always / never / 100% / luôn luôn / không bao giờ bị cờ", () => {
+    expect(onDescription("absolute_claim", "The system shall always be available.")[0].message).toContain('"always"')
+    expect(onDescription("absolute_claim", "The system never fails to send mail.")).toHaveLength(1)
+    expect(onDescription("absolute_claim", "Hệ thống phải luôn luôn hoạt động.")).toHaveLength(1)
+    expect(onDescription("absolute_claim", "Hệ thống chạy không bao giờ lỗi.")).toHaveLength(1)
+    expect(onDescription("absolute_claim", "Delivers a 100% accurate result.")).toHaveLength(1)
+  })
+
+  it("absolute_claim: miễn trừ yêu cầu cấm ('shall never store…'), ngưỡng đo được, tên riêng, ngoặc kép; 'luôn' đơn lẻ không bị cờ", () => {
+    expect(onDescription("absolute_claim", "The system shall never store card numbers.")).toEqual([])
+    expect(onDescription("absolute_claim", "Hệ thống không bao giờ lưu số thẻ.")).toEqual([])
+    expect(onDescription("absolute_claim", "Stock can never be negative.")).toEqual([])
+    expect(onDescription("absolute_claim", "Hệ thống phải không bao giờ lưu mật khẩu.")).toEqual([])
+    expect(onDescription("absolute_claim", "100% of uploads complete within 5 seconds.")).toEqual([])
+    expect(onDescription("absolute_claim", "Tỉ lệ thành công phải đạt 100% khớp.")).toHaveLength(1)
+    expect(onDescription("absolute_claim", "The system shall always respond within 2 seconds.")).toEqual([])
+    expect(onDescription("absolute_claim", 'Mode "Always" keeps the screen on.')).toEqual([])
+    expect(onDescription("absolute_claim", "User picks Always or Never mode.")).toEqual([])
+    expect(onDescription("absolute_claim", "Hệ thống luôn hiển thị nút Lưu.")).toEqual([])
+    expect(onDescription("absolute_claim", "Giá trị tuyệt đối của số dư; hoàn toàn miễn phí.")).toEqual([])
+  })
+
+  it("tbd_left: TBD / chưa xác định bị cờ ở chức năng, NFR, ràng buộc, đặc điểm tác nhân", () => {
+    expect(onDescription("tbd_left", "Maximum file size: TBD.")[0].message).toContain('"tbd"')
+    expect(onDescription("tbd_left", "Size is to be determined.")).toHaveLength(1)
+    expect(onDescription("tbd_left", "Dung lượng tối đa: chưa xác định.")).toHaveLength(1)
+    const spine = variant((s) => {
+      s.nfrs[0].statement = "Response time is TBC"
+      s.constraints = [{ id: "CON-01", kind: "design", statement: "Database engine to be decided." }]
+      s.actors[0].characteristics = { expertise: "Chưa chốt nhóm trình độ" }
+    })
+    const flags = byRule(runDeterministicCheck(spine), "tbd_left")
+    expect(flags.map((f) => f.target_id).sort()).toEqual([FIXTURE.actors[0].id, "CON-01", FIXTURE.nfrs[0].id].sort())
+    expect(flags.every((f) => f.level === "yellow")).toBe(true)
+  })
+
+  it("tbd_left: không cờ ở mục TBD List (other_requirements kind=open_question), ngoặc kép, hay trạng thái hợp lệ ('chưa có tài khoản')", () => {
+    const spine = variant((s) => {
+      s.other_requirements = [
+        { id: "OR-01", kind: "open_question", statement: "Maximum file size: TBD." },
+        { id: "OR-02", kind: "risk", statement: "Vendor choice is TBD." }
+      ]
+      s.functions[0].description = 'Status label "TBD" is shown. Khách chưa có tài khoản thì đăng ký.'
+    })
+    const flags = byRule(runDeterministicCheck(spine), "tbd_left")
+    expect(flags.map((f) => f.target_id)).toEqual(["OR-02"])
+  })
+
+  it("ràng buộc: constraints[].statement bị quét cả loophole, absolute_claim, tbd_left; câu pháp lý mẫu 'pending confirmation' không bị cờ tbd_left", () => {
+    const flagged = (statement: string, rule: string) => {
+      const spine = variant((s) => {
+        s.constraints = [{ id: "CON-01", kind: "regulatory", statement }]
+      })
+      return byRule(runDeterministicCheck(spine), rule).filter((f) => f.target_id === "CON-01")
+    }
+    expect(flagged("The product complies with the data law where applicable.", "loophole")).toHaveLength(1)
+    expect(flagged("The gateway always accepts every payment request.", "absolute_claim")).toHaveLength(1)
+    expect(flagged("Retention period is to be determined.", "tbd_left")).toHaveLength(1)
+    const legal = "Personal data processing follows Decree 13/2023/ND-CP, pending confirmation by the customer's legal advisor."
+    for (const rule of ["tbd_left", "loophole", "absolute_claim"]) expect(flagged(legal, rule), rule).toEqual([])
+    expect(flagged("Scope pending confirmation with the payment provider.", "tbd_left")).toEqual([])
+  })
+
+  it("must_not_shall: chỉ quét câu shall; 'must' và 'must not' bị cờ, 'shall' / tên riêng / ngoặc kép không", () => {
+    expect(onStatement("must_not_shall", "The system must lock the account after 5 failed attempts.")[0]).toMatchObject({ level: "yellow", section_id: `function:${fnId}` })
+    expect(onStatement("must_not_shall", "The system mustn't show the password.")).toHaveLength(1)
+    expect(onStatement("must_not_shall", "The system shall lock the account after 5 failed attempts.")).toEqual([])
+    expect(onStatement("must_not_shall", 'The system shall show "must" as a label.')).toEqual([])
+    expect(onStatement("must_not_shall", "Items are ranked by Must, Should and Could.")).toEqual([])
+    // mô tả chức năng (không phải câu shall) không bị luật này soi
+    expect(onDescription("must_not_shall", "The user must confirm.")).toEqual([])
+    // tiếng Việt không có "must": "phải" không bị cờ
+    expect(onStatement("must_not_shall", "Hệ thống phải khoá tài khoản sau 5 lần sai.")).toEqual([])
+  })
+
+  it("compound_requirement: hai shall / phải hoặc một shall nối hai hành động bị cờ", () => {
+    expect(onStatement("compound_requirement", "The system shall validate the file and send a notification.")[0].message).toContain("send a notification")
+    expect(onStatement("compound_requirement", "The system shall validate the file and the system shall send a notification.")).toHaveLength(1)
+    expect(onStatement("compound_requirement", "The system shall accept or reject the upload.")).toHaveLength(1)
+    expect(onStatement("compound_requirement", "Hệ thống phải kiểm tra file và gửi thông báo.")).toHaveLength(1)
+    expect(onStatement("compound_requirement", "Hệ thống phải kiểm tra file, hệ thống phải gửi thông báo.")).toHaveLength(1)
+    expect(onStatement("compound_requirement", "Hệ thống phải lưu file đồng thời cập nhật nhật ký.")).toHaveLength(1)
+  })
+
+  it("compound_requirement: không cờ khi nối hai danh từ, lựa chọn trong một hành động, điều kiện đứng trước shall, ngoặc kép, 'phải' nghĩa khác", () => {
+    expect(onStatement("compound_requirement", "The system shall store the name and address.")).toEqual([])
+    expect(onStatement("compound_requirement", "The system shall accept PNG or JPG files.")).toEqual([])
+    expect(onStatement("compound_requirement", "When the file is valid and the user is signed in, the system shall send a notification.")).toEqual([])
+    expect(onStatement("compound_requirement", 'The system shall show "Terms and Conditions" before sign-up.')).toEqual([])
+    expect(onStatement("compound_requirement", "Hệ thống phải lưu họ tên và địa chỉ.")).toEqual([])
+    expect(onStatement("compound_requirement", "Khi tệp hợp lệ và người dùng đã đăng nhập, hệ thống phải gửi thông báo.")).toEqual([])
+    expect(onStatement("compound_requirement", "Nút nằm bên phải; đây không phải lỗi nên hệ thống phải giữ nguyên.")).toEqual([])
+  })
+
+  it("không cờ trên chữ nguyên văn khách (đoạn còn khớp dấu); sửa đoạn rồi thì cờ trở lại", () => {
+    const spine = variant((s) => (s.functions[0].description = "Export as appropriate. Status: TBD."))
+    const key = `functions:${fnId}`
+    const options = (hash: string) => ({
+      ruleProfile: { ...MODE1_RULE_PROFILE, sectionSegments: [{ section_id: "fixed:3.1.4", parts: [{ kind: "spine" as const, items: [key], source_hash: hash, blocks: [], mentions: [] }], known: [] }] }
+    })
+    const verbatim = runDeterministicCheck(spine, [], options(segmentHash(spine, [key])))
+    for (const r of ["loophole", "tbd_left"]) expect(byRule(verbatim, r).filter((f) => f.target_id === fnId), r).toEqual([])
+    const edited = runDeterministicCheck(spine, [], options("khac"))
+    for (const r of ["loophole", "tbd_left"]) expect(byRule(edited, r).filter((f) => f.target_id === fnId), r).toHaveLength(1)
+  })
+
+  it("yêu cầu hoãn (release = deferred) không bị cờ; không trùng vague_wording (một cụm một luật)", () => {
+    expect(byRule(runDeterministicCheck(variant((s) => Object.assign(s.functions[0], { description: "Export as appropriate.", release: "deferred" }))), "loophole")).toEqual([])
+    const flags = runDeterministicCheck(variant((s) => (s.functions[0].description = "Reports, charts etc. as soon as possible.")), [], { ruleProfile: MODE1_RULE_PROFILE })
+    expect(byRule(flags, "vague_wording").filter((f) => f.target_id === fnId)).toHaveLength(1)
+    for (const r of WORDING_RULES) expect(byRule(flags, r).filter((f) => f.target_id === fnId), r).toEqual([])
+  })
+
+  it("câu cờ không có 'FPT', không em dash, không lộ mã", () => {
+    const flags = onDescription("loophole", "Export as appropriate.")
+    expect(flags[0].message).not.toMatch(/FPT|—/)
+    expect(flags[0].message).not.toContain(fnId)
   })
 })

@@ -93,6 +93,21 @@ router.get("/:projectId/change-requests/pending-sections", authMiddleware, crCon
 
 /**
  * @swagger
+ * /api/v1/projects/{projectId}/flags/{flagId}/related:
+ *   get:
+ *     tags: [Change request]
+ *     summary: Chỗ liên quan của một cờ trước khi tạo CR - phần tử bị cờ + chỗ tham chiếu / nhắc tên (tất định, không credit)
+ *     parameters:
+ *       - $ref: '#/components/parameters/Mode1ProjectId'
+ *       - { in: path, name: flagId, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "`{ flag_id, target, locations[{ path, section_id, is_target }] }`" }
+ *       404: { description: FLAG_NOT_FOUND }
+ */
+router.get("/:projectId/flags/:flagId/related", authMiddleware, crController.flagRelatedLocations)
+
+/**
+ * @swagger
  * /api/v1/projects/{projectId}/documents/{documentId}/extract:
  *   post:
  *     summary: FLF-338 §3.6.1 — AI rút danh sách yêu cầu từ tài liệu tham khảo (một lượt EXTRACT_REQUIREMENTS, báo credit trước ở FE)
@@ -368,9 +383,9 @@ router.post("/:projectId/change-requests/:crId/amend", authMiddleware, crControl
  *       required: true
  *       content:
  *         application/json:
- *           schema: { type: object, required: [text], properties: { text: { type: string }, language: { type: string, enum: [vi, en] } } }
+ *           schema: { type: object, required: [text], properties: { text: { type: string }, language: { type: string, enum: [vi, en] }, location_id: { type: string, description: "Phần đề xuất đang chọn: lệnh sửa ⇒ soạn lại đúng phần đó" } } }
  *     responses:
- *       200: { description: "CrDetail + message { kind: amended } | { kind: answer, reply }" }
+ *       200: { description: "CrDetail + message { kind: amended } | { kind: redrafted, location_id } | { kind: answer, reply } (AI muốn hỏi lại ⇒ gộp vào CR: amended)" }
  *       409: { description: CR_INVALID_TRANSITION (lệnh sửa khi CR không gộp được) }
  */
 router.post("/:projectId/change-requests/:crId/messages", authMiddleware, crController.message)
@@ -431,7 +446,7 @@ router.patch("/:projectId/change-requests/:crId/locations/:locId", authMiddlewar
  *       - { in: query, name: kind, required: true, schema: { type: string, enum: [context, usecase, screen_flow, erd, sequence, activity, deployment] } }
  *       - { in: query, name: owner, schema: { type: string }, description: "Chủ của sơ đồ gắn phần tử (sequence ⇒ function, activity ⇒ use case)" }
  *       - { in: query, name: part, schema: { type: integer, default: 0 }, description: "Phần thứ mấy (use case tách theo feature); tổng số phần ở header X-Diagram-Parts" }
- *       - { in: query, name: variant, schema: { type: string, enum: [after, original], default: after }, description: "original = ảnh gốc của file ở khối đó" }
+ *       - { in: query, name: variant, schema: { type: string, enum: [after, original, at_proposal, current], default: after }, description: "original = ảnh gốc của file ở khối đó; at_proposal = hình lúc AI soạn (bản chụp trong xung đột); current = hình hiện tại (ảnh gốc, hoặc sơ đồ vẽ từ dữ liệu hiện tại)" }
  *       - { in: query, name: slot, schema: { type: string }, description: "FLF-511: khoá chỗ `<custom_id>:<thứ tự>` lấy từ `diagram_slots[].slot` của vị trí. Có ⇒ ảnh gốc / hình sau CR của đúng chỗ đó; `parts` = số phần của chỗ. Không có ⇒ khối đầu tiên khớp (loại, chủ)" }
  *     responses:
  *       200: { description: "image/png | image/jpeg; header X-Diagram-Parts = số phần" }

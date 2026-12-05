@@ -18,8 +18,8 @@ const loadCase = (file: string): { name: string; expected_personas: PersonaExpec
 }
 
 describe("fixtures/s3-eval", () => {
-  it("có đủ 4 ca, mỗi ca là Spine hợp lệ đứng ngay trước S-3.1", () => {
-    expect(CASES.sort()).toEqual(["bookbox.json", "flintflow.json", "mediqueue.json", "solo-signin.json"])
+  it("có đủ 5 ca, mỗi ca là Spine hợp lệ đứng ngay trước S-3.1", () => {
+    expect(CASES.sort()).toEqual(["bookbox.json", "fap.json", "flintflow.json", "mediqueue.json", "solo-signin.json"])
     for (const file of CASES) {
       const c = loadCase(file)
       expect(nextStep(c.spine)?.id, file).toBe("S-3.1")

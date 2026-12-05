@@ -423,7 +423,8 @@ const TARGET_COLLECTIONS = [
   "other_requirements",
   "glossary",
   "references",
-  "verifications"
+  "verifications",
+  "constraints"
 ] as const
 
 /** Số phần tử tối đa đưa vào prompt — không nạp cả Spine (coding-rules mục 3.6). */
@@ -964,7 +965,7 @@ const QUESTION_WORDS = /\b(?:what|why|how)\b/
  * đâu chặn luôn, lệnh bị bỏ). Lệnh lịch sự kết bằng "?" ("Thêm nút xuất Excel được không?") do lượt chat bắt lại qua
  * `edit_request` (`project/chat-session.service.ts`).
  */
-const isQuestion = (text: string): boolean => {
+export const isQuestion = (text: string): boolean => {
   if (text.endsWith("?")) return true
   const firstClause = text.split(/[,.;:!\n]/u)[0] ?? text
   return QUESTION_MARKERS.some((marker) => firstClause.includes(marker)) || QUESTION_WORDS.test(firstClause)

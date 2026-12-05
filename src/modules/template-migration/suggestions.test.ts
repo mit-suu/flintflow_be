@@ -160,6 +160,16 @@ describe("lựa chọn chọn sẵn theo từng loại", () => {
   })
 })
 
+describe("mục chữ tự do trống", () => {
+  it("không có lựa chọn AI và vẫn không bị đoán sẵn vào mục có cấu trúc (hợp tên tới đâu cũng vậy) ⇒ Không in ra", () => {
+    const { groups } = run(
+      [old("group:4.2", "4.2 Quality Attributes", 2), old("custom:c9", "Security notes", 3)],
+      [neu(0, "4.2 Quality Attributes", "group:4.2", 2), neu(1, "4.2.5 Security requirements", "fixed:4.2.4", 3)]
+    )
+    expect(groups.extra.find((e) => e.id === "e:custom:c9")).toMatchObject({ ai_choices: [], suggested: "drop_from_print", confidence: "high" })
+  })
+})
+
 describe("gợi ý Chuyển vào theo nghĩa (place-score)", () => {
   const baseOld = [old("group:4.2", "4.2 Quality Attributes", 2), old("slot:security", "4.2.4 Security", 3)]
   const baseNew = [neu(0, "4.2 Quality Attributes", "group:4.2", 2), neu(1, "4.2.5 Security requirements", "fixed:4.2.4", 3)]

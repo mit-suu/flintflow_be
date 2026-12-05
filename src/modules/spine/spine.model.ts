@@ -6,6 +6,7 @@
  */
 
 import mongoose, { Schema } from "mongoose"
+import { CONSTRAINT_KINDS, NFR_CATEGORIES, REQUIREMENT_ORGANIZATIONS, REQUIREMENT_RISKS, REQUIREMENT_STABILITIES } from "./spine.schema.js"
 
 const opts = { _id: false } as const
 const nullableString = { type: String, default: null }
@@ -31,6 +32,16 @@ const goalKpiSchema = new Schema(
   opts
 )
 
+// 29148: nhóm in cho tổ chức yêu cầu theo mode / stimulus
+const orgGroupSchema = new Schema(
+  {
+    key: { type: String, required: true },
+    label: { type: String, default: "" },
+    function_ids: { type: [String], default: [] }
+  },
+  opts
+)
+
 const projectSchema = new Schema(
   {
     name: { type: String, default: "" },
@@ -48,7 +59,11 @@ const projectSchema = new Schema(
     working_mode: { type: String, enum: ["fast", "coaching", null], default: null },
     review_mode: { type: String, enum: ["strict", "balanced", "fast", "milestones"], default: "balanced" },
     skip_confirm_sections: { type: [String], default: [] },
-    release_scope: { type: releaseScopeSchema, default: () => ({}) }
+    release_scope: { type: releaseScopeSchema, default: () => ({}) },
+    // 29148: thiếu = Spine cũ
+    limitations: { type: [String], default: undefined },
+    req_organization: { type: String, enum: REQUIREMENT_ORGANIZATIONS, default: undefined },
+    org_groups: { type: [orgGroupSchema], default: undefined }
   },
   opts
 )
@@ -103,6 +118,16 @@ const featureSchema = new Schema(
   opts
 )
 
+const actorCharacteristicsSchema = new Schema(
+  {
+    expertise: { type: String },
+    tech_proficiency: { type: String },
+    frequency: { type: String },
+    accessibility: { type: String }
+  },
+  opts
+)
+
 const actorSchema = new Schema(
   {
     id: { type: String, required: true },
@@ -112,7 +137,9 @@ const actorSchema = new Schema(
     flows_in: { type: [String], default: undefined },
     flows_out: { type: [String], default: undefined },
     parent_id: { type: String, default: undefined },
-    platforms: { type: [{ type: String, enum: ["web", "mobile"] }], default: undefined }
+    platforms: { type: [{ type: String, enum: ["web", "mobile"] }], default: undefined },
+    // 29148: đặc điểm nhóm người dùng
+    characteristics: { type: actorCharacteristicsSchema, default: undefined }
   },
   opts
 )
@@ -271,6 +298,19 @@ const functionInteractionSchema = new Schema(
   opts
 )
 
+// 29148 §5.2.7: câu yêu cầu của chức năng
+const requirementStatementSchema = new Schema(
+  {
+    id: { type: String, required: true },
+    condition: { type: String },
+    text: { type: String, default: "" },
+    constraint: { type: String },
+    rationale: { type: String },
+    source_ref: { type: String, default: undefined }
+  },
+  opts
+)
+
 const functionSchema = new Schema(
   {
     id: { type: String, required: true },
@@ -290,7 +330,12 @@ const functionSchema = new Schema(
     component_interactions: { type: [functionInteractionSchema], default: undefined },
     // FLF-365: bản phát hành (phân bổ yêu cầu) — thiếu = chưa phân bổ
     release: { type: String, default: undefined },
-    source_ref: { type: String, default: undefined }
+    source_ref: { type: String, default: undefined },
+    // 29148: câu yêu cầu tách riêng; lý do / rủi ro / độ ổn định (§5.2.8)
+    statements: { type: [requirementStatementSchema], default: undefined },
+    rationale: { type: String, default: undefined },
+    risk: { type: String, enum: REQUIREMENT_RISKS, default: undefined },
+    stability: { type: String, enum: REQUIREMENT_STABILITIES, default: undefined }
   },
   opts
 )
@@ -300,7 +345,7 @@ const nfrSchema = new Schema(
     id: { type: String, required: true },
     category: {
       type: String,
-      enum: ["interface", "usability", "reliability", "performance", "other"],
+      enum: NFR_CATEGORIES,
       required: true
     },
     statement: { type: String, default: "" },
@@ -309,7 +354,10 @@ const nfrSchema = new Schema(
     threshold: { type: String },
     priority,
     release: { type: String, default: undefined },
-    source_ref: { type: String, default: undefined }
+    source_ref: { type: String, default: undefined },
+    rationale: { type: String, default: undefined },
+    risk: { type: String, enum: REQUIREMENT_RISKS, default: undefined },
+    stability: { type: String, enum: REQUIREMENT_STABILITIES, default: undefined }
   },
   opts
 )
@@ -405,6 +453,17 @@ const deploymentLinkSchema = new Schema(
     from: { type: String, required: true },
     to: { type: String, required: true },
     protocol: { type: String }
+  },
+  opts
+)
+
+// 29148: ràng buộc thiết kế / chuẩn / pháp lý / phần cứng / giao diện
+const constraintSchema = new Schema(
+  {
+    id: { type: String, required: true },
+    kind: { type: String, enum: CONSTRAINT_KINDS, required: true },
+    statement: { type: String, default: "" },
+    source_ref: { type: String, default: undefined }
   },
   opts
 )
@@ -610,6 +669,7 @@ const spineSchema = new Schema(
     glossary: { type: [glossaryTermSchema], default: [] },
     references: { type: [referenceSchema], default: [] },
     verifications: { type: [verificationSchema], default: [] },
+    constraints: { type: [constraintSchema], default: [] },
     deployment_nodes: { type: [deploymentNodeSchema], default: [] },
     deployment_links: { type: [deploymentLinkSchema], default: [] },
     addendum: { type: [addendumSchema], default: [] },

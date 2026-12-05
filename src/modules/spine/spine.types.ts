@@ -74,6 +74,22 @@ export interface SpineProject {
    */
   skip_confirm_sections: string[]
   release_scope: ReleaseScope
+  /** ISO/IEC/IEEE 29148: giới hạn của sản phẩm (ngoài `release_scope`). Thiếu ⇒ `[]`. */
+  limitations?: string[]
+  /** 29148: cách tổ chức yêu cầu chức năng khi in mục 3 (thiếu ⇒ `feature`). */
+  req_organization?: RequirementOrganization
+  /** 29148: nhóm in cho tổ chức theo `mode` / `stimulus`; không đụng `Function.feature_id`. */
+  org_groups?: OrgGroup[]
+}
+
+/** 29148: các cách tổ chức yêu cầu chức năng. */
+export type RequirementOrganization = "feature" | "user_class" | "mode" | "stimulus"
+
+/** Nhóm in của yêu cầu (chế độ vận hành / kích thích). `function_ids` khoá tới `functions[].id`. */
+export interface OrgGroup {
+  key: string
+  label: string
+  function_ids: string[]
 }
 
 /** Phạm vi báo credit cần user xác nhận trước khi chạy tiếp (FLF-466 P08, business-flow §2 "Báo trước khi chạy hàng loạt"). */
@@ -144,6 +160,15 @@ export interface Actor {
    * nền tảng dự án. Chỉ có nghĩa với `kind = human`; vắng ⇒ chưa biết (mockup vẽ theo theme dự án).
    */
   platforms?: ScreenPlatform[]
+  /** 29148: đặc điểm nhóm người dùng (trình độ, mức dùng công nghệ, tần suất, nhu cầu tiếp cận). Thiếu = chưa ghi. */
+  characteristics?: ActorCharacteristics
+}
+
+export interface ActorCharacteristics {
+  expertise?: string
+  tech_proficiency?: string
+  frequency?: string
+  accessibility?: string
 }
 
 export interface Role {
@@ -333,10 +358,51 @@ export interface Function {
   release?: string | null
   /** Nguồn của yêu cầu do AI soạn (tài liệu, đoạn hoặc người yêu cầu). Thiếu = chưa ghi nguồn. */
   source_ref?: string | null
+  /** 29148: các câu yêu cầu (shall) tách riêng của chức năng. Thiếu ⇒ `[]`. */
+  statements?: RequirementStatement[]
+  /** 29148 §5.2.8: lý do của yêu cầu, rủi ro, độ ổn định. */
+  rationale?: string | null
+  risk?: RequirementRisk | null
+  stability?: RequirementStability | null
 }
 export type SpineFunction = Function
 
-export type NfrCategory = "interface" | "usability" | "reliability" | "performance" | "other"
+export type RequirementRisk = "low" | "medium" | "high"
+export type RequirementStability = "stable" | "volatile"
+
+/**
+ * 29148 §5.2.7: một câu yêu cầu của chức năng. `id` duy nhất trên toàn Spine (`<function id>-S<n>`); `text` là câu đầy đủ,
+ * `condition` là điều kiện kích hoạt, `constraint` là ràng buộc đo được.
+ */
+export interface RequirementStatement {
+  id: string
+  condition?: string
+  text: string
+  constraint?: string
+  rationale?: string
+  source_ref?: string | null
+}
+
+export type ConstraintKind = "design" | "standard" | "regulatory" | "hardware" | "interface"
+
+/** 29148: ràng buộc thiết kế / chuẩn / pháp lý / phần cứng / giao diện. `id` = `CON-01`… */
+export interface Constraint {
+  id: string
+  kind: ConstraintKind
+  statement: string
+  source_ref?: string | null
+}
+
+export type NfrCategory =
+  | "interface"
+  | "usability"
+  | "reliability"
+  | "performance"
+  | "security"
+  | "availability"
+  | "maintainability"
+  | "portability"
+  | "other"
 export type NfrKind = "quantitative" | "descriptive"
 
 export interface Nfr {
@@ -350,6 +416,10 @@ export interface Nfr {
   /** FLF-365: như `Function.release`. */
   release?: string | null
   source_ref?: string | null
+  /** 29148 §5.2.8: lý do của yêu cầu, rủi ro, độ ổn định. */
+  rationale?: string | null
+  risk?: RequirementRisk | null
+  stability?: RequirementStability | null
 }
 
 export type BusinessRuleTier = "high" | "detail"
@@ -682,6 +752,8 @@ export interface Spine {
   /** FLF-365 — Spine cũ không có ⇒ `[]`. */
   references: Reference[]
   verifications: Verification[]
+  /** 29148: ràng buộc (design / standard / regulatory / hardware / interface) — Spine cũ không có ⇒ `[]`. */
+  constraints: Constraint[]
   /** FLF-390 sơ đồ triển khai — Spine cũ không có ⇒ `[]`. */
   deployment_nodes: DeploymentNode[]
   deployment_links: DeploymentLink[]

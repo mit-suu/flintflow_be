@@ -2,7 +2,7 @@
 skill_id: verification-matrix
 kind: content
 version: 0.1.0
-description: "IEEE 29148 Verification - one verifications[] row per requirement with its method (Mode 1 slot:verification)"
+description: "IEEE 29148 Verification - one verifications[] row per requirement with its method (slot:verification, only when the template has this section)"
 provider: anthropic
 aiModel: claude-haiku-5-5
 maxTokens: 8192
@@ -13,6 +13,7 @@ reads:
   - "nfrs[]"
   - "business_rules[]"
   - "use_cases[]"
+  - "constraints[]"
 writes:
   - "verifications[]"
   - "assumptions[]"
@@ -22,7 +23,7 @@ stub: false
 ---
 # Verification matrix
 
-Covers **Verification** of an ISO/IEC/IEEE 29148 template (jam01 §4) - feeds `slot:verification` (Mode 1 only).
+Covers **Verification** of an ISO/IEC/IEEE 29148 template (jam01 §4) - feeds `slot:verification` (only when the template has this section).
 It renders as a matrix: Requirement · Method · Artifact · Status · Evidence. `references/*.md` are **not loaded at
 runtime**; rules are inlined.
 
@@ -32,7 +33,8 @@ status?, evidence? }`.
 ## Coverage
 
 Every requirement id in the Spine gets **exactly one** row: `functions[]`, `nfrs[]`, `business_rules[]`,
-`use_cases[]`. Check the projection first - a requirement that already has a row is updated with `set`, not added
+`use_cases[]`, `constraints[]`. A function that has `statements[]` gets **one row per statement** (its `requirement_id`
+is the statement id, e.g. `FN001-S1`) instead of one row for the function; a function without statements keeps one row. Check the projection first - a requirement that already has a row is updated with `set`, not added
 again. A row whose `requirement_id` is not in the Spine is an error (code rule `verification_orphan`): remove it
 only when the instruction says the requirement was dropped, otherwise fix the id.
 

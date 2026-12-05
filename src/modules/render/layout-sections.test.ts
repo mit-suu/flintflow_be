@@ -90,6 +90,16 @@ describe("placeSections - thứ tự theo file, chèn đầu mục FPT thiếu",
     expect(placed.find((p) => p.section_id === "custom:CS01")?.kind).toBe("continuation")
   })
 
+  it("layout cũ (chưa có phần nhỏ ràng buộc / chuẩn) trên Spine có constraints[]: vẫn dựng được, mục của file giữ thứ tự", () => {
+    const s = spine()
+    s.constraints = [{ id: "CON-01", kind: "design", statement: "Must run on PostgreSQL" }]
+    const placed = placeSections(s, LAYOUT)
+    const ids = placed.map((p) => p.section_id)
+    const fileOrder = ["fixed:1", "custom:CS01", "fixed:2.1", "feature:F-4", "function:FN01", "group:4", "fixed:4.2.3", "custom:CS02"]
+    expect(ids.filter((id) => fileOrder.includes(id))).toEqual(fileOrder)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
   it("mẫu bắt buộc (chế độ 3): không chèn heading ngoài mẫu - trừ chức năng mới dưới feature của nó (TechMart 11/11, user chốt)", () => {
     const s = spine()
     s.functions.push({ ...s.functions[0], id: "FN02", order: 1, name: "Quên mật khẩu" })
@@ -673,6 +683,107 @@ describe("phần nhỏ slot:* của mẫu khách (FLF-278 trên FLF-335/336)", (
     s.messages = []
     const empty = buildLayoutSections(s, { language: "en", fixedTemplate: true, layout }, [], { diagramPng: () => undefined })
     expect(empty.sections.find((x) => x.id === "slot:messages")!.blocks).toEqual([])
+  })
+
+  it("29148: câu yêu cầu và ràng buộc chỉ in khi khung có ô riêng của 29148; khung khác in như cũ", () => {
+    const s = spine()
+    s.functions[0].statements = [{ id: `${s.functions[0].id}-S1`, text: "The system shall verify the credentials." }]
+    s.constraints = [{ id: "CON-01", kind: "design", statement: "Runs in a web browser." }]
+    const base = [entry(0, "3 Functional requirements", 1, "slot:functional_requirements")]
+    const text = (layout: ReturnType<typeof entry>[], id: string, language = "en") => {
+      const { sections } = buildLayoutSections(s, { language, fixedTemplate: true, layout }, [], { diagramPng: () => undefined })
+      return JSON.stringify(sections.find((x) => x.id === id)?.blocks ?? "absent")
+    }
+    const ieee = [...base, entry(1, "6 Design constraints", 1, "slot:constraints")]
+    expect(text(ieee, "slot:functional_requirements")).toContain("The system shall verify the credentials.")
+    expect(text(ieee, "slot:constraints")).toContain("Runs in a web browser.")
+    expect(text(ieee, "slot:functional_requirements", "vi")).toContain("Câu yêu cầu")
+    // khung không có ô chỉ-29148: không in câu yêu cầu; slot:constraints vắng ⇒ không in
+    expect(text(base, "slot:functional_requirements")).not.toContain("The system shall verify")
+    expect(text(base, "slot:constraints")).toBe(JSON.stringify("absent"))
+  })
+
+  describe("29148 §9.6: nhóm yêu cầu lúc in theo project.org_groups", () => {
+    const grouped = (kind: "feature" | "user_class" | "mode" | "stimulus" | undefined, layoutExtra: ReturnType<typeof entry>[] = [entry(2, "3.2 Design constraints", 2, "slot:constraints")], language = "en") => {
+      const s = spine()
+      const base = s.functions[0]
+      s.functions = ["FN01", "FN02", "FN03", "FN04"].map((id, i) => ({ ...base, id, order: i, name: `Fn ${id}`, statements: id === "FN03" ? [{ id: "FN03-S1", text: "The system shall alert the operator." }] : undefined }))
+      if (kind) s.project.req_organization = kind
+      if (kind && kind !== "feature") {
+        s.project.org_groups = [
+          { key: "G1", label: "Lecturer", function_ids: ["FN01", "FN02"] },
+          { key: "G2", label: "Training Office", function_ids: ["FN03", "FN01"] }
+        ]
+      }
+      const before = s.functions.map((fn) => fn.feature_id)
+      const layout = [entry(0, "3 Requirements", 1, "group:req"), entry(1, "3.1 Functional requirements", 2, "slot:functional_requirements"), ...layoutExtra]
+      const built = buildLayoutSections(s, { language, fixedTemplate: true, layout }, [], { diagramPng: () => undefined })
+      expect(s.functions.map((fn) => fn.feature_id)).toEqual(before)
+      return built
+    }
+    // Mẫu bắt buộc: heading con trong thân thành dòng đậm (chỉ heading của mẫu vào mục lục); số vẫn nằm trong chữ
+    const headings = (blocks: Block[]) =>
+      blocks.flatMap((b) => (b.type === "heading" ? [b.text] : b.type === "paragraph" && b.runs.length === 1 && b.runs[0].bold ? [b.runs[0].text] : []))
+    const functionTables = (blocks: Block[]) =>
+      blocks
+        .filter((b): b is Extract<Block, { type: "table" }> => b.type === "table" && b.header[0][0].text === "ID" && b.header[1][0].text === "Requirement")
+        .map((t) => t.rows.map((r) => r[0][0].text))
+
+    for (const kind of ["user_class", "mode", "stimulus"] as const) {
+      it(`${kind}: mỗi nhóm một mục con đánh số tiếp, chức năng chưa vào nhóm nào ở nhóm "Other" cuối, không in lặp`, () => {
+        const { sections, numbers } = grouped(kind)
+        const fr = sections.find((x) => x.id === "slot:functional_requirements")!
+        expect(numbers.get("slot:functional_requirements")).toBe("3.1")
+        expect(headings(fr.blocks)).toEqual(["3.1.1 Lecturer", "3.1.2 Training Office", "3.1.3 Other"])
+        expect(functionTables(fr.blocks)).toEqual([["FN01", "FN02"], ["FN03"], ["FN04"]])
+        // câu yêu cầu đi theo nhóm của chức năng; mục sau (3.2) giữ số của nó
+        const tablesAfterTraining = JSON.stringify(fr.blocks.slice(fr.blocks.findIndex((b) => (b.type === "heading" && b.text === "3.1.2 Training Office") || (b.type === "paragraph" && b.runs[0]?.text === "3.1.2 Training Office"))))
+        expect(tablesAfterTraining).toContain("The system shall alert the operator.")
+        expect(JSON.stringify(fr.blocks.slice(0, fr.blocks.findIndex((b) => (b.type === "heading" && b.text === "3.1.2 Training Office") || (b.type === "paragraph" && b.runs[0]?.text === "3.1.2 Training Office"))))).not.toContain("alert the operator")
+        expect(numbers.get("slot:constraints")).toBe("3.2")
+      })
+    }
+
+    it("khung không phải mẫu bắt buộc: nhóm là heading thật cấp dưới mục chức năng", () => {
+      const s = spine()
+      s.project.req_organization = "mode"
+      s.project.org_groups = [{ key: "G1", label: "Online", function_ids: ["FN01"] }]
+      const layout = [entry(0, "3 Requirements", 1, "group:req"), entry(1, "3.1 Functional requirements", 2, "slot:functional_requirements"), entry(2, "3.2 Design constraints", 2, "slot:constraints")]
+      const fr = buildLayoutSections(s, { language: "en", layout }, [], { diagramPng: () => undefined }).sections.find((x) => x.id === "slot:functional_requirements")!
+      expect(fr.blocks.find((b) => b.type === "heading")).toEqual({ type: "heading", level: fr.level + 1, text: "3.1.1 Online" })
+    })
+
+    it("tiếng Việt: nhóm cuối là Khác", () => {
+      const { sections } = grouped("user_class", undefined, "vi")
+      expect(headings(sections.find((x) => x.id === "slot:functional_requirements")!.blocks).slice(-1)[0]).toBe("3.1.3 Khác")
+    })
+
+    it("feature hoặc chưa chọn: một bảng phẳng như cũ, không heading con", () => {
+      for (const kind of ["feature", undefined] as const) {
+        const { sections } = grouped(kind)
+        const fr = sections.find((x) => x.id === "slot:functional_requirements")!
+        expect(headings(fr.blocks)).toEqual([])
+        expect(functionTables(fr.blocks)).toEqual([["FN01", "FN02", "FN03", "FN04"]])
+      }
+    })
+
+    it("khung không phải 29148 (không có ô chỉ-29148): bỏ qua nhóm, in phẳng", () => {
+      const { sections } = grouped("user_class", [])
+      const fr = sections.find((x) => x.id === "slot:functional_requirements")!
+      expect(headings(fr.blocks)).toEqual([])
+      expect(functionTables(fr.blocks)).toEqual([["FN01", "FN02", "FN03", "FN04"]])
+    })
+
+    it("nhóm toàn id không còn trong Spine: in phẳng; mọi chức năng đã có nhóm: không có nhóm Other", () => {
+      const s = spine()
+      s.project.req_organization = "mode"
+      s.project.org_groups = [{ key: "G1", label: "Online", function_ids: ["FN99"] }]
+      const layout = [entry(0, "3 Requirements", 1, "group:req"), entry(1, "3.1 Functional requirements", 2, "slot:functional_requirements"), entry(2, "3.2 Design constraints", 2, "slot:constraints")]
+      const run = () => buildLayoutSections(s, { language: "en", fixedTemplate: true, layout }, [], { diagramPng: () => undefined }).sections.find((x) => x.id === "slot:functional_requirements")!.blocks
+      expect(headings(run())).toEqual([])
+      s.project.org_groups = [{ key: "G1", label: "Online", function_ids: ["FN01", "FN99"] }]
+      expect(headings(run())).toEqual(["3.1.1 Online"])
+    })
   })
 
   it("real FU template projects populated data into source Purpose, Scope and FR table", async () => {

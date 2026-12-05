@@ -13,32 +13,31 @@ const profile = (extra: Partial<RuleProfile>): { ruleProfile: RuleProfile } => (
 })
 const byRule = (flags: FlagCandidate[], id: string) => flags.filter((f) => f.rule_id === id)
 
-describe("template_section_migration_missing", () => {
+describe("template_section_empty", () => {
   const missing = new Set(["custom:CS01", "custom:CS02"])
 
-  it("mục còn trống / chỉ có chữ hướng dẫn ⇒ cờ đỏ không waive được; không kèm template_section_empty", () => {
+  it("mục còn trống / chỉ có chữ hướng dẫn ⇒ đúng một cờ đỏ không waive được mỗi mục, cùng câu cờ với mục trống lúc import", () => {
     const spine = spineWith([section("CS01", "[Describe the scope.]"), section("CS02", null)])
     const flags = runDeterministicCheck(spine, [], profile({ templateMissing: missing }))
-    const red = byRule(flags, "template_section_migration_missing")
+    const red = byRule(flags, "template_section_empty")
     expect(red.map((f) => [f.level, f.section_id])).toEqual([["red", "custom:CS01"], ["red", "custom:CS02"]])
-    expect(byRule(flags, "template_section_empty")).toEqual([])
-    expect(NON_WAIVABLE_RULES.has("template_section_migration_missing")).toBe(true)
+    expect(red.every((f) => f.message.endsWith("của mẫu chưa có nội dung"))).toBe(true)
+    expect(NON_WAIVABLE_RULES.has("template_section_empty")).toBe(true)
   })
 
-  it("viết xong thì cờ hết (chỉ mục đã viết); mục khác của mẫu vẫn bắn template_section_empty như cũ", () => {
+  it("viết xong thì cờ hết (chỉ mục đã viết); không có danh sách mục thiếu thì nhánh import vẫn bắt đúng mục trống đó", () => {
     const spine = spineWith([section("CS01", "Phạm vi của hệ thống gồm đăng nhập và báo cáo."), section("CS02", null)])
     const flags = runDeterministicCheck(spine, [], profile({ templateMissing: missing }))
-    expect(byRule(flags, "template_section_migration_missing").map((f) => f.section_id)).toEqual(["custom:CS02"])
+    expect(byRule(flags, "template_section_empty").map((f) => f.section_id)).toEqual(["custom:CS02"])
     const noMissing = runDeterministicCheck(spine, [], profile({}))
     expect(byRule(noMissing, "template_section_empty").map((f) => f.section_id)).toEqual(["custom:CS02"])
-    expect(byRule(noMissing, "template_section_migration_missing")).toEqual([])
   })
 
   it("recompute không tự đóng cờ khi mục chưa viết, và đóng khi đã viết", () => {
     const empty = spineWith([section("CS01", null), section("CS02", "Có chữ thật ở đây.")])
     const opts = profile({ templateMissing: new Set(["custom:CS01"]) })
     const first = planFlagOps({ ...empty, flags: [] }, runDeterministicCheck(empty, [], opts))
-    const opened = first.ops.filter((o) => o.op === "add" && (o.value as { rule_id: string }).rule_id === "template_section_migration_missing")
+    const opened = first.ops.filter((o) => o.op === "add" && (o.value as { rule_id: string }).rule_id === "template_section_empty")
     expect(opened).toHaveLength(1)
     const flag = (opened[0].value as { id: string })
     const again = planFlagOps({ ...empty, flags: [opened[0].value as never] }, runDeterministicCheck(empty, [], opts))
@@ -70,22 +69,22 @@ describe("section_reference_after_migration", () => {
   })
 })
 
-describe("template_section_migration_missing — tên mục trong câu cờ", () => {
+describe("template_section_empty của mục thiếu sau đổi mẫu — tên mục trong câu cờ", () => {
   const messageOf = (id: string, headings?: Map<string, string>) => {
     const spine = { ...spineWith([section("CS04", null)]), project: { ...base.project, form_factor: [] }, other_requirements: [], assumptions: [] }
     const flags = runDeterministicCheck(spine, [], profile({ templateMissing: new Set([id]), ...(headings ? { templateHeadings: headings } : {}) }))
-    return byRule(flags, "template_section_migration_missing").find((f) => f.section_id === id)?.message ?? ""
+    return byRule(flags, "template_section_empty").find((f) => f.section_id === id)?.message ?? ""
   }
 
   it("dùng heading của mẫu hiện tại, không chèn chữ dự phòng và không lặp chữ Mục", () => {
-    expect(messageOf("custom:CS04", new Map([["custom:CS04", "7 Document Conventions"]]))).toMatch(/^Mục "7 Document Conventions" có trong mẫu mới/)
-    expect(messageOf("slot:platforms", new Map([["slot:platforms", "6 Operating Environment"]]))).toMatch(/^Mục "6 Operating Environment" có trong mẫu mới/)
+    expect(messageOf("custom:CS04", new Map([["custom:CS04", "7 Document Conventions"]]))).toMatch(/^Mục "7 Document Conventions" của mẫu chưa có nội dung/)
+    expect(messageOf("slot:platforms", new Map([["slot:platforms", "6 Operating Environment"]]))).toMatch(/^Mục "6 Operating Environment" của mẫu chưa có nội dung/)
     // Mục khung mang số mục FPT nhưng tài liệu gọi bằng heading khác
     expect(messageOf("fixed:5.4", new Map([["fixed:5.4", "8 Data Retention"]]))).toMatch(/^Mục "8 Data Retention" /)
   })
 
   it("không biết heading thì không ra 'Mục mục riêng' hay 'một mục của tài liệu'", () => {
-    expect(messageOf("custom:CS04")).toMatch(/^Mục riêng "Heading CS04" có trong mẫu mới/)
+    expect(messageOf("custom:CS04")).toMatch(/^Mục riêng "Heading CS04" của mẫu chưa có nội dung/)
     expect(messageOf("slot:platforms")).not.toMatch(/^Mục mục|một mục của tài liệu/)
   })
 })

@@ -39,8 +39,8 @@ export const diagramPreviewQuerySchema = z.object({
   part: z.coerce.number().int().min(0).max(50).default(0),
   /** FLF-511: khoá chỗ `<custom_id>:<thứ tự>` (lấy từ `diagram_slots` của vị trí). Không có ⇒ khối đầu tiên khớp (loại, chủ) như cũ. */
   slot: z.string().trim().min(1).max(200).optional(),
-  /** `after` = sơ đồ FlintFlow sau CR (mặc định); `original` = ảnh gốc của file đang giữ ở chỗ đó */
-  variant: z.enum(["after", "original"]).default("after")
+  /** `after` = sơ đồ FlintFlow sau CR (mặc định); `original` = ảnh gốc của file đang giữ ở chỗ đó; `at_proposal` / `current` = hình lúc AI soạn / hiện tại cho so sánh 3 cột khi hai người sửa cùng lúc */
+  variant: z.enum(["after", "original", "at_proposal", "current"]).default("after")
 })
 
 /** Lý do từ chối group / đóng / huỷ — đủ dài để có nghĩa khi đọc lại lịch sử. */
@@ -143,7 +143,9 @@ export const changeLocationDtoSchema = z.object({
       comment_text: z.string().nullable(),
       spine_ops: z.array(z.unknown()),
       /** Mode 1 v3 phase 7: giả định AI đã dùng — người duyệt cần xác nhận. */
-      assumptions: z.array(z.string())
+      assumptions: z.array(z.string()),
+      /** Câu AI giải thích đề xuất cho người yêu cầu (ngôn ngữ chat); `null` với đề xuất cũ. */
+      explanation: z.string().nullable().optional()
     })
     .nullable(),
   manual: z.boolean(),
@@ -161,6 +163,8 @@ export const changeLocationDtoSchema = z.object({
   warning: z.object({ text: z.string(), reason: z.string() }).nullable().optional(),
   /** BA đã chọn "Vẫn làm" sau cảnh báo (`PATCH` với `action: "proceed"`). */
   kept_intent: z.boolean().optional(),
+  /** Có đề xuất AI người dùng vừa bỏ ⇒ "Đưa lại" một bấm (`PATCH … { action: "restore" }`), không phải gõ lại. */
+  can_restore: z.boolean().optional(),
   /** C-5 "giữ theo ý mình" (`PATCH` với `action: "keep"`): mã luật đã chấp nhận vi phạm; sau khi ghi, cờ đỏ thật hiện trên tài liệu. */
   kept_violations: z.array(z.string()).optional(),
   /** FLF-511 (chỉ đọc, hệ thống ghi): hình đích của phần tử mới đặt vào mục hình gốc này; `target` = khoá chỗ `<custom_id>:<thứ tự>` hoặc `new:<nhóm>`. */
@@ -217,7 +221,8 @@ export const changeGroupDtoSchema = z.object({
  */
 export const createChangeRequestSchema = z.strictObject({
   title: text(200),
-  description: text(5000),
+  /** FLF-519: CR tạo từ cờ (`flag_ids`) được để trống — mô tả lấy từ nội dung cờ; không có cờ thì bắt buộc như cũ. */
+  description: z.string().trim().max(5000).default(""),
   source: crSourceSchema.extend({ kind: z.enum(NEW_CR_SOURCE_KINDS) }),
   requester: text(200),
   preview_id: z.string().trim().min(1).max(100).optional(),
@@ -227,7 +232,7 @@ export const createChangeRequestSchema = z.strictObject({
   materials: z.array(z.strictObject({ name: text(200), text: text(CR_MATERIAL_MAX_CHARS * 2) })).max(5).optional(),
   /** FLF-445: nhóm cờ CR này sửa (cờ mở, cùng project). Phần tử / mục của các cờ thành đích C-3. */
   flag_ids: z.array(z.string().trim().min(1).max(100)).min(1).max(CR_MAX_FLAG_IDS).optional()
-})
+}).refine((b) => b.description.length > 0 || (b.flag_ids?.length ?? 0) > 0, { path: ["description"], message: "Too small: expected string to have >=1 characters" })
 
 /** `GET /projects/:id/change-requests?status=` */
 export const listChangeRequestsQuerySchema = z.object({ status: crStatusSchema.optional() })
@@ -331,7 +336,12 @@ export const answersRequestSchema = z.strictObject({ answers: z.array(z.string()
 export const amendRequestSchema = z.strictObject({ instruction: text(4000) })
 
 /** FLF-375: `POST …/:crId/messages` — tin nhắn trong lúc CR mở: lệnh sửa ⇒ gộp vào CR, câu hỏi ⇒ AI trả lời. */
-export const crMessageRequestSchema = z.strictObject({ text: text(4000), language: z.enum(["vi", "en"]).optional() })
+export const crMessageRequestSchema = z.strictObject({
+  text: text(4000),
+  language: z.enum(["vi", "en"]).optional(),
+  /** Phần đề xuất người dùng đang chọn (chip "Đang trả lời" ở ô chat): lệnh sửa ⇒ soạn lại đúng phần đó thay vì gộp vào CR. */
+  location_id: locationIdSchema.optional()
+})
 
 /** `POST …/:crId/materials` dạng JSON (dán chữ). Upload file dùng multipart `file`. */
 export const addMaterialRequestSchema = z.strictObject({ name: text(200), text: text(CR_MATERIAL_MAX_CHARS * 2) })
@@ -349,9 +359,10 @@ export const patchLocationRequestSchema = z
     reason: text(2000).optional(),
     /**
      * `keep` (C-5 "giữ theo ý mình"): chỉ chỗ `manual_fix` mà mọi lỗi là lỗi luật; `proceed` (C-4 "Vẫn làm"): chỗ AI đã
-     * cảnh báo - ghi `kept_intent` rồi AI soạn theo yêu cầu. Đi một mình, không kèm field khác.
+     * cảnh báo - ghi `kept_intent` rồi AI soạn theo yêu cầu; `restore` ("Đưa lại"): chép về đề xuất AI người dùng vừa bỏ
+     * (`can_restore`). Đi một mình, không kèm field khác.
      */
-    action: z.enum(["keep", "proceed"]).optional()
+    action: z.enum(["keep", "proceed", "restore"]).optional()
   })
   .refine((v) => Object.keys(v).length > 0, { message: "Cần ít nhất một field để sửa" })
   .refine((v) => v.action === undefined || (v.conclusion === undefined && v.reason === undefined), { message: "action đi một mình", path: ["action"] })

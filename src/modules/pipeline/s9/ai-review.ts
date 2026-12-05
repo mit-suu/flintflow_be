@@ -74,7 +74,11 @@ const PROFILES: Readonly<Record<ReviewProfile, ProfileDef>> = {
       { name: "fr_nfr_conflict", hint: "a function contradicts a non-functional requirement" },
       { name: "source_conflict", hint: "the SRS says something different from an uploaded source document (skip when no document is given)" },
       { name: "security_risk", hint: "missing authorization or sensitive data handling" },
-      { name: "ambiguity", hint: "vague or untestable wording, vague names" }
+      // 29148 §5.2.5 - §5.2.7: những lỗi câu chữ cần hiểu nghĩa nên không bắt được bằng danh sách từ (luật cố định ở deterministic-check)
+      { name: "design_in_requirement", hint: "a requirement states how to build it (technology, library, table, data structure) instead of the capability needed, and it is not a constraint the customer set" },
+      { name: "negative_statement", hint: "a requirement is phrased as a prohibition although a positive form is possible (\"shall not let X edit\" vs \"shall permit only Y to edit\"); a deliberate prohibition (security, safety) is fine" },
+      { name: "passive_voice", hint: "passive voice hides the actor (\"a confirmation email shall be sent\", \"Email sẽ được gửi\"); an active sentence is fine even with \"được\" (\"người dùng được phép...\")" },
+      { name: "ambiguity", hint: "vague or untestable wording, vague names; also a requirement no test could verify, and absolutes with no measure (completely, entirely, perfectly, every time, no errors, luôn, hoàn toàn, tuyệt đối, không lỗi) or must-like words (bắt buộc phải, cần phải) in a requirement" }
     ]
   },
   consistency: {

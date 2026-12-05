@@ -164,6 +164,49 @@
             "out"
           ],
           "additionalProperties": false
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "req_organization": {
+          "type": "string",
+          "enum": [
+            "feature",
+            "user_class",
+            "mode",
+            "stimulus"
+          ]
+        },
+        "org_groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": "string"
+              },
+              "function_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "required": [
+              "key",
+              "label",
+              "function_ids"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
@@ -438,6 +481,24 @@
                 "mobile"
               ]
             }
+          },
+          "characteristics": {
+            "type": "object",
+            "properties": {
+              "expertise": {
+                "type": "string"
+              },
+              "tech_proficiency": {
+                "type": "string"
+              },
+              "frequency": {
+                "type": "string"
+              },
+              "accessibility": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [
@@ -1119,6 +1180,84 @@
                 "type": "null"
               }
             ]
+          },
+          "statements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "condition": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "constraint": {
+                  "type": "string"
+                },
+                "rationale": {
+                  "type": "string"
+                },
+                "source_ref": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "text"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "rationale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "risk": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stability": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "stable",
+                  "volatile"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1154,6 +1293,10 @@
               "usability",
               "reliability",
               "performance",
+              "security",
+              "availability",
+              "maintainability",
+              "portability",
               "other"
             ]
           },
@@ -1203,6 +1346,45 @@
             "anyOf": [
               {
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rationale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "risk": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stability": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "stable",
+                  "volatile"
+                ]
               },
               {
                 "type": "null"
@@ -1697,6 +1879,48 @@
           "id",
           "requirement_id",
           "method"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "constraints": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "design",
+              "standard",
+              "regulatory",
+              "hardware",
+              "interface"
+            ]
+          },
+          "statement": {
+            "type": "string"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "statement"
         ],
         "additionalProperties": false
       }
@@ -2377,6 +2601,7 @@
     "custom_sections",
     "references",
     "verifications",
+    "constraints",
     "deployment_nodes",
     "deployment_links",
     "diagrams",

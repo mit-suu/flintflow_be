@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { createEmptySpine } from "../spine/spine.repository.js"
-import { bindFixedTemplateHeadings, isContentSlot, overlapsOf, slotHasData, slotOverlaps, suggestSlot, withSlotParents } from "./content-slots.js"
+import { bindFixedTemplateHeadings, bindFixedTemplateSlots, isContentSlot, overlapsOf, slotHasData, slotOverlaps, suggestSlot, withSlotParents } from "./content-slots.js"
 
 describe("content-slots (FLF-278 trên FLF-335/336)", () => {
   it("gợi ý theo tiêu đề mẫu IEEE; luật chặn cho mục Spine không có dữ liệu", () => {
@@ -22,6 +22,8 @@ describe("content-slots (FLF-278 trên FLF-335/336)", () => {
     expect(overlapsOf("fixed:1")).toContain("slot:scope")
     expect(slotOverlaps(["fixed:1", "slot:scope", "fixed:2.1"])).toEqual([["fixed:1", "slot:scope"]])
     expect(slotOverlaps(["slot:vision", "slot:scope"])).toEqual([])
+    // ràng buộc thiết kế có dữ liệu riêng (constraints[]), 4.2.4 không in nó
+    expect(slotOverlaps(["fixed:4.2.4", "slot:constraints"])).toEqual([])
     expect(withSlotParents(["slot:risks"])).toEqual(new Set(["slot:risks", "fixed:5.4"]))
   })
 
@@ -81,5 +83,25 @@ describe("slotHasData - loại yêu cầu chung ghi tự do (bug #3 FLF-447)", (
     const spine = { ...createEmptySpine(), common_requirements: [{ id: "COM-01", category: "Bảo mật", statement: "Argon2" }] }
     expect(slotHasData(spine, "slot:security")).toBe(true)
     expect(slotHasData(spine, "slot:localization")).toBe(false)
+  })
+})
+
+describe("slot:security đọc cả nfrs[security] (dự án mới)", () => {
+  const spine = {
+    ...createEmptySpine(),
+    nfrs: [{ id: "N31", category: "security" as const, statement: "ASVS level met.", kind: "quantitative" as const, metric: "ASVS requirements verified", threshold: "100 %", priority: null }]
+  }
+
+  it("security chỉ ở nfrs ⇒ phần nhỏ bảo mật có nội dung; NFR khác không tính", () => {
+    expect(slotHasData(spine, "slot:security")).toBe(true)
+    expect(slotHasData({ ...spine, nfrs: [{ ...spine.nfrs[0], category: "performance" as const }] }, "slot:security")).toBe(false)
+  })
+
+  it("heading Security / Bảo mật của mẫu bắt buộc vẫn gắn vào slot:security", () => {
+    const out = bindFixedTemplateSlots([
+      { heading_text: "3.3.1 Security", section_id: "unmapped", level: 3 },
+      { heading_text: "3.3.2 Bảo mật", section_id: "unmapped", level: 3 }
+    ])
+    expect(out.map((e) => e.section_id)).toEqual(["slot:security", "slot:security"])
   })
 })

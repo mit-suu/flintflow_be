@@ -31,11 +31,15 @@ export const directLocationCount = (spine: Spine, targets: readonly string[]): n
   return paths.size
 }
 
+/** FLF-519: mô tả CR từ cờ khi người dùng không gõ gì: nội dung từng cờ, mỗi cờ một dòng (cắt 5000 ký tự như DTO). */
+export const flagsDescription = (flags: readonly Pick<Flag, "message">[]): string =>
+  flags.map((f) => f.message.trim()).filter(Boolean).join("\n").slice(0, 5000)
+
 /**
  * Kiểm `flag_ids` rồi trả gợi ý của CR. Id không có trong Spine của project ⇒ 404 `FLAG_NOT_FOUND`; cờ đã đóng / giữ nguyên /
  * bỏ qua ⇒ 400 `FLAG_NOT_OPEN`. Không giới hạn số phần tử: C-3 liệt kê đủ, chi phí C-4 báo trước ở chi tiết CR.
  */
-export const seedFromFlags = (spine: Spine, flagIds: readonly string[]): { flagIds: string[]; seed: CrSeed } => {
+export const seedFromFlags = (spine: Spine, flagIds: readonly string[]): { flagIds: string[]; seed: CrSeed; description: string } => {
   const ids = [...new Set(flagIds)]
   const byId = new Map(spine.flags.map((f) => [f.id, f]))
   const missing = ids.filter((id) => !byId.has(id))
@@ -45,5 +49,5 @@ export const seedFromFlags = (spine: Spine, flagIds: readonly string[]): { flagI
   if (closed.length) {
     throw new Mode1Error("FLAG_NOT_OPEN", `Cờ ${closed.join(", ")} đã được xử lý - tải lại danh sách việc chờ quyết.`, { flag_ids: closed })
   }
-  return { flagIds: ids, seed: { instruction: null, ops: [], targets: flagTargets(spine, flags) } }
+  return { flagIds: ids, seed: { instruction: null, ops: [], targets: flagTargets(spine, flags) }, description: flagsDescription(flags) }
 }

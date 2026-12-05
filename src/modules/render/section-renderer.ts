@@ -15,7 +15,8 @@
  */
 
 import { displayUseCaseId } from "./usecase-display-ids.js"
-import { FIXED_SECTIONS } from "../spine/section-registry.js"
+import { FIXED_SECTIONS, nfrCategoriesOf } from "../spine/section-registry.js"
+import { constraintsOfSlot } from "../import/content-slots.js"
 import { svgTitleOf } from "../diagram/renderers/common.js"
 import { diagramLabelsFor } from "../diagram/renderers/labels.js"
 import { SYSTEM_LIFELINE } from "../spine/spine.schema.js"
@@ -37,7 +38,6 @@ import {
   VI_PHASE_LABELS,
   VI_SECTION_TITLES,
   LOCALIZATION_CATEGORIES,
-  SECURITY_CATEGORIES,
   assembleTextFor,
   commonCategoryIn,
   commonCategoryLabel,
@@ -49,8 +49,9 @@ import {
   sentencesFor,
   slotTextFor
 } from "./labels.js"
-import type { Change, DiagramKind, Message, Nfr, NfrCategory, OriginalDiagramKind, Spine } from "../spine/spine.types.js"
+import type { Change, DiagramKind, Message, Nfr, OriginalDiagramKind, Spine } from "../spine/spine.types.js"
 import { messageTypeLabel } from "../spine/message-type.js"
+import { isSecurityCommon, securityItemsOf } from "../spine/security-items.js"
 import { screenSpecOf } from "../diagram/renderers/screen-mockup.js"
 import { isPlaceholderText } from "../import/template-markers.js"
 import type { SOURCE_COLLECTIONS } from "../project/requirement-source.service.js"
@@ -204,6 +205,8 @@ export interface SectionRenderContext {
   useCaseIds?: ReadonlyMap<string, string>
   /** FLF-390: tài liệu có mục "Phân tán" (`slot:distribution`, mẫu IEEE) ⇒ sơ đồ triển khai in ở đó, không ở §4.1. */
   distributionSlot?: boolean
+  /** Khung 29148 (`isIeee29148Layout`): ô chức năng in thêm câu yêu cầu (`functions[].statements`). Mẫu khác không đặt. */
+  ieee29148?: boolean
   /** Preserve the fixed source outline; child slots own their data instead of the aggregate parent. */
   fixedTemplate?: boolean
   /**
@@ -212,6 +215,11 @@ export interface SectionRenderContext {
    */
   preferTable?: boolean
   representedSlots?: ReadonlySet<string>
+  /**
+   * Chữ heading của chính mục này trong mẫu bắt buộc (bỏ số gõ tay). Chỉ để quyết dữ liệu 29148 không có ô riêng (đặc điểm
+   * người dùng, giới hạn) có chỗ in dưới heading này hay không; không đặt ⇒ không in các dữ liệu đó.
+   */
+  headingTitle?: string
   /** Số hiệu hiển thị của chính section này, đã tính lúc assemble (§6.3). */
   number: string
   status?: RenderedSectionStatus
@@ -359,6 +367,39 @@ const productOverview = (spine: Spine, ctx: SectionRenderContext): Block[] => {
 
 // ─── §2 User Requirements ──────────────────────────────────────────
 
+const USER_CHARACTERISTICS_HEADING = /user characteristics|đặc điểm (?:của )?(?:nhóm )?người dùng/i
+const LIMITATIONS_HEADING = /limitations?|constraints?|giới hạn|ràng buộc/i
+
+/** Heading của mục trong mẫu bắt buộc khớp `pattern` (so chữ NFC). */
+const templateHeadingMatches = (ctx: SectionRenderContext, pattern: RegExp): boolean =>
+  !!ctx.fixedTemplate && !!ctx.headingTitle && pattern.test(ctx.headingTitle.normalize("NFC"))
+
+/**
+ * 29148 `actors[].characteristics`: bảng riêng dưới mục `fixed:2.1` chỉ khi heading của mục trong mẫu là dạng "User
+ * Characteristics / Đặc điểm người dùng". Mẫu FPT ("Actors") không thêm cột nào.
+ */
+const characteristicsBlocks = (spine: Spine, ctx: SectionRenderContext): Block[] => {
+  if (!templateHeadingMatches(ctx, USER_CHARACTERISTICS_HEADING)) return []
+  const actors = spine.actors.filter((a) => a.kind === "human" && a.characteristics && Object.values(a.characteristics).some((v) => !!v))
+  if (actors.length === 0) return []
+  const text = slotTextFor(ctx.language)
+  const value = (v: string | undefined): string => (v ? (text.characteristicValue[v] ?? v) : "")
+  return [
+    tableBlock(
+      [text.characteristics.actor, text.characteristics.expertise, text.characteristics.tech, text.characteristics.frequency, text.characteristics.accessibility],
+      actors.map((a) => [a.name, value(a.characteristics?.expertise), value(a.characteristics?.tech_proficiency), value(a.characteristics?.frequency), value(a.characteristics?.accessibility)]),
+      pathsOf("actors", actors)
+    )
+  ]
+}
+
+/** 29148 `project.limitations`: in dưới mục `fixed:4.2.4` khi heading mẫu là giới hạn / ràng buộc chung. */
+const limitationsBlocks = (spine: Spine, ctx: SectionRenderContext): Block[] => {
+  const items = (spine.project.limitations ?? []).filter((l) => l.trim())
+  if (items.length === 0 || !templateHeadingMatches(ctx, LIMITATIONS_HEADING)) return []
+  return [p(`${slotTextFor(ctx.language).limitations}:`), bulletList(items)]
+}
+
 const actorsTable = (spine: Spine, ctx: SectionRenderContext): Block[] => [
   ...(spine.actors.length === 0
     ? []
@@ -370,7 +411,8 @@ const actorsTable = (spine: Spine, ctx: SectionRenderContext): Block[] => [
         )
       ]),
   // Hình phân cấp actor (generalization) nằm ngay dưới bảng actor; chú thích = `<title>` của SVG (đã theo ngôn ngữ tài liệu)
-  ...diagramImages(spine, "usecase", undefined, ctx, "Actor Hierarchy", svgCaption, (d) => d.section === ACTOR_HIERARCHY_SECTION)
+  ...diagramImages(spine, "usecase", undefined, ctx, "Actor Hierarchy", svgCaption, (d) => d.section === ACTOR_HIERARCHY_SECTION),
+  ...characteristicsBlocks(spine, ctx)
 ]
 
 /** Chú thích hình SVG lấy từ `<title>` do renderer ghi: tên feature (use case) hoặc "Actor Hierarchy". */
@@ -870,8 +912,16 @@ const functionDetail = (spine: Spine, functionId: string, ctx: SectionRenderCont
 const nfrStatement = (n: Nfr, language?: string): string =>
   n.metric && n.threshold ? sentencesFor(language).nfrStatement(n.statement, n.metric, n.threshold) : n.statement
 
-const nfrList = (spine: Spine, category: NfrCategory, ctx: SectionRenderContext): Block[] => {
-  const items = spine.nfrs.filter((n) => n.category === category)
+/** NFR in vào mục §4 `sectionId` (mọi nhóm của mục, vd reliability + availability ở 4.2.2). */
+const nfrsOfSection = (spine: Spine, sectionId: string, ctx?: SectionRenderContext): Nfr[] => {
+  const categories = nfrCategoriesOf(sectionId)
+  // Mẫu bắt buộc có heading Bảo mật (`slot:security`): NFR bảo mật in ở đó, không in trùng ở mục §4 gộp
+  const securityElsewhere = !!ctx?.fixedTemplate && !!ctx.representedSlots?.has("slot:security")
+  return spine.nfrs.filter((n) => categories.includes(n.category) && !(securityElsewhere && n.category === "security"))
+}
+
+const nfrList = (spine: Spine, sectionId: string, ctx: SectionRenderContext): Block[] => {
+  const items = nfrsOfSection(spine, sectionId, ctx)
   return items.length === 0 ? [] : [bulletList(items.map((n) => nfrStatement(n, fptLanguage(ctx))), pathsOf("nfrs", items))]
 }
 
@@ -880,8 +930,8 @@ const nfrList = (spine: Spine, category: NfrCategory, ctx: SectionRenderContext)
  * cột ID ⇒ cột "Mã" của bảng file nhận đúng mã khi ghép cột (`file-table.ts`, `projectTableColumns`); bảng mặc định của mẫu
  * FPT / mode 2 giữ 4 cột như cũ. Mức ưu tiên dịch theo ngôn ngữ tài liệu ở mọi layout (trước đây chỉ mẫu FPT ⇒ in "must").
  */
-const nfrTable = (spine: Spine, category: NfrCategory, ctx: SectionRenderContext): Block[] => {
-  const items = spine.nfrs.filter((n) => n.category === category)
+const nfrTable = (spine: Spine, sectionId: string, ctx: SectionRenderContext): Block[] => {
+  const items = nfrsOfSection(spine, sectionId, ctx)
   if (items.length === 0) return []
   const withId = ctx.functionLayout !== "fpt" && (!!ctx.fixedTemplate || !!ctx.preferTable)
   const priorityCell = (n: Nfr) => (n.priority ? enumLabel(ctx.language, "priority", n.priority) : "")
@@ -962,20 +1012,20 @@ const blocksFor = (spine: Spine, sectionId: string, ctx: SectionRenderContext): 
     case "fixed:3.1.5":
       return erd(spine, ctx)
     case "fixed:4.1":
-      return [...nfrList(spine, "interface", ctx), ...(ctx.distributionSlot ? [] : deploymentBlocks(spine, ctx))]
+      return [...nfrList(spine, "fixed:4.1", ctx), ...(ctx.distributionSlot ? [] : deploymentBlocks(spine, ctx))]
     case "fixed:4.2.1":
-      return nfrTable(spine, "usability", ctx)
+      return nfrTable(spine, "fixed:4.2.1", ctx)
     case "fixed:4.2.2":
-      return nfrTable(spine, "reliability", ctx)
+      return nfrTable(spine, "fixed:4.2.2", ctx)
     case "fixed:4.2.3":
-      return nfrTable(spine, "performance", ctx)
+      return nfrTable(spine, "fixed:4.2.3", ctx)
     case "fixed:4.2.4":
-      return nfrTable(spine, "other", ctx)
+      return [...nfrTable(spine, "fixed:4.2.4", ctx), ...limitationsBlocks(spine, ctx)]
     case "fixed:5.1":
       return ctx.fixedTemplate && ctx.representedSlots?.has("slot:business_rules") ? [] : businessRulesDetail(spine, ctx)
     case "fixed:5.2":
       return commonRequirements(ctx.fixedTemplate ? { ...spine, common_requirements: spine.common_requirements.filter((c) =>
-        !(ctx.representedSlots?.has("slot:security") && commonCategoryIn(c.category, SECURITY_CATEGORIES)) &&
+        !(ctx.representedSlots?.has("slot:security") && isSecurityCommon(c)) &&
         !(ctx.representedSlots?.has("slot:localization") && commonCategoryIn(c.category, LOCALIZATION_CATEGORIES))) } : spine, ctx)
     case "fixed:5.3":
       return ctx.fixedTemplate && ctx.representedSlots?.has("slot:messages") ? [] : messagesList(spine, ctx)
@@ -1307,6 +1357,84 @@ const commonOf = (spine: Spine, categories: readonly string[], ctx: SectionRende
   return [tableBlock([text.category, text.statement], items.map((c) => [commonCategoryCell(c.category, ctx), c.statement]))]
 }
 
+/**
+ * `slot:security`: NFR bảo mật (dự án mới) rồi yêu cầu chung bảo mật cũ (Spine cũ / file import) - một bảng Loại | Nội dung.
+ * NFR có số đo ⇒ câu ghép nội dung + chỉ số + ngưỡng như ở mục §4.
+ */
+const securityBlocks = (spine: Spine, ctx: SectionRenderContext): Block[] => {
+  const { nfrs, common } = securityItemsOf(spine)
+  if (nfrs.length + common.length === 0) return []
+  const text = slotTextFor(ctx.language)
+  const nfrCategory = enumLabel(ctx.language, "common_category", "security")
+  return [
+    tableBlock(
+      [text.category, text.statement],
+      [...nfrs.map((n) => [nfrCategory, nfrStatement(n, ctx.language)]), ...common.map((c) => [commonCategoryCell(c.category, ctx), c.statement])]
+    )
+  ]
+}
+
+/**
+ * 29148 §5.2.7-5.2.8 (chỉ khung 29148): bảng câu yêu cầu của mọi chức năng đã có `statements`. Lý do: của câu, rỗng thì lấy
+ * lý do chung của chức năng (ở câu đầu); cột Rủi ro / Độ ổn định (của chức năng) chỉ in khi có chức năng ghi.
+ */
+const statementBlocks = (spine: Spine, ctx: SectionRenderContext, scope: readonly Spine["functions"][number][] = spine.functions): Block[] => {
+  const fns = [...scope].filter((fn) => !isTemplateSlotName(fn.name) && (fn.statements ?? []).length > 0).sort((a, b) => a.order - b.order)
+  if (fns.length === 0) return []
+  const text = slotTextFor(ctx.language)
+  const head = text.requirementStatement
+  const showRisk = fns.some((fn) => fn.risk)
+  const showStability = fns.some((fn) => fn.stability)
+  const rows = fns.flatMap((fn) =>
+    (fn.statements ?? []).map((s, i) => [
+      s.id,
+      s.text,
+      s.rationale || (i === 0 ? (fn.rationale ?? "") : ""),
+      ...(showRisk ? [i === 0 && fn.risk ? (text.riskLevel[fn.risk] ?? fn.risk) : ""] : []),
+      ...(showStability ? [i === 0 && fn.stability ? (text.stabilityValue[fn.stability] ?? fn.stability) : ""] : [])
+    ])
+  )
+  return [tableBlock([head.id, head.statement, head.rationale, ...(showRisk ? [head.risk] : []), ...(showStability ? [head.stability] : [])], rows, fns.flatMap((fn) => (fn.statements ?? []).map(() => `functions[id=${fn.id}]`)))]
+}
+
+const functionTable = (fns: readonly Spine["functions"][number][]): Block =>
+  tableBlock(
+    ["ID", "Requirement", "Priority"],
+    fns.map((fn) => [
+      fn.id,
+      [fn.name, fn.description, fn.trigger, ...fn.normal, ...fn.abnormal, ...fn.validations.map((v) => v.statement)].filter(Boolean).join("\n"),
+      fn.priority ?? ""
+    ])
+  )
+
+/**
+ * 29148 §9.6: nhóm chức năng theo `project.org_groups` khi `req_organization` là user_class / mode / stimulus. Chức năng nằm ở
+ * nhiều nhóm chỉ in ở nhóm đầu; id không còn trong Spine bị bỏ; chức năng không thuộc nhóm nào thành nhóm cuối ("Other").
+ * `null` = in phẳng như cũ (feature, rỗng, hoặc không có nhóm nào dùng được).
+ */
+const requirementGroups = (
+  spine: Spine,
+  printable: readonly Spine["functions"][number][],
+  otherLabel: string
+): { label: string; functions: Spine["functions"][number][] }[] | null => {
+  const kind = spine.project.req_organization
+  if (kind !== "user_class" && kind !== "mode" && kind !== "stimulus") return null
+  const byId = new Map(printable.map((fn) => [fn.id, fn]))
+  const placed = new Set<string>()
+  const groups = (spine.project.org_groups ?? []).flatMap((g) => {
+    const functions = g.function_ids.flatMap((id) => {
+      const fn = byId.get(id)
+      if (!fn || placed.has(id)) return []
+      placed.add(id)
+      return [fn]
+    })
+    return functions.length ? [{ label: g.label, functions }] : []
+  })
+  if (groups.length === 0) return null
+  const rest = printable.filter((fn) => !placed.has(fn.id))
+  return rest.length ? [...groups, { label: otherLabel, functions: rest }] : groups
+}
+
 const slotBlocks = (spine: Spine, slotId: string, ctx: SectionRenderContext): Block[] => {
   const text = slotTextFor(ctx.language)
   const { project } = spine
@@ -1351,12 +1479,16 @@ const slotBlocks = (spine: Spine, slotId: string, ctx: SectionRenderContext): Bl
       return [tableBlock([text.feature, text.functions], rows)]
     }
     case "slot:functional_requirements": {
-      const rows = [...spine.functions].filter((fn) => !isTemplateSlotName(fn.name)).sort((a, b) => a.order - b.order).map((fn) => [
-        fn.id,
-        [fn.name, fn.description, fn.trigger, ...fn.normal, ...fn.abnormal, ...fn.validations.map((v) => v.statement)].filter(Boolean).join("\n"),
-        fn.priority ?? ""
+      const printable = [...spine.functions].filter((fn) => !isTemplateSlotName(fn.name)).sort((a, b) => a.order - b.order)
+      if (printable.length === 0) return []
+      const groups = ctx.ieee29148 ? requirementGroups(spine, printable, text.otherGroup) : null
+      if (!groups) return [functionTable(printable), ...(ctx.ieee29148 ? statementBlocks(spine, ctx) : [])]
+      // 29148 §9.6: nhóm theo cách tổ chức đã chọn, chỉ lúc in (không đổi `feature_id`). Mục con đánh số tiếp số của mục cha
+      return groups.flatMap((g, i) => [
+        heading(ctx.number ? `${ctx.number}.${i + 1} ${g.label}` : g.label, 2),
+        functionTable(g.functions),
+        ...statementBlocks(spine, ctx, g.functions)
       ])
-      return rows.length ? [tableBlock(["ID", "Requirement", "Priority"], rows)] : []
     }
     case "slot:platforms":
       return project.form_factor.length
@@ -1414,8 +1546,21 @@ const slotBlocks = (spine: Spine, slotId: string, ctx: SectionRenderContext): Bl
           ]
         : []
     }
+    // 29148: ràng buộc thiết kế / tuân thủ tiêu chuẩn — chưa có dữ liệu ⇒ ô rỗng (không in bảng)
+    case "slot:constraints":
+    case "slot:standards": {
+      const rows = constraintsOfSlot(spine, slotId)
+      return rows.length
+        ? [
+            tableBlock(
+              [text.constraint.id, text.constraint.kind, text.constraint.statement, text.constraint.source],
+              rows.map((c) => [c.id, text.constraintKind[c.kind] ?? c.kind, c.statement, c.source_ref ?? ""])
+            )
+          ]
+        : []
+    }
     case "slot:security":
-      return commonOf(spine, SECURITY_CATEGORIES, ctx)
+      return securityBlocks(spine, ctx)
     case "slot:localization":
       return commonOf(spine, LOCALIZATION_CATEGORIES, ctx)
     case "slot:analysis_models":

@@ -32,15 +32,17 @@ import { assertCrStatus, transitionCr } from "./change-request.service.js"
 import { regroup } from "./group.service.js"
 import { ChangeLocation, type IChangeLocation } from "./change-location.model.js"
 import { answersText, crHeader, crQuery, glossaryText, missingInfoText, relevantMaterialsText, truncate } from "./cr-context.js"
-import { addedElements, elementValue, isArrayPath, isSectionTarget, opElement, snapshotOf, systemRenameTarget, valueText, wholeWordRegex } from "./spine-location.js"
+import { addedElements, elementValue, isArrayPath, isSectionTarget, opElement, snapshotOf, systemRenameTarget, unchangedSince, valueText, wholeWordRegex } from "./spine-location.js"
 import { isDiagramLocation, refreshDiagramLocations } from "./diagram-location.js"
 import { diagramSlotsText } from "./diagram-plan.js"
 import type { DiagramTarget } from "./diagram-target.js"
 import { reassignDuplicateIds } from "./new-ids.js"
 import { approvedBatch, proposeUseCaseBatch } from "./add-use-case.service.js"
 import { elementText } from "./location-display.js"
+import { pathLabel } from "../spine/human-labels.js"
 import { directHit } from "./word-diff.js"
-import { crDocumentLanguage, documentLanguageText } from "./cr-language.js"
+import { chatLanguageText, crDocumentLanguage, crReplyLanguage, crRequesterText, documentLanguageText } from "./cr-language.js"
+import { accountLocaleOf } from "../user/account-locale.js"
 import { elementSchemasText } from "./element-schemas.js"
 import { loadOutOfScopeSections, outOfScopeKind, type OutOfScopeKind } from "./out-of-scope.js"
 import { COUNT_COLLECTIONS, type CountCollection } from "./count-mentions.js"
@@ -322,6 +324,7 @@ export const plainProposal = (out: ProposalOut): ProposalOut => ({
   reason: plain(out.reason),
   ...(out.comment_text !== undefined ? { comment_text: plain(out.comment_text) } : {}),
   assumptions: out.assumptions.map(plain),
+  ...(out.explanation !== undefined ? { explanation: plain(out.explanation) } : {}),
   ...(out.warning ? { warning: { text: plain(out.warning.text), reason: plain(out.warning.reason) } } : {})
 })
 
@@ -344,10 +347,14 @@ export const applyProposal = (loc: IChangeLocation, spine: Spine, rawOut: Propos
     new_text: conclusion === "edit" ? previewAfter(spine, loc.path, ops) : null,
     comment_text: conclusion === "comment" ? (warned ? `${out.warning!.text} ${out.warning!.reason}`.trim() : (out.comment_text ?? null)) : null,
     spine_ops: ops,
-    assumptions: conclusion === "not_related" ? [] : out.assumptions
+    assumptions: conclusion === "not_related" ? [] : out.assumptions,
+    // Cảnh báo thay cho đề xuất ⇒ câu giải thích của model (nói về bản sửa) không còn khớp
+    explanation: warned ? null : (out.explanation ?? null)
   }
   loc.kept_violations = []
   loc.verify = null
+  // AI soạn đề xuất mới ⇒ bản người dùng bỏ trước đó không còn để "Đưa lại"
+  loc.dropped_proposal = null
   // Đề xuất mới chụp nội dung hiện tại ⇒ xung đột cũ (nếu có, từ lần xác nhận trước) không còn ý nghĩa
   loc.conflict = null
 }
@@ -430,6 +437,8 @@ export const runPropose = async (cr: IChangeRequest, userId: string): Promise<vo
   const guidance = templateGuidanceBySection(await TemplateProfile.findOne({ projectId: cr.projectId }).select("heading_map layout").lean())
   // QLHS 11/11 bug #17: nói rõ ngôn ngữ tài liệu — thiếu dòng này model viết bước mới bằng tiếng Anh vào tài liệu tiếng Việt
   const documentLanguage = documentLanguageText(await crDocumentLanguage(String(cr.projectId), spine))
+  // Câu giải thích cho người yêu cầu nói theo ngôn ngữ họ đang chat, không theo tài liệu
+  const chatLanguage = chatLanguageText(crReplyLanguage(crRequesterText(cr), await accountLocaleOf(userId)))
   // FLF-473 (B14): số đúng sau CR cho vị trí mang câu đếm (`found_by: "count"`) — tính một lần, dùng cho mọi lô
   const countAfter = countAfterOf(cr, spine)
   let locations = await ChangeLocation.find({ projectId: cr.projectId, cr_id: cr.cr_id }).sort({ location_id: 1 })
@@ -483,6 +492,7 @@ export const runPropose = async (cr: IChangeRequest, userId: string): Promise<vo
           element_schemas: elementSchemasText(batch),
           glossary: glossaryText(spine),
           document_language: documentLanguage,
+          chat_language: chatLanguage,
           ...(diagramSlots ? { diagram_slots: diagramSlots } : {})
         })
         if (!result.ok) {
@@ -521,6 +531,60 @@ export const runPropose = async (cr: IChangeRequest, userId: string): Promise<vo
  * ghi vào **đề xuất** của vị trí (`manual = true`), không ghi Spine; BA chạy lại kiểm (3.7) bằng `/verify`.
  * Mode 1 không chạy step, và phần tử đang bị chính CR này khoá — nên "sửa trong step" là dùng skill của step đó ngay trong CR.
  */
+/** Phần tử cấp đầu (`nfrs[id=NFR-01]`) ⇒ ô "thêm mới" của mảng (`nfrs[]`); phần tử lồng / `project` ⇒ null. */
+const addSlotOf = (path: string): string | null => /^(\w+)\[[^\]]+\]$/.exec(path)?.[1].concat("[]") ?? null
+
+/**
+ * BF §3.2 "AI soạn lại trên nội dung hiện tại" khi người khác đã **xoá hẳn** phần tử mà đề xuất định sửa: yêu cầu gốc muốn
+ * giữ phần tử, người kia muốn bỏ ⇒ đụng thẳng ⇒ lần bấm đầu chỉ hỏi "giữ bản nào" (không gọi AI, không tốn credit). Giữ việc
+ * xoá = Bỏ đề xuất (PATCH vị trí, không qua đây). Trả lời ⇒ một vòng làm rõ, rồi thêm lại trong chính CR: vị trí chuyển thành
+ * ô "thêm mới" của mảng (CR đã có ô đó ⇒ soạn ở ô đó, vị trí này thành "không liên quan"). Trả về vị trí + hướng để soạn
+ * (`null` = vừa đặt câu hỏi). Mã đã xoá không cấp lại (FLF-474) ⇒ phần tử thêm lại mang mã mới.
+ */
+const redraftDeleted = async (cr: IChangeRequest, spine: Spine, loc: IChangeLocation, instruction: string): Promise<{ location_id: string; instruction: string } | null> => {
+  const conflict = loc.conflict!
+  const who = conflict.changed_by
+  const label = pathLabel(loc.path)
+  const slot = addSlotOf(loc.path)
+  if (!slot) {
+    throw new Mode1Error("CR_LOCATION_DELETED", `${label} đã bị ${who} xoá - không thêm lại được từ chỗ này. Bỏ đề xuất, hoặc gõ lệnh sửa mới nếu muốn thêm lại.`)
+  }
+  if (!conflict.question) {
+    conflict.question = {
+      text: `${who} vừa xoá ${label}, còn yêu cầu của bạn muốn giữ và sửa nó. Giữ bản nào?`,
+      suggestions: [`Thêm lại ${label} theo yêu cầu của tôi`]
+    }
+    loc.markModified("conflict")
+    await loc.save()
+    return null
+  }
+  cr.clarifications.push({ round: cr.clarifications.length + 1, questions: [conflict.question.text], answers: [instruction], suggestions: [conflict.question.suggestions] })
+  cr.markModified("clarifications")
+  await cr.save()
+  const guide = [
+    `Re-add the element ${loc.path} that ${who} deleted while the requester waited; the requester chose to keep it ("${instruction}").`,
+    `Value before the deletion: ${truncate(conflict.at_proposal_text, LOCATION_VALUE_CHARS)}`,
+    conflict.proposal_text ? `Requester's earlier proposal for it: ${truncate(conflict.proposal_text, LOCATION_VALUE_CHARS)}` : "",
+    "Add it back with an `add` op carrying the requested change. Deleted ids are never reused: give it a new id."
+  ].filter(Boolean).join("\n")
+  const target = await ChangeLocation.findOne({ projectId: cr.projectId, cr_id: cr.cr_id, path: slot })
+  if (target) {
+    loc.conclusion = "not_related"
+    loc.reason = `${label} đã bị ${who} xoá - thêm lại ở ${target.location_id}`
+    loc.proposal = { proposed_at: null, ...snapshotOf(spine, loc.path), new_text: null, comment_text: null, spine_ops: [], assumptions: [], explanation: null }
+    loc.manual = true
+    loc.conflict = null
+    loc.verify = null
+    await loc.save()
+    return { location_id: target.location_id, instruction: guide }
+  }
+  loc.path = slot
+  loc.conflict = null
+  loc.verify = null
+  await loc.save()
+  return { location_id: loc.location_id, instruction: guide }
+}
+
 /** Phase 8: "Sửa lại" trong chat dùng chung đường này — mọi bước đã có đề xuất, trước khi nộp. */
 export const REDRAFT_CR_STATUSES = ["proposing", "verifying", "manual_fix", "ready_to_submit"] as const
 
@@ -533,12 +597,25 @@ export const draftInOwnerStep = async (cr: IChangeRequest, userId: string, locat
   const record = await spineRepository.get(String(cr.projectId))
   if (!record) throw new ApiError(404, "Không tìm thấy dữ liệu tài liệu của dự án.", spineRepository.SPINE_NOT_FOUND)
   const spine = stripRecord(record)
+  // BF §3.2: người khác đã xoá hẳn chỗ này trong lúc chờ ⇒ yêu cầu gốc (sửa phần tử) đụng thẳng việc xoá ⇒ hỏi lại, không
+  // tự chọn. Trả lời ⇒ thêm lại phần tử trong chính CR này (vị trí chuyển thành ô "thêm mới" của mảng).
+  if (loc.conflict && !isArrayPath(loc.path) && elementValue(spine, loc.path) === undefined) {
+    const answered = await redraftDeleted(cr, spine, loc, instruction)
+    if (answered) await draftInOwnerStep(cr, userId, answered.location_id, answered.instruction)
+    return
+  }
   if (isDiagramLocation(loc)) {
     // Sơ đồ gốc (§4.13): không có gì để AI soạn — tính lại theo đề xuất hiện tại của CR (bỏ quyết định tay trước đó).
     // Giữ hình gốc thì kết luận "không liên quan" (PATCH vị trí), không đi đường này.
     loc.manual = false
     const all = await ChangeLocation.find({ projectId: cr.projectId, cr_id: cr.cr_id })
     await refreshDiagramLocations(spine, all.map((l) => (l.location_id === loc.location_id ? loc : l)))
+    // BF §3.2 "AI soạn lại trên nội dung hiện tại" ở vị trí hình gốc: đề xuất vừa tính lại chụp nội dung hiện tại (giữ phần
+    // người khác vừa sửa) ⇒ xung đột cũ hết hiệu lực. Không xoá thì màn so sánh 3 cột hiện lại y nguyên sau khi bấm.
+    if (loc.conflict && loc.proposal && unchangedSince(spine, loc.path, loc.proposal)) {
+      loc.conflict = null
+      await loc.save()
+    }
     if (cr.status === "ready_to_submit") await transitionCr(cr, "verifying")
     return
   }
@@ -583,7 +660,8 @@ Analyst's instruction for ${loc.location_id} (${loc.owner_step ? `fix in owner s
     locations: promptOne,
     element_schemas: elementSchemasText([loc]),
     glossary: glossaryText(spine),
-    document_language: documentLanguageText(await crDocumentLanguage(String(cr.projectId), spine))
+    document_language: documentLanguageText(await crDocumentLanguage(String(cr.projectId), spine)),
+    chat_language: chatLanguageText(crReplyLanguage(`${crRequesterText(cr)}\n${instruction}`, await accountLocaleOf(userId)))
   })
   if (!result.ok) {
     // `manual_fix` không phải bước pause được (Flow 4/5 của CR chỉ ở clarifying/proposing/verifying) ⇒ báo lỗi, giữ nguyên
@@ -596,6 +674,8 @@ Analyst's instruction for ${loc.location_id} (${loc.owner_step ? `fix in owner s
   applyProposal(loc, spine, out)
   loc.manual = true
   await loc.save()
+  // Ô "thêm mới" (kể cả phần tử thêm lại sau khi người khác xoá): mã trùng / mã đã xoá ⇒ mã mới (FLF-307, FLF-474)
+  if (isArrayPath(loc.path)) await fixDuplicateIds(spine, [loc], String(cr.projectId))
   // Đã đạt kiểm mà soạn lại một vị trí ⇒ phải kiểm lại (như sửa tay)
   if (cr.status === "ready_to_submit") await transitionCr(cr, "verifying")
 }

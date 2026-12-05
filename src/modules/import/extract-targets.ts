@@ -6,6 +6,7 @@
 import { PROVISIONAL_SECTION } from "./section-catalog.js"
 import { contentSlot } from "./content-slots.js"
 import { COMMON_CATEGORIES } from "../render/labels.js"
+import { CONSTRAINT_KINDS, NFR_CATEGORIES } from "../spine/spine.schema.js"
 
 export const SECTION_TARGETS: Readonly<Record<string, readonly string[]>> = {
   "fixed:1": ["project"],
@@ -89,7 +90,8 @@ export const CONTENT_TARGETS: readonly string[] = [
   "other_requirements",
   "glossary",
   "references",
-  "verifications"
+  "verifications",
+  "constraints"
 ]
 
 /** FLF-444: loại phần tử ngoài mục mà model vẫn được trả khi chữ rõ ràng là loại đó (mục đọc theo nội dung ⇒ rỗng). */
@@ -119,8 +121,9 @@ export const SCHEMA_EXCERPT: Readonly<Record<string, string>> = {
   permissions: 'permissions[]: { screen_id, role_id, action: "view" | "create" | "update" | "delete" | <verb> }',
   entities: "entities[]: { name, description, relations: <entity ids>, attributes?: [{ name, kind: \"key\" | \"reference\" | \"plain\", required: boolean }] (only when the document or diagram lists them), feature_ids?: <feature ids / names that use the entity>, states?: [{ name, initial?: boolean, final?: boolean }], transitions?: [{ from: <state name>, to: <state name>, event, guard?, action? }] (only when the document or a state diagram lists them) }",
   functions:
-    'functions[]: { name, trigger, description, screen_id: <screen id / name or null>, normal: string[] (main flow steps), abnormal: string[] (alternative/exception flows), validations: [{ kind: "business" | "format" | "required", statement }], business_rule_ids: <business rule ids>, priority: "must" | "should" | "could" | "wont" | null, interactions?: [{ from: <actor id / name or "system">, to: <actor id / name or "system">, message, kind: "request" | "response", flow: "normal" | "abnormal", guard? }] (only from a sequence diagram) }',
-  nfrs: 'nfrs[]: { statement, kind: "quantitative" | "descriptive", metric?, threshold?, priority, category?: "interface" | "usability" | "reliability" | "performance" | "other" }',
+    'functions[]: { name, trigger, description, screen_id: <screen id / name or null>, normal: string[] (main flow steps), abnormal: string[] (alternative/exception flows), validations: [{ kind: "business" | "format" | "required", statement }], business_rule_ids: <business rule ids>, priority: "must" | "should" | "could" | "wont" | null, statements?: [{ text: <one requirement sentence as written>, condition?: <the "when / if" part>, constraint?: <the measurable limit> }] (only when the text lists separate requirement sentences for the function), interactions?: [{ from: <actor id / name or "system">, to: <actor id / name or "system">, message, kind: "request" | "response", flow: "normal" | "abnormal", guard? }] (only from a sequence diagram) }',
+  nfrs: `nfrs[]: { statement, kind: "quantitative" | "descriptive", metric?, threshold?, priority, category?: ${NFR_CATEGORIES.map((c) => `"${c}"`).join(" | ")} }`,
+  constraints: `constraints[]: { kind: ${CONSTRAINT_KINDS.map((k) => `"${k}"`).join(" | ")} (standard = named standard or norm, regulatory = law / decree / policy, design = technology or design limit, hardware = device or resource limit, interface = fixed external interface), statement, source_ref?: <document code or clause as written> } - only limits the text actually states`,
   deployment_nodes:
     'deployment_nodes[]: { name, kind: "device" | "execution_environment" | "node", parent: <name / key of the node that contains it, or null>, description?: <the small text under the node name, one string as written - NOT components>, artifacts: string[], components: string[] (only shapes drawn as UML artifact / component or a list labelled so), links: [{ to: <node name / key>, protocol? }] } (only from a deployment diagram)',
   business_rules: 'business_rules[]: { statement, tier: "high" | "detail" }',

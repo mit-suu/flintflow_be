@@ -1,7 +1,7 @@
 /**
  * deterministic-check.ts
  * ─────────────────────────────────────────────────────────────────
- * 17 luật cờ đỏ (srs-spine.md §7, tầng 3 theo luật: trùng tên, từ mơ hồ, thiếu nguồn; mục của mẫu bắt buộc còn trống; đoạn nguyên
+ * 16 luật cờ đỏ (srs-spine.md §7, tầng 3 theo luật: trùng tên, từ mơ hồ, thiếu nguồn; mục của mẫu bắt buộc còn trống; đoạn nguyên
  * văn nhắc phần tử đã đổi) + 30 luật vàng (cardinality §8.1, quan hệ và đặt tên use case, tên hệ thống, loại nội dung theo 29148,
  * mục mẫu chuẩn còn thiếu, "cần xem lại" sau khi Lead từ chối baseline) = 31. Số luật cụ thể: `RULES`.
  * Hàm thuần trên đồ thị khoá, KHÔNG gọi model. Chỉ cờ đỏ chặn `baselines[]`.
@@ -12,10 +12,10 @@
  * Luật "chưa có X" chỉ bắn cờ khi bước sinh ra X đã `accepted` (FLF-213, `StepGate` bên dưới).
  */
 
-import type { Actor, Change, Diagram, Flag, FlagLevel, Spine } from "./spine.types.js"
+import type { Actor, Change, Diagram, Flag, FlagLevel, NfrCategory, Spine } from "./spine.types.js"
 import { buildIdIndex, findDeadReferences, sectionKeyExists, type ReferenceHit } from "./reference-fields.js"
 import { tryResolve } from "./path-resolver.js"
-import { isContentSlot, slotHasData } from "../import/content-slots.js"
+import { AVAILABILITY_OWNER_STEP, constraintSlotOf, holdsAvailabilityNfrs, isContentSlot, isIeee29148Layout, slotHasData } from "../import/content-slots.js"
 import { isTemplateFrame } from "./template-frames.js"
 import { FIXED_SECTIONS, loopKeyOfFunction, ownerStepOf, stepsOf, REQUIRED_FIXED_SECTION_IDS, DERIVED_SECTION_IDS, sectionsOfPath } from "./section-registry.js"
 import { computeSectionStates } from "./section-status.js"
@@ -25,9 +25,9 @@ import { UNHASHED_SOURCE_HASHES, renderedDiagramHash } from "./source-hash.js"
 import type { ErdNotation, RenderContext } from "../../shared/diagram/erd-notation.js"
 import { hasComponentSequence, needsSequence } from "../diagram/renderers/sequence.renderer.js"
 import { ORIGINAL_DIAGRAM_LABELS, diagramKey, isOriginalStale, keptOriginalDiagrams, keptOriginalKinds, originalKey, originalSectionOf } from "./original-diagram.js"
-import { isVerbatim, type SectionSegments } from "./segment-hash.js"
+import { isVerbatim, segmentItemKey, type SectionSegments } from "./segment-hash.js"
 import { NFR_CATEGORY_LABELS, capitalize, diagramLabel, pathLabel, quotedSectionLabel, shortQuote } from "./human-labels.js"
-import { PROJECT_TEXT_FIELDS, SRS_TEXT_FIELDS, VALIDATION_TEXT_FIELDS, pickTextFields } from "./srs-text-fields.js"
+import { ACTOR_CHARACTERISTIC_FIELDS, CONSTRAINT_TEXT_FIELDS, PROJECT_TEXT_FIELDS, RATIONALE_TEXT_FIELDS, SRS_TEXT_FIELDS, STATEMENT_TEXT_FIELDS, VALIDATION_TEXT_FIELDS, pickTextFields } from "./srs-text-fields.js"
 import { isRealText, tableBodyHasRealText } from "../../shared/utils/instruction-text.js"
 
 export interface RuleDef {
@@ -93,18 +93,25 @@ export const RULES: readonly RuleDef[] = Object.freeze([
   rule("unresolved_many_to_many", "yellow", true),
   // FLF-278 trên FLF-335/336 — chế độ 3 (mẫu bắt buộc): chỉ chạy khi hồ sơ luật mang layout của mẫu
   rule("template_section_absent", "yellow", true),
-  // Mục riêng của mẫu bắt buộc chưa có chữ thật ⇒ đỏ (thiếu mục bắt buộc). Tự gỡ khi mục có nội dung (soạn qua chat hoặc CR)
+  // Mục của mẫu chưa có chữ thật ⇒ đỏ (thiếu mục bắt buộc). Tự gỡ khi mục có nội dung (soạn qua chat hoặc CR). Gồm cả mục của mẫu mới
+  // mà lần đổi mẫu để trống (cùng một chuyện "mục của mẫu còn trống", xử lý y như lúc import)
   rule("template_section_empty", "red", false),
   // Mục của mẫu chuẩn mà khung file không có (khi không chọn "Bổ sung các mục còn thiếu"): nhắc, không chặn
   rule("standard_section_missing", "yellow", true),
-  // Sau đổi mẫu: mục của mẫu mới mà tài liệu cũ không có — để trống, chặn phát hành tới khi BA viết (không waive được)
-  rule("template_section_migration_missing", "red", false),
   // Sau đổi mẫu: nội dung còn nhắc "mục x.y" theo đánh số cũ — BA kiểm lại tham chiếu
   rule("section_reference_after_migration", "yellow", true),
   // FLF-418: dự án vẽ Sequence mức thành phần nhưng function đã có sơ đồ còn thiếu `component_interactions` (đang vẽ mức hệ thống)
   rule("sequence_component_missing", "yellow", true),
   // Tầng 2: thiếu loại nội dung theo ISO 29148 (chạy sau khi bước sở hữu chốt, `StepGate`)
-  rule("content_type_missing", "yellow", true)
+  rule("content_type_missing", "yellow", true),
+  // ISO/IEC/IEEE 29148 §5.2.7 (câu chữ yêu cầu): luật từ khoá, đều vàng và waive được - khác `vague_wording` (đỏ, chặn baseline)
+  rule("loophole", "yellow", true),
+  rule("absolute_claim", "yellow", true),
+  rule("tbd_left", "yellow", true),
+  rule("must_not_shall", "yellow", true),
+  rule("compound_requirement", "yellow", true),
+  // 29148: chức năng đổi trigger / luồng / validation sau khi soạn câu yêu cầu - câu có thể không còn khớp (waive được)
+  rule("statement_stale", "yellow", true)
 ])
 
 /**
@@ -188,8 +195,8 @@ export interface RuleProfile {
   templateFilled?: ReadonlySet<string>
   /**
    * Sau đổi mẫu (`TemplateProfile.migration_missing_sections`): mục của mẫu đích bị để trống. Mỗi mục còn trống ⇒ cờ đỏ
-   * `template_section_migration_missing` (suy từ danh sách này nên recompute không tự đóng khi mục chưa viết); chính các mục
-   * này không bắn `template_section_empty`.
+   * `template_section_empty` như mục trống lúc import, nhưng đo theo `migrationSectionWritten` (gồm cả mục khung `fixed:*` của mẫu
+   * chuẩn); nhánh mục riêng thường bỏ qua các mục này để không ra hai cờ cho một mục.
    */
   templateMissing?: ReadonlySet<string>
   /** `section_id` ⇒ heading của mục trong mẫu hiện tại (`TemplateProfile.layout`; mục FPT kèm số Word, FLF-411 #19) — tên mục trong câu cờ lấy từ đây. */
@@ -257,11 +264,17 @@ const functionStep = (spine: Spine, functionId: string, template = "S-5.4"): str
 const diagramStepIn = (spine: Spine, d: Pick<Diagram, "kind" | "owner_id">): string =>
   d.kind === "sequence" && d.owner_id ? functionStep(spine, d.owner_id) : renderStepOf(d)
 
-const NFR_SECTION: Readonly<Record<string, { section: string; step: string }>> = {
+/** Mục + bước sở hữu của từng nhóm NFR. `Record<NfrCategory, …>`: thêm nhóm mà thiếu khoá ở đây là lỗi build. */
+const NFR_SECTION: Readonly<Record<NfrCategory, { section: string; step: string }>> = {
   interface: { section: "fixed:4.1", step: "S-6.1" },
   usability: { section: "fixed:4.2.1", step: "S-6.2" },
   reliability: { section: "fixed:4.2.2", step: "S-6.3" },
+  // 29148: availability in cùng reliability (4.2.2); security / maintainability / portability in cùng nhóm "khác" (4.2.4)
+  availability: { section: "fixed:4.2.2", step: "S-6.3" },
   performance: { section: "fixed:4.2.3", step: "S-6.4" },
+  security: { section: "fixed:4.2.4", step: "S-6.5" },
+  maintainability: { section: "fixed:4.2.4", step: "S-6.5" },
+  portability: { section: "fixed:4.2.4", step: "S-6.5" },
   other: { section: "fixed:4.2.4", step: "S-6.5" }
 }
 
@@ -320,7 +333,9 @@ export const stepGate = (spine: Spine, open: boolean): StepGate => {
  * FLF-428): ảnh sơ đồ trong file chế độ 3/4 là nội dung của mục, không bắt vẽ lại mới qua cổng.
  */
 const hasKind = (s: Spine, kind: Diagram["kind"]) => s.diagrams.some((d) => d.kind === kind) || keptOriginalKinds({ custom_sections: s.custom_sections ?? [] }).has(originalKey(kind, null))
-const nfrCount = (s: Spine, category: string) => s.nfrs.filter((n) => n.category === category).length
+const nfrCount = (s: Spine, category: NfrCategory) => s.nfrs.filter((n) => n.category === category).length
+/** Số NFR in vào mục `sectionId` (mọi nhóm có chung mục, vd availability cùng reliability ở 4.2.2). */
+const nfrCountIn = (s: Spine, sectionId: string) => s.nfrs.filter((n) => NFR_SECTION[n.category].section === sectionId).length
 
 /** "Không field nào có dữ liệu" theo cột Sở hữu bảng §4. */
 export const SECTION_HAS_DATA: Readonly<Record<string, (s: Spine) => boolean>> = {
@@ -340,10 +355,10 @@ export const SECTION_HAS_DATA: Readonly<Record<string, (s: Spine) => boolean>> =
   "fixed:3.1.3": (s) => s.roles.length > 0 || s.permissions.length > 0,
   "fixed:3.1.4": (s) => s.functions.some((f) => f.screen_id === null),
   "fixed:3.1.5": (s) => s.entities.length > 0 || hasKind(s, "erd"),
-  "fixed:4.1": (s) => nfrCount(s, "interface") > 0,
-  "fixed:4.2.1": (s) => nfrCount(s, "usability") > 0,
-  "fixed:4.2.2": (s) => nfrCount(s, "reliability") > 0,
-  "fixed:4.2.3": (s) => nfrCount(s, "performance") > 0,
+  "fixed:4.1": (s) => nfrCountIn(s, "fixed:4.1") > 0,
+  "fixed:4.2.1": (s) => nfrCountIn(s, "fixed:4.2.1") > 0,
+  "fixed:4.2.2": (s) => nfrCountIn(s, "fixed:4.2.2") > 0,
+  "fixed:4.2.3": (s) => nfrCountIn(s, "fixed:4.2.3") > 0,
   "fixed:5.1": (s) => s.business_rules.some((b) => b.tier === "detail"),
   "fixed:5.2": (s) => s.common_requirements.length > 0,
   "fixed:5.3": (s) => s.messages.length > 0,
@@ -436,7 +451,7 @@ const deadReferenceWhere = (spine: Spine, hit: ReferenceHit): Where => {
       return { section: "fixed:2.2.2", step: "S-3.4" }
     case "screens[].feature_id":
     case "screens[].primary_function_id":
-      return { section: "fixed:3.1.2", step: "S-4.1" }
+      return { section: "fixed:3.1.4", step: "S-4.4" }
     case "screens[].flow_to[]":
       return { section: "fixed:3.1.1", step: "S-4.2" }
     case "permissions[].screen_id":
@@ -470,6 +485,8 @@ const deadReferenceWhere = (spine: Spine, hit: ReferenceHit): Where => {
       return { section: "fixed:5.1", step: "S-7.1" }
     case "messages[].function_ids[]":
       return { section: "fixed:5.3", step: "S-7.3" }
+    case "project.org_groups[].function_ids[]":
+      return { section: "fixed:3.1.4", step: "S-4.4" }
     case "diagrams[].owner_id": {
       const d = spine.diagrams.find((x) => x.id === owner)
       return d ? { section: d.section, step: diagramStepIn(spine, d) } : { section: "fixed:I", step: "S-8.2" }
@@ -641,11 +658,18 @@ export const originalTextMentionsChanged = (spine: Spine, records: readonly Sect
   return out
 }
 
+/**
+ * Nhóm NFR bắt buộc có số đo + ngưỡng. `availability` (29148) chỉ soi hàng ĐÃ có: không bắt buộc có hàng availability, kẻo
+ * mọi dự án cũ (chốt S-6.3 khi chưa có nhóm này) bỗng đỏ ở bước ký bản.
+ */
+const NUMERIC_NFR_CATEGORIES = ["reliability", "performance", "availability"] as const
+
 const nfrMissingNumber = (spine: Spine, gate: StepGate): FlagCandidate[] =>
-  (["reliability", "performance"] as const).flatMap((category): FlagCandidate[] => {
+  NUMERIC_NFR_CATEGORIES.flatMap((category): FlagCandidate[] => {
     const { section, step } = NFR_SECTION[category]
     const items = spine.nfrs.filter((n) => n.category === category)
     if (items.length === 0) {
+      if (category === "availability") return []
       // "Chưa có NFR nào" là luật "chưa có X" ⇒ qua cổng. Nhánh dưới soi NFR ĐÃ có mà thiếu số đo —
       // dữ liệu đã nằm đó thì thiếu số là lỗi thật, không phụ thuộc bước nào chốt chưa.
       return gate.done(step)
@@ -987,7 +1011,12 @@ const fixedTemplateGaps = (
   filled: ReadonlySet<string> = new Set(),
   missing: ReadonlySet<string> = new Set(),
   kept: ReadonlySet<string> = new Set()
-): FlagCandidate[] => [
+): FlagCandidate[] => {
+  const ieee29148 = isIeee29148Layout(layout)
+  const hasAvailability = spine.nfrs.some((n) => n.category === "availability")
+  /** Heading Availability riêng của khung 29148: in NFR availability của Spine, có NFR thì không trống; chưa có thì bước NFR soạn. */
+  const availabilityHeading = (c: Spine["custom_sections"][number]): boolean => holdsAvailabilityNfrs(c.heading, ieee29148)
+  return [
   ...REQUIRED_FIXED_SECTION_IDS.filter((id) => !layout.has(id) && !kept.has(id) && !DERIVED_SECTION_IDS.has(id) && sectionHasData(spine, id) === true).map(
     (id): FlagCandidate => ({
       level: "yellow",
@@ -1006,6 +1035,7 @@ const fixedTemplateGaps = (
         !wrappers.has(`custom:${c.id}`) &&
         !filled.has(`custom:${c.id}`) &&
         c.heading.trim() &&
+        !(hasAvailability && availabilityHeading(c)) &&
         // Bảng: bỏ hàng tiêu đề cột — bảng mẫu chỉ có tiêu đề + hàng chỗ trống vẫn là mục trống
         !c.blocks.some((b) => b.image_ref || (b.kind === "table" ? tableBodyHasRealText(b.rows) : isRealText(b.text)))
     )
@@ -1016,10 +1046,11 @@ const fixedTemplateGaps = (
         section_id: `custom:${c.id}`,
         target_id: null,
         message: `Mục "${c.heading.trim()}" của mẫu chưa có nội dung`,
-        remediation_step: ownerStepOf(`custom:${c.id}`, spine)
+        remediation_step: availabilityHeading(c) ? AVAILABILITY_OWNER_STEP : ownerStepOf(`custom:${c.id}`, spine)
       })
     )
-]
+  ]
+}
 
 /** Mục cha chỉ chứa mục con (`fixed:3`, `fixed:4.2`…): thiếu cha không phải thiếu nội dung, mục con đã được xét riêng. */
 const CONTAINER_SECTION_IDS: ReadonlySet<string> = new Set(FIXED_SECTIONS.flatMap((s) => (s.parent ? [`fixed:${s.parent}`] : [])))
@@ -1043,10 +1074,6 @@ const standardSectionMissing = (spine: Spine, layout: ReadonlySet<string>, kept:
   )
 
 /**
- * Mục của mẫu đích mà lần đổi mẫu để trống (D7): đỏ tới khi có chữ thật. Mục riêng đo như `template_section_empty`; mục khung đo
- * bằng `SECTION_HAS_DATA` (mục ngoài bảng không soi được ⇒ không cờ — không có cách nào xoá cờ).
- */
-/**
  * Mục của mẫu đích mà lần đổi mẫu để trống đã có chữ thật chưa. Mục riêng đã bị xoá (không còn trong Spine) tính là không cần viết.
  * Mục khung ngoài bảng `SECTION_HAS_DATA`: phần nhỏ của mẫu (`slot:*`) đo bằng dữ liệu của slot; còn lại không đo được ⇒ coi là đã viết.
  */
@@ -1066,15 +1093,19 @@ const migrationSectionName = (id: string, spine: Spine, headings: ReadonlyMap<st
   return id.startsWith("fixed:") ? `Mục ${label}` : capitalize(label)
 }
 
+/**
+ * Mục của mẫu đích mà lần đổi mẫu để trống (D7) ⇒ `template_section_empty` (cùng luật, câu cờ, cách soạn với mục trống lúc import) tới khi
+ * có chữ thật. Mục riêng đo như nhánh import; mục khung đo bằng `SECTION_HAS_DATA` (mục ngoài bảng không soi được ⇒ không cờ).
+ */
 const migrationMissing = (spine: Spine, missing: ReadonlySet<string>, filled: ReadonlySet<string> = new Set(), headings?: ReadonlyMap<string, string>): FlagCandidate[] =>
   [...missing].flatMap((id): FlagCandidate[] => {
     if (migrationSectionWritten(spine, id, filled)) return []
     return [{
       level: "red",
-      rule_id: "template_section_migration_missing",
+      rule_id: "template_section_empty",
       section_id: id,
       target_id: null,
-      message: `${migrationSectionName(id, spine, headings)} có trong mẫu mới nhưng tài liệu cũ không có — chưa chốt bản được tới khi viết nội dung`,
+      message: `${migrationSectionName(id, spine, headings)} của mẫu chưa có nội dung`,
       remediation_step: ownerStepOf(id, spine)
     }]
   })
@@ -1122,9 +1153,18 @@ const cardinality = (spine: Spine, gate: StepGate): FlagCandidate[] => {
   const when = (rule: keyof typeof GATE_STEP, make: () => FlagCandidate[]): FlagCandidate[] =>
     gate.done(GATE_STEP[rule]) ? make() : []
 
-  // FLF-365: dòng kiểm chứng phải trỏ một yêu cầu có thật (chức năng / NFR / quy tắc / use case). Không qua cổng step:
-  // `verifications[]` chỉ có ở dự án import theo mẫu IEEE, ghi bằng CR
-  const requirementIds = new Set([...spine.functions, ...spine.nfrs, ...spine.business_rules, ...spine.use_cases].map((r) => r.id))
+  // FLF-365: dòng kiểm chứng phải trỏ một yêu cầu có thật (chức năng / NFR / quy tắc / use case; 29148: câu yêu cầu của chức năng,
+  // ràng buộc). Không qua cổng step: `verifications[]` chỉ có ở dự án import theo mẫu IEEE, ghi bằng CR
+  const requirementIds = new Set(
+    [
+      ...spine.functions,
+      ...spine.functions.flatMap((f) => f.statements ?? []),
+      ...spine.nfrs,
+      ...spine.business_rules,
+      ...spine.use_cases,
+      ...(spine.constraints ?? [])
+    ].map((r) => r.id)
+  )
   const orphanVerifications = (spine.verifications ?? [])
     .filter((v) => !requirementIds.has(v.requirement_id))
     .map((v) =>
@@ -1692,7 +1732,7 @@ const ownedTexts = (spine: Spine, gate: StepGate): ScanItem[] => {
       target_id: a.id,
       section: a.kind === "human" ? "fixed:2.1" : "fixed:1",
       step: a.kind === "human" ? "S-3.1" : "S-2.3",
-      fields: pickTextFields(a, SRS_TEXT_FIELDS.actors)
+      fields: { ...pickTextFields(a, SRS_TEXT_FIELDS.actors), characteristics: pickTextFields(a.characteristics ?? {}, ACTOR_CHARACTERISTIC_FIELDS) }
     })),
     ...spine.roles.map((r) => ({ path: `roles[id=${r.id}]`, target_id: r.id, section: "fixed:3.1.3", step: "S-3.1", fields: pickTextFields(r, SRS_TEXT_FIELDS.roles) })),
     ...spine.use_cases.map((u) => ({ path: `use_cases[id=${u.id}]`, target_id: u.id, section: "fixed:2.2.2", step: "S-3.5", fields: pickTextFields(u, SRS_TEXT_FIELDS.use_cases) })),
@@ -1703,7 +1743,12 @@ const ownedTexts = (spine: Spine, gate: StepGate): ScanItem[] => {
       target_id: f.id,
       section: `function:${f.id}`,
       step: functionStep(spine, f.id, "S-5.2"),
-      fields: { ...pickTextFields(f, SRS_TEXT_FIELDS.functions), validations: f.validations.map((v) => pickTextFields(v, VALIDATION_TEXT_FIELDS)) }
+      fields: {
+        ...pickTextFields(f, SRS_TEXT_FIELDS.functions),
+        ...pickTextFields(f, RATIONALE_TEXT_FIELDS),
+        validations: f.validations.map((v) => pickTextFields(v, VALIDATION_TEXT_FIELDS)),
+        statements: (f.statements ?? []).map((s) => pickTextFields(s, STATEMENT_TEXT_FIELDS))
+      }
     })),
     ...spine.entities.map((e) => ({ path: `entities[id=${e.id}]`, target_id: e.id, section: "fixed:3.1.5", step: "S-4.5", fields: pickTextFields(e, SRS_TEXT_FIELDS.entities) })),
     ...spine.nfrs.map((n) => ({
@@ -1711,7 +1756,14 @@ const ownedTexts = (spine: Spine, gate: StepGate): ScanItem[] => {
       target_id: n.id,
       section: NFR_SECTION[n.category].section,
       step: NFR_SECTION[n.category].step,
-      fields: pickTextFields(n, SRS_TEXT_FIELDS.nfrs)
+      fields: { ...pickTextFields(n, SRS_TEXT_FIELDS.nfrs), ...pickTextFields(n, RATIONALE_TEXT_FIELDS) }
+    })),
+    ...(spine.constraints ?? []).map((c) => ({
+      path: `constraints[id=${c.id}]`,
+      target_id: c.id,
+      section: constraintSlotOf(c),
+      step: NFR_SECTION.other.step,
+      fields: pickTextFields(c, CONSTRAINT_TEXT_FIELDS)
     })),
     ...spine.business_rules.map((b) => ({
       path: `business_rules[id=${b.id}]`,
@@ -1863,7 +1915,12 @@ const requirementItems = (spine: Spine): RequirementItem[] => [
     label: `Yêu cầu chức năng "${f.name}"`,
     section: `function:${f.id}`,
     step: functionStep(spine, f.id, "S-5.2"),
-    fields: { ...pickTextFields(f, SRS_TEXT_FIELDS.functions), validations: f.validations.map((v) => pickTextFields(v, VALIDATION_TEXT_FIELDS)) },
+    fields: {
+      ...pickTextFields(f, SRS_TEXT_FIELDS.functions),
+      validations: f.validations.map((v) => pickTextFields(v, VALIDATION_TEXT_FIELDS)),
+      // câu "shall" (29148 §5.2.7) cũng là chữ yêu cầu: từ mơ hồ trong câu đó phải bị luật đỏ bắt
+      statements: (f.statements ?? []).map((s) => pickTextFields(s, STATEMENT_TEXT_FIELDS))
+    },
     deferred: f.release === "deferred",
     sourceRef: f.source_ref
   })),
@@ -1920,6 +1977,226 @@ const sourceMissing = (spine: Spine, gate: StepGate): FlagCandidate[] =>
       remediation_step: r.step
     }))
 
+// ─── yellow: luật câu chữ 29148 §5.2.7 ───────────────────────────
+
+type WordingRule = "loophole" | "absolute_claim" | "tbd_left"
+
+/**
+ * Cụm khoá của ba luật câu chữ (khớp không phân biệt hoa thường, nguyên cụm). Danh sách đã thu hẹp có chủ ý: `luôn`, `hoàn toàn`,
+ * `tuyệt đối`, `chưa có`, `cần xác nhận`, `tuỳ theo`... là câu hợp lệ thường gặp nên để lăng kính AI soát. Cụm đã nằm trong
+ * `VAGUE_WORDS` (`etc.`, `v.v.`, `khoảng`...) không đưa vào đây: một cụm một luật.
+ */
+const WORDING_PHRASES: Readonly<Record<WordingRule, readonly string[]>> = {
+  loophole: [
+    "if possible", "where possible", "as appropriate", "as applicable", "as necessary", "if necessary", "if needed", "when needed", "where applicable",
+    "including but not limited to", "at the discretion of", "if feasible", "to the extent possible", "to the extent practicable",
+    "nếu có thể", "khi có thể", "khi cần", "khi cần thiết", "nếu cần", "nếu cần thiết", "tuỳ trường hợp", "tùy trường hợp", "nếu phù hợp", "khi phù hợp",
+    "bao gồm nhưng không giới hạn", "nếu khả thi", "trong chừng mực có thể"
+  ],
+  absolute_claim: [
+    "always", "never", "100%", "100 percent", "all the time", "at all times", "under all circumstances", "in every case", "without exception", "zero defects", "any and all",
+    "luôn luôn", "không bao giờ", "mọi lúc", "mọi trường hợp", "trong mọi hoàn cảnh", "không ngoại lệ", "bất cứ lúc nào"
+  ],
+  tbd_left: [
+    "tbd", "tbc", "tba", "to be determined", "to be decided", "to be confirmed", "to be defined", "to be announced", "not yet decided", "undecided", "[to be filled]", "xxx", "???",
+    "chưa xác định", "chưa quyết định", "chưa chốt", "sẽ bổ sung", "sẽ xác định sau", "sẽ cập nhật sau"
+  ]
+}
+
+// JS `\b` không hiểu chữ có dấu: ranh giới từ dựa `\p{L}` / `\p{N}`; cụm dài đứng trước để "khi cần thiết" thắng "khi cần"
+const WORDING_RE: Readonly<Record<WordingRule, RegExp>> = Object.fromEntries(
+  (Object.keys(WORDING_PHRASES) as WordingRule[]).map((rule) => [
+    rule,
+    new RegExp(
+      `(?<![\\p{L}\\p{N}])(?:${[...WORDING_PHRASES[rule]].sort((a, b) => b.length - a.length).map((p) => p.normalize("NFC").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\p{L}\\p{N}])`,
+      "giu"
+    )
+  ])
+) as Record<WordingRule, RegExp>
+
+const isQuotedOccurrence = (text: string, index: number, length: number): boolean =>
+  /["'“‘`]/.test(text[index - 1] ?? "") && /["'”’`]/.test(text[index + length] ?? "")
+
+/**
+ * Yêu cầu CẤM hợp lệ: "shall / must / can never store…", "is never persisted", "…, never from the live data", "Hệ thống không bao giờ…" -
+ * trợ động từ, "is / are / be", dấu phẩy đối lập hoặc chủ thể "Hệ thống" ngay trước từ tuyệt đối.
+ */
+const PROHIBITION_BEFORE = /(?:(?:shall|must|should|will|can|is|are|be|hệ thống(?:\s+phải)?|phải)\s+|,\s*)$/iu
+/** "never" / "không bao giờ" cần xét chủ thể đứng trước; từ tuyệt đối khác thì không. */
+const NEGATIVE_ABSOLUTES = new Set(["never", "không bao giờ"])
+
+/** Từ tuyệt đối đã có ngưỡng đo được ngay sau ("100% of uploads within 5 seconds") hoặc là cấm hợp lệ ⇒ không cờ. */
+const isBoundedAbsolute = (text: string, index: number, hit: string): boolean => {
+  const rest = text.slice(index + hit.length)
+  if (/\d/.test((rest.split(/[.;\n]/)[0] ?? "").slice(0, 40))) return true
+  if (/^100/.test(hit) && /^\s*(?:of|của)(?!\p{L})/iu.test(rest)) return true
+  return NEGATIVE_ABSOLUTES.has(hit.toLowerCase()) && PROHIBITION_BEFORE.test(text.slice(0, index))
+}
+
+/** "khi cần thiết lập", "nếu cần thiết kế..." là "cần" + động từ, không phải lối thoát. */
+const NEED_THEN_VERB = /^\s+(?:lập|kế|bị|đặt)(?!\p{L})/iu
+
+/** Cụm của `rule` có trong `text` (chữ thường, đã khử trùng). Tên riêng / ngoặc kép không tính. */
+export const wordingHitsIn = (text: string, rule: WordingRule): string[] => {
+  const normalized = text.normalize("NFC")
+  const hits = new Set<string>()
+  for (const m of normalized.matchAll(WORDING_RE[rule])) {
+    const at = m.index ?? 0
+    const hit = m[0]
+    // chữ viết tắt hoa toàn bộ (TBD) không phải "tên riêng viết hoa giữa câu"
+    const allCaps = /\p{L}/u.test(hit) && hit === hit.toUpperCase()
+    if (allCaps ? isQuotedOccurrence(normalized, at, hit.length) : isNameOccurrence(normalized, at, hit.length)) continue
+    if (rule === "absolute_claim" && isBoundedAbsolute(normalized, at, hit)) continue
+    if (rule === "loophole" && /thiết$/i.test(hit) && NEED_THEN_VERB.test(normalized.slice(at + hit.length))) continue
+    hits.add(hit.toLowerCase())
+  }
+  return [...hits]
+}
+
+const WORDING_ADVICE: Readonly<Record<WordingRule, string>> = {
+  loophole: "cụm này cho phép bỏ qua yêu cầu tuỳ hoàn cảnh - nêu điều kiện cụ thể hoặc liệt kê đủ",
+  absolute_claim: "khẳng định tuyệt đối không kiểm thử hết được - thay bằng ngưỡng đo được",
+  tbd_left: "yêu cầu còn chỗ chưa quyết - điền giá trị, hoặc chuyển sang mục câu hỏi còn mở"
+}
+
+/** Các yêu cầu có chữ do người / AI soạn mà ba luật câu chữ soi; `other_requirements` chỉ soi `tbd_left` (câu hỏi mở thì miễn). */
+const WORDING_GROUPS: readonly string[] = ["functions", "nfrs", "business_rules", "constraints", "actors", "common_requirements", "other_requirements"]
+
+/** Khoá đoạn của phần tử còn in nguyên văn file khách (đoạn `spine` chưa sửa): chữ của khách không bị cờ. */
+const verbatimItemKeys = (spine: Spine, records: readonly SectionSegments[] | undefined): Set<string> =>
+  new Set((records ?? []).flatMap((r) => r.parts.flatMap((p) => (p.kind === "spine" && isVerbatim(spine, p) ? p.items : []))))
+
+/** Từ nối + động từ hành động: "shall validate the file AND send a notification". Ngoài danh sách ⇒ không cờ (ưu tiên ít dương tính giả). */
+const EN_ACTION = "(?:send|store|validate|display|save|delete|update|create|accept|reject|notify|export|generate|reset|lock|verify|remove|upload|download)"
+const VI_ACTION = "(?:gửi|lưu|kiểm tra|hiển thị|xoá|xóa|cập nhật|tạo|xuất|từ chối|chấp nhận|khoá|khóa)"
+const EN_SECOND_ACTION = new RegExp(`(?<![\\p{L}\\p{N}])(?:and then|and/or|as well as|along with|and|or|then)\\s+(?:also\\s+)?${EN_ACTION}(?![\\p{L}\\p{N}])`, "iu")
+const VI_SECOND_ACTION = new RegExp(`(?<![\\p{L}\\p{N}])(?:và/hoặc|đồng thời|sau đó|cũng như|và|hoặc|rồi)\\s+${VI_ACTION}(?![\\p{L}\\p{N}])`, "iu")
+const EN_SHALL = /(?<![\p{L}\p{N}])shall(?![\p{L}\p{N}])/giu
+// "phải" nghĩa khác: "không phải" (là), "bên phải", "phải trái", "phải không"
+const VI_SHALL = /(?<![\p{L}\p{N}])(?<!không\s)(?<!bên\s)phải(?![\p{L}\p{N}])(?!\s+(?:trái|không)(?![\p{L}\p{N}]))/giu
+
+/** Câu `shall` gộp nhiều yêu cầu: hai "shall"/"phải", hoặc một "shall"/"phải" nối hai hành động. Từ nối trước shall (điều kiện) không tính. */
+const compoundReason = (text: string): string | null => {
+  const t = text.normalize("NFC").replace(/"[^"]*"|“[^”]*”/g, " ")
+  for (const [shall, second, label] of [[EN_SHALL, EN_SECOND_ACTION, "shall"], [VI_SHALL, VI_SECOND_ACTION, "phải"]] as const) {
+    const at = [...t.matchAll(shall)].map((m) => m.index ?? 0)
+    if (at.length >= 2) return `có ${at.length} "${label}" trong một câu`
+    if (at.length === 1) {
+      const joined = second.exec(t.slice(at[0]))
+      if (joined) return `"${label}" nối hai việc (${joined[0].trim()})`
+    }
+  }
+  return null
+}
+
+const MUST_RE = /(?<![\p{L}\p{N}])must(?:\s+not|n't)?(?![\p{L}\p{N}])/giu
+
+/**
+ * Luật câu chữ 29148 §5.2.7. Vàng, waive được, không chặn baseline (khác `vague_wording`). Không cổng bước: chữ đã nằm trong tài liệu.
+ * - `loophole` / `absolute_claim` / `tbd_left`: chữ của yêu cầu, ràng buộc, đặc điểm tác nhân (không quét tên, nhãn UI, thông báo).
+ * - `must_not_shall` / `compound_requirement`: chỉ `functions[].statements[].text` (có câu shall ⇒ đang theo dạng câu này).
+ * Chữ nguyên văn của khách (đoạn còn khớp dấu, chế độ 1 / 3 / 4) và yêu cầu hoãn (`deferred`) không bị cờ.
+ */
+const requirementWording = (spine: Spine, gate: StepGate, records: readonly SectionSegments[] | undefined): FlagCandidate[] => {
+  const verbatim = verbatimItemKeys(spine, records)
+  const deferred = new Set([...spine.functions, ...spine.nfrs].filter((x) => x.release === "deferred").map((x) => x.id))
+  const openQuestions = new Set(spine.other_requirements.filter((o) => o.kind === "open_question").map((o) => o.id))
+  const keyOf = (path: string): string | null => {
+    const m = /^(\w+)\[id=(.+)\]$/.exec(path)
+    return m ? segmentItemKey(m[1], m[2]) : null
+  }
+  const skip = (path: string, id: string | null): boolean => (id !== null && deferred.has(id)) || verbatim.has(keyOf(path) ?? "")
+
+  const out: FlagCandidate[] = []
+  for (const item of ownedTexts(spine, gate)) {
+    const group = item.path.split("[")[0]
+    if (!WORDING_GROUPS.includes(group) || skip(item.path, item.target_id)) continue
+    const rules: WordingRule[] = group === "other_requirements" ? (openQuestions.has(item.target_id ?? "") ? [] : ["tbd_left"]) : ["loophole", "absolute_claim", "tbd_left"]
+    // statements đã có luật riêng về dạng câu; vẫn quét từ khoá trên chữ của câu (condition / text / constraint) như mọi yêu cầu
+    const texts = Object.entries(item.fields).filter(([k]) => k !== "name" && k !== "category").flatMap(([, v]) => textsOf(v))
+    for (const rule of rules) {
+      const found = [...new Set(texts.flatMap((t) => wordingHitsIn(t, rule)))]
+      if (found.length === 0) continue
+      out.push({
+        level: "yellow",
+        rule_id: rule,
+        section_id: item.section,
+        target_id: item.target_id,
+        message: `${wordingSubject(spine, item)} có ${found.map((w) => `"${w}"`).join(", ")}: ${WORDING_ADVICE[rule]}`,
+        remediation_step: item.step
+      })
+    }
+  }
+
+  for (const f of spine.functions) {
+    if (f.release === "deferred" || verbatim.has(segmentItemKey("functions", f.id))) continue
+    const must: string[] = []
+    const compound: string[] = []
+    for (const s of f.statements ?? []) {
+      const text = s.text.normalize("NFC").replace(/’/g, "'")
+      const mustHit = [...text.matchAll(MUST_RE)].some((m) => !isNameOccurrence(text, m.index ?? 0, m[0].length))
+      if (mustHit) must.push(`"${shortQuote(s.text)}"`)
+      const why = compoundReason(s.text)
+      if (why) compound.push(`"${shortQuote(s.text)}" (${why})`)
+    }
+    const base = { level: "yellow" as const, section_id: `function:${f.id}`, target_id: f.id, remediation_step: functionStep(spine, f.id, "S-5.2") }
+    if (must.length > 0) out.push({ ...base, rule_id: "must_not_shall", message: `Yêu cầu chức năng "${f.name}" có câu dùng "must": ${must.join("; ")} - dùng "shall" cho yêu cầu bắt buộc` })
+    if (compound.length > 0) out.push({ ...base, rule_id: "compound_requirement", message: `Yêu cầu chức năng "${f.name}" có câu gộp nhiều việc: ${compound.join("; ")} - tách mỗi câu một việc kiểm chứng được` })
+  }
+  return out
+}
+
+/** Đường dẫn của chức năng mà đổi chúng làm câu yêu cầu (`statements`) lạc hậu: kích hoạt, luồng thường / lỗi, kiểm tra dữ liệu. */
+const STATEMENT_BASIS_FIELDS = ["trigger", "normal", "abnormal", "validations"] as const
+
+/**
+ * 29148: chức năng là gốc, câu yêu cầu dẫn xuất từ nó. Change request (hoặc lượt sửa nào) đổi trigger / luồng / validation SAU lần
+ * cuối `statements` được ghi ⇒ cờ vàng `statement_stale`; bước sở hữu soạn lại câu (ghi `statements`) thì cờ tự gỡ. Cùng một
+ * transaction sửa cả hai ⇒ coi là khớp. Chỉ đọc lịch sử `changes` (không lưu trạng thái stale).
+ */
+const statementStale = (
+  spine: Spine,
+  changes: readonly (Pick<Change, "seq" | "path"> & { txn?: string })[]
+): FlagCandidate[] => {
+  if (changes.length === 0) return []
+  return spine.functions.flatMap((f): FlagCandidate[] => {
+    if ((f.statements ?? []).length === 0) return []
+    const own = `functions[id=${f.id}]`
+    const lastOf = (prefixes: readonly string[]): (typeof changes)[number] | undefined => {
+      let last: (typeof changes)[number] | undefined
+      for (const c of changes) {
+        if (prefixes.some((p) => c.path === p || c.path.startsWith(`${p}.`) || c.path.startsWith(`${p}[`)) && c.seq > (last?.seq ?? 0)) last = c
+      }
+      return last
+    }
+    const basis = lastOf(STATEMENT_BASIS_FIELDS.map((k) => `${own}.${k}`))
+    if (!basis) return []
+    const written = lastOf([`${own}.statements`])
+    if (written && (written.seq > basis.seq || (written.txn !== undefined && written.txn === basis.txn))) return []
+    const key = loopKeyOfFunction(spine, f.id)
+    return [
+      {
+        level: "yellow",
+        rule_id: "statement_stale",
+        section_id: `function:${f.id}`,
+        target_id: f.id,
+        message: `Chức năng "${f.name}" đã đổi kích hoạt, luồng hoặc kiểm tra dữ liệu sau khi soạn câu yêu cầu - soạn lại câu yêu cầu cho khớp`,
+        remediation_step: key && key !== "nonscreen" ? `S-5.4@${key}` : "S-4.4"
+      }
+    ]
+  })
+}
+
+/** Chữ gọi phần tử trong câu cờ câu chữ (có tên thì dùng tên, không thì câu trích; không lộ mã nội bộ). */
+const wordingSubject = (spine: Spine, item: { path: string; target_id: string | null }): string => {
+  const group = item.path.split("[")[0]
+  const id = item.target_id
+  const el = (spine as unknown as Record<string, { id: string; name?: string; statement?: string }[] | undefined>)[group]?.find((x) => x.id === id)
+  const label = { functions: "Yêu cầu chức năng", nfrs: "Yêu cầu phi chức năng", business_rules: "Quy tắc nghiệp vụ", constraints: "Ràng buộc", actors: "Tác nhân", common_requirements: "Yêu cầu chung", other_requirements: "Yêu cầu khác" }[group] ?? "Nội dung"
+  const name = el?.name?.trim() || (el?.statement?.trim() ? shortQuote(el.statement) : "")
+  return name ? `${label} "${name}"` : label
+}
+
 // ─── yellow: content_type_missing (tầng 2) ───────────────────────
 
 /**
@@ -1929,7 +2206,7 @@ const sourceMissing = (spine: Spine, gate: StepGate): FlagCandidate[] =>
 const CONTENT_TYPES: readonly { name: string; section: string; present: (s: Spine) => boolean }[] = [
   { name: "phạm vi sản phẩm (mục nằm trong phạm vi)", section: "fixed:1", present: (s) => s.project.release_scope.in.length > 0 },
   { name: "ràng buộc và quy tắc nghiệp vụ cấp cao", section: "fixed:1", present: (s) => s.business_rules.some((b) => b.tier === "high") },
-  { name: "yêu cầu chất lượng khác (bảo mật, bảo trì...)", section: "fixed:4.2.4", present: (s) => nfrCount(s, "other") > 0 },
+  { name: "yêu cầu chất lượng khác (bảo mật, bảo trì...)", section: "fixed:4.2.4", present: (s) => nfrCountIn(s, "fixed:4.2.4") > 0 },
   { name: "thuật ngữ", section: "fixed:5.5", present: (s) => s.glossary.length > 0 }
 ]
 
@@ -2009,11 +2286,13 @@ export const runDeterministicCheck = (
     ...duplicateName(spine),
     ...vagueWording(spine),
     ...sourceMissing(spine, gate),
+    ...requirementWording(spine, gate, options.ruleProfile?.sectionSegments),
     ...contentTypeMissing(spine, gate),
     ...useCaseRelations(spine),
     ...(atBaseline ? [...unconfirmedAssumption(spine), ...sectionsAtBaseline(spine, changes), ...screenPendingAtBaseline(spine), ...orphanScreenAtBaseline(spine), ...orphanEntityAtBaseline(spine)] : []),
     ...screenPlaceholder(spine, atBaseline),
     ...derivedFromChangedAssumption(spine, changes),
+    ...statementStale(spine, changes),
     ...functionWithoutUseCase(spine, gate),
     ...cardinality(spine, gate),
     ...useCaseFloating(spine, gate),

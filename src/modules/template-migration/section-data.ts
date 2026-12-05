@@ -3,10 +3,12 @@
  * nội dung để chấm chỗ đặt (`place-score`), và "mục thiếu theo cặp nhưng Spine có dữ liệu" (in từ Spine, không phải "Cần viết").
  * Thuần, không DB.
  */
-import { NFR_CATEGORY_BY_SECTION, targetsOf } from "../import/extract-targets.js"
-import { contentSlot, slotHasData } from "../import/content-slots.js"
-import { LOCALIZATION_CATEGORIES, SECURITY_CATEGORIES, commonCategoryIn } from "../render/labels.js"
-import type { Spine } from "../spine/spine.types.js"
+import { targetsOf } from "../import/extract-targets.js"
+import { constraintsOfSlot, contentSlot, slotHasData } from "../import/content-slots.js"
+import { LOCALIZATION_CATEGORIES, commonCategoryIn } from "../render/labels.js"
+import { securityItemsOf } from "../spine/security-items.js"
+import { nfrCategoriesOf } from "../spine/section-registry.js"
+import type { NfrCategory, Spine } from "../spine/spine.types.js"
 import { isFreeTextSection, type OldSectionData } from "./classify.js"
 
 /** Một phần tử của mục: mã (nếu có) + câu ngắn. */
@@ -73,8 +75,14 @@ const slotItems = (sectionId: string, spine: SectionDataSpine): SectionItem[] | 
       return itemsOfArray(spine.other_requirements, (o) => o.kind === "risk" || o.kind === "technical_risk")
     case "slot:open_questions":
       return itemsOfArray(spine.other_requirements, (o) => o.kind === "open_question")
+    case "slot:constraints":
+    case "slot:standards":
+      return itemsOfArray(constraintsOfSlot({ constraints: spine.constraints ?? [] }, sectionId))
     case "slot:security":
-      return itemsOfArray(spine.common_requirements, (c) => typeof c.category === "string" && commonCategoryIn(c.category, SECURITY_CATEGORIES))
+    {
+      const { nfrs, common } = securityItemsOf(spine)
+      return [...itemsOfArray(nfrs), ...itemsOfArray(common)]
+    }
     case "slot:localization":
       return itemsOfArray(spine.common_requirements, (c) => typeof c.category === "string" && commonCategoryIn(c.category, LOCALIZATION_CATEGORIES))
     default:
@@ -91,9 +99,10 @@ export const sectionItemsOf = (sectionId: string, spine: SectionDataSpine): Sect
   }
   const special = slotItems(sectionId, spine)
   if (special) return special
-  const category = NFR_CATEGORY_BY_SECTION[sectionId]
+  // Mục §4 (4.2.2: reliability + availability; 4.2.4: other + security + maintainability + portability)
+  const categories = nfrCategoriesOf(sectionId)
   const targets = contentSlot(sectionId)?.targets ?? targetsOf(sectionId)
-  return targets.flatMap((t) => itemsOfArray((spine as unknown as Record<string, unknown>)[t], (item) => t !== "nfrs" || !category || item.category === category))
+  return targets.flatMap((t) => itemsOfArray((spine as unknown as Record<string, unknown>)[t], (item) => t !== "nfrs" || !categories.length || categories.includes(item.category as NfrCategory)))
 }
 
 /** Tóm tắt để chấm chỗ đặt: số phần tử + mẫu nội dung (vài phần tử đầu, cắt ngắn) + phần tử có mã. */

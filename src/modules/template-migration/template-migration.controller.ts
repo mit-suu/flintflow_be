@@ -9,7 +9,7 @@ import { parseInput } from "../import/mode1.http.js"
 import { applyMigration } from "./apply.service.js"
 import { restoreMigration, revertMigration } from "./revert.service.js"
 import * as service from "./template-migration.service.js"
-import { migrationIdSchema, patchDecisionsSchema, patchMappingSchema, patchPairsSchema, startFromFileSchema, startFromStandardSchema, startFromTemplateSchema } from "./template-migration.dto.js"
+import { migrationIdSchema, patchDecisionsSchema, patchMappingSchema, patchPairsSchema, revertPlacementsSchema, startFromFileSchema, startFromStandardSchema, startFromTemplateSchema } from "./template-migration.dto.js"
 
 export { receiveDocx as receiveTemplateFile }
 
@@ -43,6 +43,11 @@ export const get = catchAsync(async (req: Request, res: Response) => sendSuccess
 export const patchPairs = catchAsync(async (req: Request, res: Response) => {
   const body = parseInput(patchPairsSchema, req.body)
   return sendSuccess(res, 200, await service.patchPairs(contextOf(req), migrationIdOf(req), body.pairs))
+})
+
+export const revertPlacements = catchAsync(async (req: Request, res: Response) => {
+  const body = parseInput(revertPlacementsSchema, req.body)
+  return sendSuccess(res, 200, await service.revertPlacements(contextOf(req), migrationIdOf(req), body.old_keys))
 })
 
 export const patchMapping = catchAsync(async (req: Request, res: Response) => {

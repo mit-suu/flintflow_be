@@ -11,6 +11,7 @@
  */
 
 import type { Spine } from "../spine/spine.types.js"
+import { FIXED_SECTION_ID_LIST } from "../spine/section-registry.js"
 import type { LayoutEntry } from "./template-profile.model.js"
 import {
   buildLayout,
@@ -47,6 +48,8 @@ export interface PreviewSection {
   matched_title?: string
   /** FLF-460: người dùng đã đổi nhãn Ngoài phạm vi (đưa vào / ra) cho heading này. */
   scope_label?: ScopeLabel
+  /** Mục chuẩn file không có (không `block_id`): heading của file mà mục đứng ngay sau; `null` = đầu tài liệu. */
+  after_block_id?: string | null
 }
 
 export type ScopeLabel = "out_of_scope" | "in_scope"
@@ -61,9 +64,20 @@ export interface HeadingMark {
 /** Độ dài tối đa của trích đoạn một mục (kể cả dấu "…"). */
 export const EXCERPT_MAX = 200
 
+/** Một heading của file theo thứ tự file (cây "Your document" của màn đọc khung); `section_id` = mục của bản đồ mục chứa heading. */
+export interface PreviewHeading {
+  block_id: string
+  title: string
+  level: number
+  number_label?: string
+  section_id: string
+}
+
 export interface StructurePreview {
   summary: { present: number; missing: number; out_of_scope: number; kind: FileKind }
   sections: PreviewSection[]
+  /** Mọi heading của file theo thứ tự (kể cả heading nhóm, heading lặp); bản sơ bộ cũ không có. */
+  headings?: PreviewHeading[]
   resolved_mode: ResolvedMode
   intent: TemplateIntent
   computed_at: string
@@ -127,6 +141,29 @@ export const excerptOf = (texts: readonly string[]): string | undefined => {
   return text.length <= EXCERPT_MAX ? text : `${text.slice(0, EXCERPT_MAX - 1).trimEnd()}…`
 }
 
+/** Vị trí của mục trong mẫu chuẩn FlintFlow; tính năng / chức năng chen sau §3.1.5 như `listSections`. Mục ngoài mẫu ⇒ không có. */
+const templateRank = (sectionId: string): number | undefined => {
+  const i = FIXED_SECTION_ID_LIST.indexOf(sectionId)
+  if (i >= 0) return i
+  if (sectionId.startsWith("feature:") || sectionId.startsWith("function:")) return FIXED_SECTION_ID_LIST.indexOf("fixed:3.1.5") + 0.5
+  return undefined
+}
+
+/**
+ * Mục chuẩn file không có (không heading): đứng ngay sau heading của mục khớp gần nhất đứng trước nó theo thứ tự mẫu, để màn đọc
+ * khung đặt dòng đúng chương thay vì dồn cuối trang. Không có mục nào đứng trước ⇒ `null` (đầu tài liệu). Mục ngoài mẫu ⇒ bỏ trống.
+ */
+const anchorOf = (sectionId: string, marks: ReadonlyMap<string, { block_id: string }>): { after_block_id?: string | null } => {
+  const rank = templateRank(sectionId)
+  if (rank === undefined) return {}
+  let best: { rank: number; block_id: string } | null = null
+  for (const [id, mark] of marks) {
+    const r = templateRank(id)
+    if (r !== undefined && r < rank && (!best || r >= best.rank)) best = { rank: r, block_id: mark.block_id }
+  }
+  return { after_block_id: best?.block_id ?? null }
+}
+
 /** Hàm thuần: bản đồ mục theo thứ tự file + đếm. `excerpts`: trích đoạn theo mục (P09). */
 export const toPreview = (
   structure: TargetStructure,
@@ -154,7 +191,8 @@ export const toPreview = (
         ...(excerpt ? { excerpt } : {}),
         ...(mark ? { block_id: mark.block_id } : {}),
         ...(mark?.uncertain ? { uncertain: true, ...(mark.matched_title ? { matched_title: mark.matched_title } : {}) } : {}),
-        ...(mark?.scope_label ? { scope_label: mark.scope_label } : {})
+        ...(mark?.scope_label ? { scope_label: mark.scope_label } : {}),
+        ...(!mark ? anchorOf(s.section_id, marks) : {})
       }
     })
   const count = (status: TargetSectionStatus) => sections.filter((s) => s.status === status).length
@@ -189,8 +227,16 @@ export const previewStructure = (
   // FLF-460: mỗi mục của layout gắn với heading đầu tiên của nó (để đổi nhãn) và dấu của heading đó
   const marks = new Map<string, HeadingMark & { block_id: string }>()
   for (const [block_id, section_id] of entryOfHeading) if (!marks.has(section_id)) marks.set(section_id, { block_id, ...(headingMarks.get(block_id) ?? {}) })
-  return toPreview(structure, layout, kind, at, excerptsOf(blocks, sectionBlocks), marks)
+  return { ...toPreview(structure, layout, kind, at, excerptsOf(blocks, sectionBlocks), marks), headings: previewHeadings(blocks, entryOfHeading) }
 }
+
+/** Hàm thuần: heading của file theo thứ tự khối, kèm mục của bản đồ mục (heading không có trong `entryOfHeading` bị bỏ). */
+export const previewHeadings = (blocks: readonly LayoutBlock[], entryOfHeading: ReadonlyMap<string, string>): PreviewHeading[] =>
+  blocks.flatMap((b) => {
+    const section_id = b.kind === "heading" ? entryOfHeading.get(b.block_id) : undefined
+    if (!section_id) return []
+    return [{ block_id: b.block_id, title: b.text.trim(), level: Math.min(Math.max(b.level ?? 1, 1), 9), ...(b.number_label ? { number_label: b.number_label } : {}), section_id }]
+  })
 
 /** FLF-460: nhãn Ngoài phạm vi tay của từng mục (nhãn của heading đầu tiên có nhãn) - để `compareTargetStructure` lan xuống mục con. */
 export const scopeLabelsOf = (headingMarks: ReadonlyMap<string, HeadingMark>, entryOfHeading: ReadonlyMap<string, string>): Map<string, ScopeLabel> => {

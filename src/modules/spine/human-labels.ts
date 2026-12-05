@@ -29,6 +29,7 @@ export const ENTITY_LABELS: Readonly<Record<string, string>> = {
   messages: "Thông báo hệ thống",
   other_requirements: "Yêu cầu khác",
   glossary: "Thuật ngữ",
+  constraints: "Ràng buộc",
   addendum: "Ghi chú bổ sung",
   custom_sections: "Mục riêng",
   diagrams: "Sơ đồ",
@@ -94,6 +95,10 @@ export const FIELD_LABELS: Readonly<Record<string, string>> = {
   content: "Nội dung",
   topic: "Chủ đề",
   rationale: "Lý do",
+  statements: "Câu yêu cầu",
+  condition: "Điều kiện",
+  constraint: "Ràng buộc đo được",
+  characteristics: "Đặc điểm người dùng",
   status: "Trạng thái",
   system_name: "Tên hệ thống",
   vision: "Tầm nhìn",
@@ -371,6 +376,12 @@ export const RULE_LABELS: Readonly<Record<string, string>> = {
   vague_wording: "Yêu cầu dùng từ chưa rõ nghĩa",
   source_missing: "Yêu cầu chưa ghi nguồn",
   content_type_missing: "Thiếu loại nội dung theo chuẩn SRS",
+  loophole: "Yêu cầu có lối thoát",
+  absolute_claim: "Yêu cầu khẳng định tuyệt đối",
+  tbd_left: "Yêu cầu còn chỗ chưa quyết",
+  must_not_shall: "Câu yêu cầu dùng must thay shall",
+  compound_requirement: "Câu yêu cầu gộp nhiều việc",
+  statement_stale: "Câu yêu cầu chưa khớp chức năng",
   import_semantic: "AI phát hiện vấn đề nội dung",
   import_image_unread: "Ảnh chưa đọc được",
   import_unresolved_ref: "Quyền chưa khớp màn / vai trò",
@@ -413,7 +424,10 @@ export const AI_FINDING_LABELS: Readonly<Record<string, string>> = {
   goal_no_kpi: "Mục tiêu chưa có chỉ số đo",
   contradiction: "Mâu thuẫn",
   dangling_reference: "Còn nhắc tới phần đã đổi",
-  incomplete_edit: "Sửa chưa đủ"
+  incomplete_edit: "Sửa chưa đủ",
+  design_in_requirement: "Yêu cầu nêu cách làm thay vì khả năng cần có",
+  negative_statement: "Yêu cầu viết dạng phủ định",
+  passive_voice: "Yêu cầu viết dạng bị động"
 }
 
 export const aiFindingLabel = (rule: string): string => AI_FINDING_LABELS[rule] ?? ""
@@ -438,6 +452,10 @@ export const NFR_CATEGORY_LABELS: Readonly<Record<NfrCategory, string>> = {
   usability: "khả năng sử dụng",
   reliability: "độ tin cậy",
   performance: "hiệu năng",
+  security: "bảo mật",
+  availability: "tính sẵn sàng",
+  maintainability: "khả năng bảo trì",
+  portability: "khả năng di chuyển",
   other: "thuộc tính khác"
 }
 

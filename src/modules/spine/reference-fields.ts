@@ -88,7 +88,9 @@ export const REFERENCE_FIELDS: readonly ReferenceField[] = Object.freeze([
   { path: "deployment_links[].from", targetCollection: "deployment_nodes", cardinality: "one" },
   { path: "deployment_links[].to", targetCollection: "deployment_nodes", cardinality: "one" },
   { path: "functions[].component_interactions[].from", targetCollection: "lifeline", cardinality: "one" },
-  { path: "functions[].component_interactions[].to", targetCollection: "lifeline", cardinality: "one" }
+  { path: "functions[].component_interactions[].to", targetCollection: "lifeline", cardinality: "one" },
+  // 29148: nhóm in yêu cầu theo mode / stimulus — xoá function ⇒ gỡ khỏi nhóm
+  { path: "project.org_groups[].function_ids[]", targetCollection: "functions", cardinality: "many" }
 ] as const satisfies readonly ReferenceField[])
 
 /** Section cố định của template FPT — từ section registry (T09). */
@@ -197,7 +199,8 @@ export function* iterateReferences(spine: Spine): Generator<ReferenceHit> {
     deploymentFrom,
     deploymentTo,
     componentFrom,
-    componentTo
+    componentTo,
+    orgGroupFunctions
   ] = REFERENCE_FIELDS
 
   // BUG-04: phần tử thiếu mảng tham chiếu (model bỏ trống `includes`…) không được làm sập cả lô
@@ -290,6 +293,7 @@ export function* iterateReferences(spine: Spine): Generator<ReferenceHit> {
   for (const br of spine.business_rules) {
     yield* many(ruleValidations, `business_rules[id=${br.id}]`, "source_validation_ids", br.source_validation_ids)
   }
+  for (const g of spine.project.org_groups ?? []) yield* many(orgGroupFunctions, `project.org_groups[key=${g.key}]`, "function_ids", g.function_ids)
   for (const m of spine.messages) yield* many(messageFunctions, `messages[id=${m.id}]`, "function_ids", m.function_ids)
   for (const d of spine.diagrams) {
     const target = d.owner_kind === null ? undefined : DIAGRAM_OWNER_COLLECTIONS[d.owner_kind]

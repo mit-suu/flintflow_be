@@ -17,6 +17,15 @@ export const listDocVersions = async (projectId: string | mongoose.Types.ObjectI
   return all.sort((a, b) => compareDocVersions(b.version, a.version))
 }
 
+/**
+ * Như `listDocVersions` nhưng bỏ các cột nặng (`spine_snapshot` = cả tài liệu mỗi version, bản ghi thay đổi, mẫu, cache render):
+ * cho chỗ chỉ cần siêu dữ liệu (gói thay đổi đọc danh sách nhiều lần mỗi request, đọc kèm snapshot làm request mất hàng chục giây).
+ */
+export const listDocVersionsMeta = async (projectId: string | mongoose.Types.ObjectId): Promise<IDocVersion[]> => {
+  const all = await DocVersion.find({ projectId }).select("-spine_snapshot -record_snapshot -template_source -fixed_render_cache")
+  return all.sort((a, b) => compareDocVersions(b.version, a.version))
+}
+
 export const latestDocVersion = async (projectId: string | mongoose.Types.ObjectId): Promise<IDocVersion | null> =>
   (await listDocVersions(projectId))[0] ?? null
 

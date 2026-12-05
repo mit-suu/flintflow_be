@@ -606,4 +606,26 @@ describe("draftOps - trả lời câu hỏi mở ở cổng (FLF-472)", () => {
     expect(added).toHaveLength(1)
     expect((added[0].value as { id: string }).id).toBe("$new_OR10")
   })
+
+  it("chạy thử cấp mã né mã đã xoá như lượt ghi: [thêm không id, thêm OR04] khi OR03 đã xoá ⇒ duplicate_id ở lượt kiểm, model sửa", async () => {
+    // Dữ liệu e2e: OR01, OR02 còn; OR03 thêm rồi xoá ⇒ lượt ghi cấp OR04 cho phần tử không id, đụng OR04 model tự đặt
+    const base = openSpine()
+    const spine = { ...base, other_requirements: base.other_requirements.map((q, i) => ({ ...q, id: `OR0${i + 1}` })) }
+    const add = (statement: string, id?: string) => ({ op: "add", path: "other_requirements[]", value: { ...(id ? { id } : {}), kind: "open_question", statement, source_quote: "branch manager reports weekly" }, reason: "gap" })
+    const executor = vi
+      .fn<DraftExecutor>()
+      .mockResolvedValueOnce(reply([add("Which reports does the branch manager need?"), add("How often are reports sent?", "OR04")]))
+      .mockResolvedValueOnce(reply([add("Which reports does the branch manager need?"), add("How often are reports sent?")]))
+    const retired = new Map([["other_requirements", ["OR03"]]])
+    const retiredLoader = vi.fn(async () => retired)
+    const result = await draftOps("p", "S-1.4", { ...ctxFor(spine, "S-1.4"), documents: "[D1-P01] The branch manager reports weekly." }, { userId: "u", spine, executor, retiredLoader })
+
+    expect(result.attempts).toHaveLength(2)
+    expect(result.attempts[0].errors.map((e) => e.rule)).toContain("duplicate_id")
+    // Sổ mã đã xoá tải một lần cho cả lượt soạn
+    expect(retiredLoader).toHaveBeenCalledTimes(1)
+    // Lô đã qua kiểm thì lượt ghi (cùng sổ mã đã xoá) cũng qua, mã mới bỏ qua OR03
+    const plan = planTransaction(spine, result.txn!, { startSeq: 1, retired })
+    expect(plan.spine.other_requirements.map((q) => q.id)).toEqual(["OR01", "OR02", "OR04", "OR05"])
+  })
 })

@@ -135,6 +135,20 @@ describe("parseResponse - mode 1 (FLF-171)", () => {
     bad({ location_id: "L001", conclusion: "not_related", reason: "r", spine_ops: [{ op: "set", path: "actors[id=A1].name", value: "x" }] })
     bad({ location_id: "1", conclusion: "comment", reason: "r", comment_text: "c" })
   })
+
+  it("CR_PROPOSE: explanation (câu nói với người yêu cầu) nhận khi có, sai kiểu thì bỏ - không làm hỏng cả lô", () => {
+    const out = parseResponse(
+      json({
+        locations: [
+          { location_id: "L001", conclusion: "not_related", reason: "r", explanation: "  Chỗ này nói chuyện khác nên mình giữ nguyên.  " },
+          { location_id: "L002", conclusion: "not_related", reason: "r", explanation: 42 },
+          { location_id: "L003", conclusion: "not_related", reason: "r" }
+        ]
+      }),
+      ActionType.CR_PROPOSE
+    ) as { locations: { explanation?: string }[] }
+    expect(out.locations.map((l) => l.explanation)).toEqual(["Chỗ này nói chuyện khác nên mình giữ nguyên.", undefined, undefined])
+  })
 })
 
 describe("parseResponse - translate_document (FLF-265)", () => {

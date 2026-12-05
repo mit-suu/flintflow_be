@@ -177,6 +177,22 @@ const IEEE_SEEDS: readonly IeeeSeed[] = [
     parents: ["part:ieee:requirements"]
   },
   { id: "part:ieee:verification", target: "slot:verification", titles: ["Verification", "Kiểm chứng"] },
+  // 29148 "Design constraints" / "Standards compliance" nằm trong chương Requirements của mẫu IEEE ⇒ phần nhỏ riêng (`constraints[]`).
+  // Cùng tên ở chỗ khác (FU "2.4 Constraints", TechMart) không có mục cha IEEE nên vẫn về mục FPT của nó (4.2.4 / 5.4)
+  {
+    id: "part:ieee:design_constraints",
+    target: "fixed:4.2.4",
+    slot: "slot:constraints",
+    titles: ["Design Constraints", "Ràng buộc thiết kế"],
+    parents: ["part:ieee:requirements"]
+  },
+  {
+    id: "part:ieee:standards_compliance",
+    target: "fixed:5.4",
+    slot: "slot:standards",
+    titles: ["Standards Compliance", "Tuân thủ tiêu chuẩn"],
+    parents: ["part:ieee:requirements", "part:ieee:design_constraints"]
+  },
   // FLF-390: "Phân tán" của "Thiết kế và triển khai" — nơi in sơ đồ triển khai (trước đây giữ nguyên văn trong 5.4)
   { id: "part:ieee:distribution", target: "slot:distribution", titles: ["Distribution", "Phân tán", "Deployment View", "Deployment Diagram", "Sơ đồ triển khai"] },
   // Tên tài liệu dùng làm heading (FPT "II. Software Requirement Specification") — chỉ là heading, giữ nguyên văn
@@ -262,6 +278,8 @@ const SKILL_BY_TARGET: readonly [RegExp, string][] = [
   [/^slot:apportioning$/, "requirement-apportioning"],
   [/^slot:verification$/, "verification-matrix"],
   [/^slot:distribution$/, "nfr-quality-attributes"],
+  [/^slot:(constraints|standards)$/, "constraints-and-compliance"],
+  [/^slot:security$/, "nfr-quality-attributes"],
   [/^(fixed:1|slot:(vision|goals|scope|context|platforms))$/, "product-overview"],
   [/^slot:high_rules$/, "high-level-rules"],
   [/^(fixed:2\.|group:2)/, "actors-and-usecases"],
@@ -271,7 +289,7 @@ const SKILL_BY_TARGET: readonly [RegExp, string][] = [
   [/^fixed:3\.1\.5$/, "entities-erd"],
   [/^(fixed:4\.|group:4)/, "nfr-quality-attributes"],
   [/^fixed:5\.5$/, "glossary"],
-  [/^(fixed:5\.[1-4]|group:5|slot:(assumptions|risks|open_questions|security|localization))$/, "appendix-content"]
+  [/^(fixed:5\.[1-4]|group:5|slot:(assumptions|risks|open_questions|localization))$/, "appendix-content"]
 ]
 const SKILL_BY_PART: Readonly<Record<string, string>> = {
   "part:ieee:doc_overview": "product-overview",
@@ -303,6 +321,8 @@ const EXPECTED_CONTENT: readonly [RegExp, string][] = [
   [/^fixed:4\.2\.2$/, "reliability / availability with numbers (MTBF, uptime %, RTO / RPO)"],
   [/^fixed:4\.2\.3$/, "static and dynamic numeric requirements: users, data volume, transactions per time unit"],
   [/^fixed:4\.2\.4$/, "constraints and attributes: standards, technology, security, maintainability, portability"],
+  [/^slot:constraints$/, "design constraints: technology, hardware, interface or implementation limits the design must respect"],
+  [/^slot:standards$/, "standards and regulations the product must comply with, named with their version"],
   [/^(fixed:5\.4|slot:(assumptions|open_questions))$/, "assumptions, dependencies, compliance, operations, supporting information"],
   [/^fixed:5\.5$/, "terms, acronyms and abbreviations with definitions"]
 ]

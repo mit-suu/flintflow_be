@@ -20,6 +20,8 @@ export const MODE1_ERROR_STATUS = {
   STEP_NOT_IN_PLAN: 404,
   CR_LOCATION_NOT_FOUND: 404,
   CR_GROUP_NOT_FOUND: 404,
+  /** FLF-524: chỗ có xung đột đã bị người khác xoá hẳn ⇒ không còn gì để "AI soạn lại", chỉ Bỏ yêu cầu. */
+  CR_LOCATION_DELETED: 409,
   /** Mode 1 v3 phase 7: `material_id` không có trong CR. */
   CR_MATERIAL_NOT_FOUND: 404,
   PROJECT_MODE_MISMATCH: 409,

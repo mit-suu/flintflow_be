@@ -246,6 +246,51 @@ describe("đổi mẫu — chuẩn bị", () => {
     expect((await TemplateMigration.findById(dto.id).lean())!.open).toBe(false)
   })
 
+  it("B2. trả mục về gợi ý ban đầu: cặp ghép lại, quyết định đặt chỗ bị bỏ, chỉ mục đã đổi chỗ nằm trong placement_changed", async () => {
+    const lead = await seedFixture("minimal", { balance: 1000 })
+    const projectId = await baselinedProject(lead, await makeSrsDocx({ extraBody: LEGACY }))
+    const templateId = await publishTemplate(lead, lead.orgId, "Mẫu ngân hàng", await makeSrsDocx({ extraBody: EXTRA }))
+    const dto = (await startWith(lead.token, projectId, { template_id: templateId, version: 1 })).body.data as MigrationDto
+    expect(dto.placement_changed).toEqual([])
+    const url = (suffix = "") => migrationUrl(projectId, dto.id, suffix)
+    const send = (method: "patch" | "post", suffix: string, body: object) => request(app)[method](url(suffix)).set(H(lead.token)).send(body)
+
+    const victim = dto.pairing.pairs.find((p) => p.old_key === "fixed:1")!
+    const legacy = dto.groups.extra.find((e) => e.heading_text.includes("Legacy Gateway"))!
+    const other = legacy.choices.find((c) => c !== legacy.suggested)!
+    // Bỏ ghép một mục khớp + chọn chỗ khác gợi ý cho mục thừa ⇒ cả hai là "đã đổi chỗ"; Duyệt gợi ý thì không
+    expect((await send("patch", "/pairs", { pairs: [{ old_key: victim.old_key, new_key: null }] })).status).toBe(200)
+    const moved = (await send("patch", "/decisions", { decisions: [{ id: legacy.id, choice: other }] })).body.data as MigrationDto
+    expect(moved.placement_changed.sort()).toEqual([legacy.old_key, victim.old_key].sort())
+
+    expect((await send("post", "/placements/revert", { old_keys: ["custom:khong-co"] })).status).toBe(400)
+    expect((await send("post", "/placements/revert", { old_keys: [] })).status).toBe(400)
+    const reverted = await send("post", "/placements/revert", { old_keys: [victim.old_key, legacy.old_key] })
+    expect(reverted.status, JSON.stringify(reverted.body.error)).toBe(200)
+    const back = reverted.body.data as MigrationDto
+    expect(back.pairing.pairs.find((p) => p.old_key === victim.old_key)?.new_key).toBe(victim.new_key)
+    expect(back.decisions.find((d) => d.id === legacy.id)).toBeUndefined()
+    expect(back.placement_changed).toEqual([])
+
+    // Chỗ ban đầu đã bị mục khác chiếm: không bật mục kia ra, mục trả về được gộp lại vào đúng heading đó và không còn "đã đổi chỗ"
+    await send("patch", "/pairs", { pairs: [{ old_key: victim.old_key, new_key: null }] })
+    const taken = await send("patch", "/pairs", { pairs: [{ old_key: legacy.old_key, new_key: victim.new_key }] })
+    expect(taken.status, JSON.stringify(taken.body.error)).toBe(200)
+    const reclaimed = (await send("post", "/placements/revert", { old_keys: [victim.old_key] })).body.data as MigrationDto
+    expect(reclaimed.pairing.pairs.find((p) => p.old_key === legacy.old_key)?.new_key).toBe(victim.new_key)
+    const victimItem = reclaimed.groups.extra.find((e) => e.old_key === victim.old_key)!
+    expect(reclaimed.decisions.find((d) => d.id === victimItem.id)?.choice).toBe(`move_to:${victim.new_key}`)
+    expect(reclaimed.placement_changed).toEqual([legacy.old_key])
+    await send("post", "/placements/revert", { old_keys: [legacy.old_key, victim.old_key] })
+
+    // Bản ghi mở từ trước khi có pairing_initial: trả về chỉ bỏ quyết định, không lỗi
+    await send("patch", "/decisions", { decisions: [{ id: legacy.id, choice: other }] })
+    await TemplateMigration.updateOne({ _id: dto.id }, { $unset: { pairing_initial: 1 } })
+    const legacyRevert = await send("post", "/placements/revert", { old_keys: [legacy.old_key] })
+    expect(legacyRevert.status, JSON.stringify(legacyRevert.body.error)).toBe(200)
+    expect((legacyRevert.body.data as MigrationDto).placement_changed).toEqual([])
+  })
+
   it("C. file tải lên: Analyst ⇒ bản riêng của dự án (không hiện thư viện, không đăng được); Lead đăng lên org", async () => {
     const lead = await seedFixture("minimal", { balance: 1000 })
     const analyst = await memberOf(lead.orgId, "analyst")

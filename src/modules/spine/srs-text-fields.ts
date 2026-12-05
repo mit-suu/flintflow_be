@@ -33,6 +33,19 @@ export const SRS_TEXT_GROUPS = Object.keys(SRS_TEXT_FIELDS) as SrsTextGroup[]
 export const VALIDATION_TEXT_FIELDS = ["statement"] as const
 
 /**
+ * Chữ của dữ liệu 29148 — luật `non_english_content` quét; CHƯA là đơn vị dịch của lớp bản dịch (chưa có chỗ in ra tài liệu, chuyển
+ * vào `SRS_TEXT_FIELDS` cùng lúc với bản in để test phủ đơn vị dịch có dữ liệu thật trong fixture).
+ */
+/** `functions[].statements[]` (§5.2.7) — chữ lồng theo id của câu yêu cầu. */
+export const STATEMENT_TEXT_FIELDS = ["condition", "text", "constraint", "rationale"] as const
+/** `functions[].rationale` / `nfrs[].rationale` (§5.2.8). */
+export const RATIONALE_TEXT_FIELDS = ["rationale"] as const
+/** `constraints[]`. */
+export const CONSTRAINT_TEXT_FIELDS = ["statement"] as const
+/** `actors[].characteristics` (§5.2.8, đặc điểm nhóm người dùng) - object chữ, luật quét cả object. */
+export const ACTOR_CHARACTERISTIC_FIELDS = ["expertise", "tech_proficiency", "frequency", "accessibility"] as const
+
+/**
  * Field chữ của `project`. `release_scope` là object `{ in[], out[] }` — luật quét cả object, lớp bản dịch tách
  * thành hai đơn vị `release_scope.in` / `release_scope.out`. `name` / `system_name` không thuộc danh sách: tên
  * user đặt và tên hệ thống tiếng Anh không dịch (luật vẫn quét riêng hai field đó).

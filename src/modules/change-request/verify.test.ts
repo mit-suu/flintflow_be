@@ -10,7 +10,7 @@ import type { IChangeRequest } from "./change-request.model.js"
 import { MAX_REDO_PER_LOCATION, nextAfterVerifyFail } from "./change-request.state.js"
 import { previewAfter } from "./propose.service.js"
 import { elementValue, valueText } from "./spine-location.js"
-import { afterAllOps, checkLocation, checkRequestDone, checkSpineOps, ownersOfPath, previousFindingsText, previousFlags, structuralLinkFlags } from "./verify.service.js"
+import { afterAllOps, checkLocation, consistencyEditsText, checkRequestDone, checkSpineOps, ownersOfPath, previousFindingsText, previousFlags, structuralLinkFlags } from "./verify.service.js"
 
 const cr = { cr_id: "CR-001" } as IChangeRequest
 const PATH = "actors[id=A01]"
@@ -207,5 +207,27 @@ describe("FLF-469: cờ vàng khi chức năng mới không thuộc use case / u
     expect(flags.get("L001")?.map((f) => f.rule)).toEqual(["use_case_emptied"])
     after.use_cases = []
     expect(structuralLinkFlags(removeCr, s, after, [loc()]).size).toBe(0)
+  })
+})
+
+describe("consistencyEditsText - danh sách thay đổi cho AI kiểm cả CR", () => {
+  const edit = (id: string, path: string, value: unknown, text: string) =>
+    ({ location_id: id, path, section_id: "fixed:2.2.2", conclusion: "edit", proposal: { old_text: text, new_text: text, comment_text: null, spine_ops: [{ op: "set", path, value }] } }) as unknown as IChangeLocation
+  const figure = (id: string) =>
+    edit(id, `custom_sections[id=${id}].blocks`, [{ kind: "image", diagram: { kind: "usecase", members: ["UC01"] } }], "x".repeat(3000))
+
+  it("CR có 3 hình vẽ lại vẫn đưa đủ chỗ sửa xếp sau (use case mới) cho AI, hình chỉ một dòng ở cuối", () => {
+    const changed = [
+      edit("L001", "use_cases[id=UC38].function_ids", ["FR-3.7.7"], "a".repeat(700)),
+      figure("CS03"),
+      figure("CS05"),
+      figure("CS06"),
+      edit("L163", "use_cases[]", { id: "UC61", name: "Dispatch Notifications" }, '{"id":"UC61","name":"Dispatch Notifications"}')
+    ]
+    const text = consistencyEditsText(changed, () => "Use Case Descriptions")
+    expect(text).toContain("UC61")
+    expect(text).not.toContain("(truncated)")
+    expect(text.indexOf("[L163]")).toBeLessThan(text.indexOf("[CS03]"))
+    expect(text).toContain("[CS05][custom_sections[id=CS05].blocks] (fixed:2.2.2 Use Case Descriptions) figure redrawn from the updated data (no text change)")
   })
 })

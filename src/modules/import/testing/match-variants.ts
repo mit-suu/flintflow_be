@@ -45,6 +45,25 @@ export const HARNESS_OUTLINE: readonly OutlineEntry[] = [
   { level: 2, number: "5.1", title: "Business Rules", renamed: "Business Rule List", expected: "fixed:5.1" }
 ]
 
+/**
+ * Dàn mục SRS theo mẫu IEEE 29148 / 830 (chương Specific Requirements) có đáp án: "Design Constraints" và "Standards Compliance"
+ * dưới chương Requirements ⇒ phần nhỏ riêng (`slot:constraints`, `slot:standards`); dàn không có mục nào khác nhận 4.2.4 / 5.4 nên
+ * phần nhỏ được giữ (xem `matchBankHeadings`).
+ */
+export const IEEE_HARNESS_OUTLINE: readonly OutlineEntry[] = [
+  { level: 1, number: "1", title: "Introduction", renamed: "Giới thiệu", expected: "fixed:1" },
+  { level: 1, number: "2", title: "References", renamed: "Tài liệu tham khảo", expected: "slot:references" },
+  { level: 1, number: "3", title: "Specific Requirements", renamed: "Yêu cầu cụ thể", expected: "unmapped" },
+  { level: 2, number: "3.1", title: "External Interfaces", renamed: "External Interface Requirements", expected: "fixed:4.1" },
+  { level: 2, number: "3.2", title: "Usability Requirements", renamed: "Usability", expected: "fixed:4.2.1" },
+  { level: 2, number: "3.3", title: "Performance Requirements", renamed: "Performance", expected: "fixed:4.2.3" },
+  { level: 2, number: "3.4", title: "Logical Database Requirements", renamed: "Logical Database", expected: "fixed:3.1.5" },
+  { level: 2, number: "3.5", title: "Design Constraints", renamed: "Ràng buộc thiết kế", expected: "slot:constraints" },
+  { level: 3, number: "3.5.1", title: "Standards Compliance", renamed: "Tuân thủ tiêu chuẩn", expected: "slot:standards" },
+  { level: 1, number: "4", title: "Verification", renamed: "Kiểm chứng", expected: "slot:verification" },
+  { level: 1, number: "5", title: "Appendixes", renamed: "Phụ lục", expected: "group:5" }
+]
+
 export const HARNESS_VARIANTS = ["style", "bold", "numpr", "renamed", "custom_style", "toc_word", "toc_hand"] as const
 export type HarnessVariant = (typeof HARNESS_VARIANTS)[number]
 

@@ -119,7 +119,7 @@ const anchorOf = async (profile: { migrated_base_migration_id?: unknown; migrate
 
 /**
  * Mục khung ngoài bảng đo dữ liệu (`UNMEASURED_FILL_ARRAYS`) đã được viết sau đổi mẫu = mảng nuôi nó có thêm phần tử so với mốc lúc đổi mẫu (không có mốc ⇒ có phần tử).
- * Hàm thuần — cờ `template_section_migration_missing` đóng khi mục nằm trong tập này.
+ * Hàm thuần — cờ `template_section_empty` của mục thiếu sau đổi mẫu đóng khi mục nằm trong tập này.
  */
 export const unmeasuredFilled = (missing: ReadonlySet<string>, spine: Pick<Spine, "nfrs" | "glossary"> | null, anchor: AnchorPart | null): string[] =>
   [...missing].filter((id) => {

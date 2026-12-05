@@ -449,6 +449,7 @@ describe("GET /projects/:projectId/traceability", () => {
     vi.mocked(spineRepository.get).mockResolvedValue({
       projectId: PROJECT,
       spine_version: 1,
+      project: {},
       actors: [{ id: "A01", name: "Founder", kind: "human", description: "" }],
       roles: [],
       use_cases: [],

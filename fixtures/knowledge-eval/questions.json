@@ -31,7 +31,7 @@
       "language": "en",
       "question": "How many flags may the section review output per call, and what level are they?",
       "answer_points": ["At most 15 flags per call, most important first", "Level is always yellow, never red", "rule_id is the lens name"],
-      "gold_chunk_ids": ["review-section#rules/1-9", "review-section#rules/10-14"]
+      "gold_chunk_ids": ["review-section#rules/1-8", "review-section#rules/9-14"]
     },
     {
       "id": "q05",
@@ -183,7 +183,7 @@
       "language": "en",
       "question": "What default reliability and performance thresholds apply to a production project with high complexity?",
       "answer_points": ["Monthly uptime >= 99.9 %", "RTO <= 1 h and RPO <= 15 min", "p95 interactive response time <= 1 s", "At least 5000 concurrent users"],
-      "gold_chunk_ids": ["nfr-quality-attributes#s-6-3-reliability-s-6-4-performance-quantitative-always"]
+      "gold_chunk_ids": ["nfr-quality-attributes#s-6-3-reliability-and-availability-s-6-4-performance-quantitative-always"]
     },
     {
       "id": "q24",

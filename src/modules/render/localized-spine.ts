@@ -16,7 +16,7 @@
 import type { Spine } from "../spine/spine.types.js"
 import type { RenderContext } from "../../shared/diagram/erd-notation.js"
 import type { DiagramSource } from "../diagram/localized-diagram.service.js"
-import { fitTranslation, GOAL_KPI_UNIT_FIELD, readUnitField, writeUnitField, type TranslationUnit, type UnitRef, type UnitValue } from "../translation/translation-units.js"
+import { fitTranslation, GOAL_KPI_UNIT_FIELD, ORG_GROUP_UNIT_FIELD, readUnitField, writeUnitField, type TranslationUnit, type UnitRef, type UnitValue } from "../translation/translation-units.js"
 import { changedDiagramSources, localizeDiagrams } from "./localized-diagrams.js"
 
 const VIEW: unique symbol = Symbol("LocalizedSpine")
@@ -45,7 +45,7 @@ const slotOf = (view: Spine, ref: UnitRef): { owner: Row; field: string } | null
     return isRow(owner) ? { owner, field } : null
   }
   const element = byId(view[ref.group], ref.id)
-  const owner = element && ref.validation_id !== undefined ? byId(element.validations, ref.validation_id) : element
+  const owner = !element ? undefined : ref.validation_id !== undefined ? byId(element.validations, ref.validation_id) : ref.statement_id !== undefined ? byId(element.statements, ref.statement_id) : element
   return owner ? { owner, field: ref.field } : null
 }
 
@@ -80,6 +80,12 @@ export const localizeSpine = (
       const kpis = view.project.goal_kpis ?? []
       const text = fitTranslation(kpis.map((k) => k.statement), translated)
       if (Array.isArray(text)) kpis.forEach((k, i) => (k.statement = text[i]))
+      continue
+    }
+    if (unit.ref.group === "project" && unit.ref.field === ORG_GROUP_UNIT_FIELD) {
+      const groups = view.project.org_groups ?? []
+      const text = fitTranslation(groups.map((g) => g.label), translated)
+      if (Array.isArray(text)) groups.forEach((g, i) => (g.label = text[i]))
       continue
     }
     const slot = slotOf(view, unit.ref)

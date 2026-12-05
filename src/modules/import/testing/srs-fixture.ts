@@ -137,3 +137,33 @@ export const makeIeeeSrsDocx = async (): Promise<Buffer> =>
       p("The platform shall be available 24 hours a day, 7 days a week.")
     ].join("")
   })
+
+/** Chữ ràng buộc thiết kế / chuẩn của `makeIeeeConstraintsDocx` (test đối chiếu với chữ trích ra). */
+export const IEEE_CONSTRAINT_TEXT = "The system shall run on PostgreSQL 15 and be hosted in a Vietnamese data center."
+export const IEEE_STANDARD_TEXT = "The platform shall comply with ISO/IEC 27001 for information security."
+
+/**
+ * SRS mẫu IEEE 29148 có "Design Constraints" và "Standards Compliance" dưới chương Specific Requirements: hai mục này vào
+ * phần nhỏ riêng (ràng buộc, chuẩn) thay vì bị nuốt vào mục NFR khác.
+ */
+export const makeIeeeConstraintsDocx = async (): Promise<Buffer> =>
+  makeDocx({
+    styles: STYLES,
+    body: [
+      styled("u1", "1. Introduction"),
+      styled("u2", "1.1 Purpose"),
+      p(SRS_FIXTURE_TEXT.purpose),
+      styled("u2", "1.4 References"),
+      p("IEEE Std 830-1998."),
+      styled("u1", "2. Overall Description"),
+      styled("u2", "2.3 User Characteristics"),
+      table([["Actor", "Description"], SRS_FIXTURE_TEXT.actorRow, ["Admin", "Manages courses and users."]]),
+      styled("u1", "3. Specific Requirements"),
+      styled("u2", "3.3 Performance Requirements"),
+      p(SRS_FIXTURE_TEXT.perf),
+      styled("u2", "3.6 Design Constraints"),
+      p(IEEE_CONSTRAINT_TEXT),
+      styled("u3", "3.6.1 Standards Compliance"),
+      p(IEEE_STANDARD_TEXT)
+    ].join("")
+  })

@@ -22,6 +22,24 @@ const nonNegativeInt = z.number().int().min(0)
 const priority = z.enum(["must", "should", "could", "wont"])
 const sourceRef = z.string().nullable().optional()
 
+/** Nhóm yêu cầu phi chức năng (một nguồn cho schema, model, prompt trích và bảng tra `Record<NfrCategory, …>`). */
+export const NFR_CATEGORIES = [
+  "interface",
+  "usability",
+  "reliability",
+  "performance",
+  "security",
+  "availability",
+  "maintainability",
+  "portability",
+  "other"
+] as const satisfies readonly T.NfrCategory[]
+
+export const REQUIREMENT_ORGANIZATIONS = ["feature", "user_class", "mode", "stimulus"] as const satisfies readonly T.RequirementOrganization[]
+export const REQUIREMENT_RISKS = ["low", "medium", "high"] as const satisfies readonly T.RequirementRisk[]
+export const REQUIREMENT_STABILITIES = ["stable", "volatile"] as const satisfies readonly T.RequirementStability[]
+export const CONSTRAINT_KINDS = ["design", "standard", "regulatory", "hardware", "interface"] as const satisfies readonly T.ConstraintKind[]
+
 // ─── project / progress / steps ──────────────────────────────────
 
 export const releaseScopeSchema = z.strictObject({
@@ -57,7 +75,13 @@ export const spineProjectSchema = z.strictObject({
   review_mode: z.enum(["strict", "balanced", "fast", "milestones"]).default("balanced"),
   /** FLF-337: section đã bấm "không hỏi lại". Spine cũ không có ⇒ `[]`. */
   skip_confirm_sections: z.array(z.string()).default([]),
-  release_scope: releaseScopeSchema
+  release_scope: releaseScopeSchema,
+  /** 29148: giới hạn của sản phẩm. Spine cũ không có field ⇒ không có giới hạn. */
+  limitations: z.array(z.string()).optional(),
+  /** 29148: cách tổ chức yêu cầu chức năng khi in mục 3. Thiếu ⇒ `feature`. */
+  req_organization: z.enum(REQUIREMENT_ORGANIZATIONS).optional(),
+  /** 29148: nhóm in cho `mode` / `stimulus`; `function_ids` khoá tới `functions[].id`. */
+  org_groups: z.array(z.strictObject({ key: z.string().min(1), label: z.string(), function_ids: z.array(id) })).optional()
 })
 
 export const progressSchema = z.strictObject({
@@ -106,7 +130,16 @@ export const actorSchema = z.strictObject({
   /** Actor cha (generalization); vắng/null ⇒ actor không chuyên biệt hoá actor nào. */
   parent_id: id.nullable().optional(),
   /** FLF-493: nền tảng actor người dùng (`web` / `mobile`); vắng ⇒ chưa biết. */
-  platforms: z.array(z.enum(["web", "mobile"])).optional()
+  platforms: z.array(z.enum(["web", "mobile"])).optional(),
+  /** 29148: đặc điểm nhóm người dùng; vắng ⇒ chưa ghi. */
+  characteristics: z
+    .strictObject({
+      expertise: z.string().optional(),
+      tech_proficiency: z.string().optional(),
+      frequency: z.string().optional(),
+      accessibility: z.string().optional()
+    })
+    .optional()
 })
 
 export const roleSchema = z.strictObject({
@@ -254,6 +287,15 @@ export const CONTROL_LIFELINE = "control"
  */
 export const componentInteractionSchema = functionInteractionSchema
 
+export const requirementStatementSchema = z.strictObject({
+  id,
+  condition: z.string().optional(),
+  text: z.string(),
+  constraint: z.string().optional(),
+  rationale: z.string().optional(),
+  source_ref: sourceRef
+})
+
 export const functionSchema = z.strictObject({
   id,
   screen_id: id.nullable(),
@@ -274,12 +316,18 @@ export const functionSchema = z.strictObject({
   /** FLF-365: bản phát hành của yêu cầu (phân bổ yêu cầu, "1.0"; "deferred" = hoãn). Thiếu = chưa phân bổ. */
   release: z.string().nullable().optional(),
   /** Nguồn của yêu cầu do AI soạn (tài liệu, đoạn hoặc người yêu cầu). Thiếu = chưa ghi nguồn; Spine cũ không có. */
-  source_ref: sourceRef
+  source_ref: sourceRef,
+  /** 29148 §5.2.7: câu yêu cầu (shall) tách riêng của chức năng; id `<function id>-S<n>`. Thiếu ⇒ `[]`. */
+  statements: z.array(requirementStatementSchema).optional(),
+  /** 29148 §5.2.8: lý do, rủi ro, độ ổn định của yêu cầu. */
+  rationale: z.string().nullable().optional(),
+  risk: z.enum(REQUIREMENT_RISKS).nullable().optional(),
+  stability: z.enum(REQUIREMENT_STABILITIES).nullable().optional()
 })
 
 export const nfrSchema = z.strictObject({
   id,
-  category: z.enum(["interface", "usability", "reliability", "performance", "other"]),
+  category: z.enum(NFR_CATEGORIES),
   statement: z.string(),
   kind: z.enum(["quantitative", "descriptive"]),
   metric: z.string().optional(),
@@ -287,7 +335,11 @@ export const nfrSchema = z.strictObject({
   priority: priority.nullable(),
   /** FLF-365: như `functionSchema.release`. */
   release: z.string().nullable().optional(),
-  source_ref: sourceRef
+  source_ref: sourceRef,
+  /** 29148 §5.2.8: như `functionSchema`. */
+  rationale: z.string().nullable().optional(),
+  risk: z.enum(REQUIREMENT_RISKS).nullable().optional(),
+  stability: z.enum(REQUIREMENT_STABILITIES).nullable().optional()
 })
 
 export const businessRuleSchema = z.strictObject({
@@ -364,6 +416,13 @@ export const deploymentLinkSchema = z.strictObject({
   from: id,
   to: id,
   protocol: z.string().optional()
+})
+
+export const constraintSchema = z.strictObject({
+  id,
+  kind: z.enum(CONSTRAINT_KINDS),
+  statement: z.string(),
+  source_ref: sourceRef
 })
 
 export const verificationSchema = z.strictObject({
@@ -555,6 +614,8 @@ export const spineSchema = z.strictObject({
   /** FLF-365 — Spine trước mẫu IEEE 29148 không có ⇒ `[]`. */
   references: z.array(referenceSchema).default([]),
   verifications: z.array(verificationSchema).default([]),
+  /** 29148 — Spine trước ràng buộc không có ⇒ `[]`. */
+  constraints: z.array(constraintSchema).default([]),
   /** FLF-390 — Spine trước sơ đồ triển khai không có ⇒ `[]`. */
   deployment_nodes: z.array(deploymentNodeSchema).default([]),
   deployment_links: z.array(deploymentLinkSchema).default([]),
