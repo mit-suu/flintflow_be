@@ -48,6 +48,7 @@ const build = async (language: UserLocale): Promise<StandardTemplate> => {
       heading_text: h.heading_text,
       section_id: h.section_id,
       ...(h.auto_confirmed ? { auto_confirmed: true } : {}),
+      ...(h.auto_confirmed && h.alternatives?.length ? { alternatives: h.alternatives } : {}),
       ...(h.guidance ? { guidance: h.guidance } : {})
     }))
   }

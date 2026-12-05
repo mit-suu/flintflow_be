@@ -1,7 +1,7 @@
 ---
 skill_id: cr-propose
 kind: action
-version: 2.12.0
+version: 2.14.0
 description: Mode 1 C-4 - for every affected Spine element conclude edit | comment | not_related and propose the Spine ops
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -28,7 +28,7 @@ and keep every other field exactly as it is - each changed field is a revision t
 ## Context
 
 - CR {{cr_id}}: {{title}}
-- Document language: {{document_language}}
+- Document language: {{document_language}}. Chat language (only for `explanation`): {{chat_language}}
 - Description: {{description}}
 - Clarification answers (an empty answer means "I don't know"; when rounds disagree, the later round wins): {{answers}}
 - Source material attached by the user (the requester's own documents - the primary source of facts):
@@ -47,7 +47,7 @@ and keep every other field exactly as it is - each changed field is a revision t
 ## Rules
 
 1. Every location gets a `conclusion` and a one-sentence `reason` in the document's language. A location without a
-   conclusion blocks submission.
+   conclusion blocks submission. Also write `explanation`: 1-2 sentences spoken to the requester in the *Chat language*, first person ("Mình thêm…" / "I add…"), saying what changes and why in plain words, the new value in **bold**; only about the change at this location (never count or describe changes at other locations); for `not_related`, one sentence on why it stays as it is.
 2. `edit` ⇒ `spine_ops` changes **this location's element** (the path given, or a field under it). Paths by key,
    never by index: `{ "op": "set", "path": "actors[id=A02].name", "value": "Student" }`,
    `{ "op": "set", "path": "nfrs[id=NFR-01].threshold", "value": "1 s" }`. Text fields keep the document's language,
@@ -94,7 +94,7 @@ and keep every other field exactly as it is - each changed field is a revision t
     teacher saves…"; a new label in `flows_in` / `flows_out` follows the existing labels). Never translate content
     into the language of the change request or the material. Names quoted from the document or the CR keep their
     original form. A proposal with text in another language fails the checks and is redone.
-11. `reason`, `comment_text` and `assumptions`: User-facing text never quotes internal ids: no section ids (`fixed:2.2.1`, `feature:@B0012`), element paths (`actors[id=A02].name`), block ids (`B0012`), location ids (`L001`) or file paths of embedded images (`word/media/image1.png`, `image_ref`; call a picture "the figure"). Name a section by its heading and an element by its name or document code (`UC-01` is fine).
+11. `reason`, `comment_text`, `assumptions` and `explanation`: User-facing text never quotes internal ids: no section ids (`fixed:2.2.1`, `feature:@B0012`), element paths (`actors[id=A02].name`), block ids (`B0012`), location ids (`L001`) or file paths of embedded images (`word/media/image1.png`, `image_ref`; call a picture "the figure"). Name a section by its heading and an element by its name or document code (`UC-01` is fine).
 12. **Unreasonable request - warn, do not draft.** When doing what the CR asks at this location would clearly harm
     the document (it contradicts a rule the document keeps, breaks a law or constraint the document states, makes two
     requirements impossible together, or removes something other parts depend on) and the location does **not** say
@@ -106,7 +106,7 @@ and keep every other field exactly as it is - each changed field is a revision t
 13. **Out of scope sections.** A location marked OUT OF SCOPE belongs to a section the file kept verbatim and FlintFlow
     does not write. With existing content: only a text edit (set that element's `blocks` changing just the words the
     CR names, same structure); no new elements, no rule reasoning. Empty: conclude `comment` only.
-14. **Text rules.** Text you write for people (`reason`, `comment_text`, `assumptions`, `warning`, new content)
+14. **Text rules.** Text you write for people (`reason`, `comment_text`, `assumptions`, `explanation`, `warning`, new content)
     never uses the long dash character (use a hyphen " - ") and never contains the letters "FPT" (say "FlintFlow
     standard template").
 15. **Shape of new values.** Every value you put in `spine_ops` (an `add` element, a `set` of a field) follows the shape
@@ -141,9 +141,9 @@ JSON only:
 
 ```json
 { "locations": [
-  { "location_id": "L001", "conclusion": "edit", "reason": "The actor is renamed by the CR.",
+  { "location_id": "L001", "conclusion": "edit", "reason": "The actor is renamed by the CR.", "explanation": "Mình đổi tên tác nhân thành **Student** như bạn yêu cầu.",
     "spine_ops": [ { "op": "set", "path": "actors[id=A01].name", "value": "Student" } ], "assumptions": [] },
-  { "location_id": "L002", "conclusion": "not_related", "reason": "\"learner\" here is the course level, not the actor.", "spine_ops": [] },
+  { "location_id": "L002", "conclusion": "not_related", "reason": "\"learner\" here is the course level, not the actor.", "explanation": "Chữ \"learner\" ở đây là cấp độ khoá học, không phải tác nhân, nên mình giữ nguyên.", "spine_ops": [] },
   { "location_id": "L003", "conclusion": "comment", "reason": "The CR conflicts with a kept rule.", "comment_text": "Removing the login step breaks BR-02.",
     "spine_ops": [], "warning": { "text": "Removing the login step breaks BR-02.", "reason": "BR-02 requires every order to be placed by a signed-in user." } } ] }
 ```

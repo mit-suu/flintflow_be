@@ -4,7 +4,10 @@ import { parseDocument } from "./parse.service.js"
 import { assignBlockSections, matchProfile } from "./profile-match.service.js"
 import { buildLayout } from "./step-plan.js"
 import type { LayoutEntry } from "./template-profile.model.js"
-import { headingsOfStep, sectionsOfStep, slotOwnerSteps, templateSectionOwnerSteps, templateSectionsByStep } from "./template-step-headings.js"
+import { SLOT_FALLBACK_OWNER, headingsOfStep, isIeee29148Layout, sectionsOfStep, slotOwnerSteps, templateSectionOwnerSteps, templateSectionsByStep } from "./template-step-headings.js"
+import { buildTemplateContext } from "./template-context.js"
+import { buildTemplateStepContext, markIeee29148 } from "../pipeline/template-guidance.js"
+import { createEmptySpine } from "../spine/spine.repository.js"
 
 let layout: LayoutEntry[] = []
 
@@ -77,6 +80,36 @@ describe("templateSectionsByStep - FLF-413 khung của mẫu", () => {
   })
 })
 
+describe("ô chỉ 29148 mới có: bước sở hữu và nhận khung", () => {
+  it("Design constraints / Standards compliance do S-6.1 soạn, không theo bước của mục cha (S-6.5 / S-7.4)", () => {
+    expect(templateSectionOwnerSteps("slot:constraints")).toEqual(["S-6.1"])
+    expect(templateSectionOwnerSteps("slot:standards")).toEqual(["S-6.1"])
+    expect(SLOT_FALLBACK_OWNER["slot:constraints"].writes).not.toContain("project")
+    expect(SLOT_FALLBACK_OWNER["slot:standards"].writes).not.toContain("project")
+  })
+
+  it("mẫu FU-IT-SRS-01 (khung kiểu IEEE 830) không phải khung 29148: ô chức năng không nhận skill câu yêu cầu ở S-5.4 / S-4.4", () => {
+    expect(isIeee29148Layout(layout.map((l) => l.section_id))).toBe(false)
+    // Ô chức năng có thật trong layout của FU nên đây là đúng ca cần chặn
+    expect(layout.some((l) => l.section_id === "slot:functional_requirements")).toBe(true)
+    const entries = markIeee29148(buildTemplateContext(layout, []), layout)
+    const spine = createEmptySpine({ name: "FU" })
+    for (const step of ["S-5.4@S01", "S-4.4", "S-3.6"]) {
+      const ctx = buildTemplateStepContext(entries, step, spine)
+      expect(ctx.guidance, step).not.toContain("requirement-statements")
+      expect(ctx.guidance, step).not.toContain("requirements-organization")
+      expect(ctx.slotWrites, step).toEqual([])
+    }
+    expect(buildTemplateStepContext(entries, "S-6.1", spine).guidance).not.toContain("constraints-and-compliance")
+  })
+
+  it("layout có ô chỉ 29148 có (Verification, Apportioning, Constraints, Standards) là khung 29148", () => {
+    expect(isIeee29148Layout(["fixed:1", "slot:references", "slot:verification"])).toBe(true)
+    expect(isIeee29148Layout(["slot:constraints"])).toBe(true)
+    expect(isIeee29148Layout(["fixed:1", "slot:references", "slot:functional_requirements"])).toBe(false)
+  })
+})
+
 describe("sectionsOfStep", () => {
   const spine = {
     features: [{ id: "F-3.2" }],
@@ -107,5 +140,31 @@ describe("sectionsOfStep", () => {
     const ids = sectionsOfStep("S-2.1", spine, entries)
     expect(ids).toContain("slot:vision")
     expect(ids.some((id) => id.startsWith("group:"))).toBe(false)
+  })
+})
+
+describe("slot:security: mẫu chỉ có Common Requirements vẫn soạn security qua S-6.5", () => {
+  const spine = createEmptySpine({ name: "Sec" })
+  const common: LayoutEntry[] = [
+    { order: 0, heading_text: "5.2 Common Requirements", level: 2, section_id: "fixed:5.2" },
+    { order: 1, heading_text: "Security", level: 3, section_id: "slot:security" }
+  ]
+
+  it("S-7.2 (appendix-content) cấm ghi security vào common_requirements nên không thể là chủ của ô; S-6.5 là chủ", () => {
+    // Mẫu không có mục NFR nào: Luồng 2 chỉ chạy bước sở hữu mục của mẫu. Mục cha 5.2 thuộc S-7.2 (bị cấm ghi security) ⇒ ô
+    // security theo cha sẽ không bao giờ được soạn
+    expect(templateSectionOwnerSteps("fixed:5.2")).toEqual(["S-7.2"])
+    expect(templateSectionOwnerSteps("slot:security")).toEqual(["S-6.5"])
+    expect(sectionsOfStep("S-6.5", spine, common)).toContain("slot:security")
+    expect(sectionsOfStep("S-7.2", spine, common)).not.toContain("slot:security")
+  })
+
+  it("S-6.5 nhận ô security, không nạp lặp skill của chính bước, không cấp thêm quyền ghi", () => {
+    const entries = markIeee29148([{ section_id: "slot:security", heading: "Security", guidance: ["Write Security"], passages: [], table_columns: [] }], common)
+    const ctx = buildTemplateStepContext(entries, "S-6.5", spine)
+    expect(ctx.guidance).toContain("Security")
+    expect(ctx.guidance).not.toContain("## Skill for template section")
+    expect(ctx.slotWrites).toEqual([])
+    expect(buildTemplateStepContext(entries, "S-7.2", spine).guidance).not.toContain("Security")
   })
 })

@@ -38,8 +38,8 @@ import type { TranslationUnit } from "../translation/translation-units.js"
 import type { TranslateDocumentExecutor } from "../translation/translation-run.service.js"
 import { toUserLocale } from "../../shared/i18n/locale.js"
 import { ApiError } from "../../shared/utils/api-error.js"
-import { addCustomOps, customIdAllocator, migrationTxn, ownerKeysOf, selectReverseChanges, violationTarget, withSnapshotContinuations } from "./apply-plan.js"
-import { BuildBaseFileError, buildBaseFile, planLayout, sourceOf, type PlannedLayout } from "./build-base-file.js"
+import { addCustomOps, affectedSectionIds, customIdAllocator, migrationTxn, ownerKeysOf, selectReverseChanges, violationTarget, withSnapshotContinuations } from "./apply-plan.js"
+import { BuildBaseFileError, buildBaseFile, planLayout, sourceOf, sourceRegionOf, type PlannedLayout } from "./build-base-file.js"
 import { DROP_FROM_PRINT, missingAfterMoves, readChoice } from "./classify.js"
 import { openCrConflicts, openCrError } from "./open-cr-conflicts.js"
 import { composeProfile } from "./compose-profile.js"
@@ -63,7 +63,7 @@ import {
   type MigrationContext,
   type MigrationDto
 } from "./template-migration.service.js"
-import { resolveAiChoices, type ResolveExecutor, type ResolveResult } from "./resolve-step.js"
+import { resolveAiChoices, type AiDetail, type ResolveExecutor, type ResolveResult } from "./resolve-step.js"
 import { rejectedTranslationPaths, translateForMigration, type TranslateStepResult } from "./translate-step.js"
 
 export type ApplyStepName = "claimed" | "translated" | "snapshot" | "file" | "spine" | "profile" | "version"
@@ -170,13 +170,15 @@ export interface SpineWork {
   translation: TranslateStepResult | null
   /** Cảnh báo của bước AI (vd AI không chuyển được chữ thành dữ liệu có cấu trúc ⇒ đã chuyển nguyên văn) — báo cho BA sau áp dụng. */
   resolveWarnings?: string[]
+  /** Chi tiết AI theo `id` quyết định (xếp cột, chia phần tử / khối) — lập layout và dựng file theo đó. */
+  aiDetails?: Map<string, AiDetail>
 }
 
 type ResolveRunner = (spine: Spine) => Promise<ResolveResult>
 
 type TranslateRunner = (spine: Spine, filter: ((unit: TranslationUnit) => boolean) | undefined) => Promise<TranslateStepResult | null>
 
-const planInput = (doc: ITemplateMigration, spine?: Pick<Spine, "functions" | "use_cases" | "features" | "screens">, decisions?: { id: string; choice: string }[]) => ({
+const planInput = (doc: ITemplateMigration, spine?: Pick<Spine, "functions" | "use_cases" | "features" | "screens">, decisions?: { id: string; choice: string }[], aiDetails?: Map<string, AiDetail>) => ({
   hasSpineElements: !!spine && spine.functions.length + spine.use_cases.length + spine.features.length + spine.screens.length > 0,
   targetHeadings: doc.to.headings,
   oldHeadings: doc.from.headings,
@@ -186,7 +188,8 @@ const planInput = (doc: ITemplateMigration, spine?: Pick<Spine, "functions" | "u
   targetIsSnapshot: doc.direction === "reverse" && !!doc.reverse_of,
   direction: doc.direction,
   needsTranslation: doc.needs_translation,
-  ...(doc.analysis?.target_numbering ? { numbering: doc.analysis.target_numbering } : {})
+  ...(doc.analysis?.target_numbering ? { numbering: doc.analysis.target_numbering } : {}),
+  ...(aiDetails?.size ? { aiDetails } : {})
 })
 
 const rejected = (doc: ITemplateMigration, err: TransactionRejectedError, spine: Spine): ApiError =>
@@ -250,7 +253,7 @@ export const planSpineWork = async (wc: WorkContext, translate: TranslateRunner,
   const afterRevert = revert.length ? guard(() => planRevert(wc.spine, revert, { by: "template-migration", startSeq: 1 })).spine : wc.spine
   // D8: lựa chọn cần AI chạy trước khi lập layout (kết quả có thể đổi quyết định: chuyển được hay giữ thành mục riêng)
   const resolved = await resolve(afterRevert)
-  const layout: PlannedLayout = planLayout(planInput(doc, wc.spine, resolved.decisions), customId)
+  const layout: PlannedLayout = planLayout(planInput(doc, wc.spine, resolved.decisions, resolved.details), customId)
   if (snapshotMode && prior) layout.entries = withSnapshotContinuations(layout.entries, prior.from.headings)
   // FLF-466: đổi mẫu không xoá mục riêng nào của tài liệu (nhóm Thừa chỉ giữ / chuyển / không in ra)
   const baseOps = [...addCustomOps(layout.newCustoms), ...resolved.ops]
@@ -265,7 +268,7 @@ export const planSpineWork = async (wc: WorkContext, translate: TranslateRunner,
   }
   const ops = [...baseOps, ...(translation?.ops ?? [])]
   const planned = options.dryRun === false ? afterRevert : dry(afterRevert, ops)
-  return { decisions: resolved.decisions, revert, ops, keepKeys, layout, planned, translation, resolveWarnings: resolved.warnings }
+  return { decisions: resolved.decisions, revert, ops, keepKeys, layout, planned, translation, resolveWarnings: resolved.warnings, aiDetails: resolved.details }
 }
 
 // ─── dịch ────────────────────────────────────────────────────────
@@ -385,6 +388,16 @@ const targetColumns = async (ctx: MigrationContext, doc: ITemplateMigration): Pr
   return await findVersion(ctx.orgId, String(doc.to.template_id), doc.to.version).then((v) => v.table_map).catch(() => [])
 }
 
+/** Vùng mục cũ trong file nền cho bước AI (dòng mẫu của bảng, khối chữ của mục bị tách); đọc file một lần, không có file nền ⇒ `null`. */
+const regionLoader = (doc: ITemplateMigration, profile: ProfileLean | null, spine: Spine) => {
+  let buffer: Promise<Buffer | null> | null = null
+  return async (oldKey: string) => {
+    buffer ??= loadSource(profile).catch(() => null)
+    const loaded = await buffer
+    return loaded ? sourceRegionOf(sourceOf(loaded, doc.from.headings), planInput(doc, spine), oldKey) : null
+  }
+}
+
 const buildFile = async (ctx: MigrationContext, doc: ITemplateMigration, work: SpineWork, profile: ProfileLean | null, changes: Change[], spine: Spine): Promise<void> => {
   const project = await getProjectById(ctx.projectId, ctx.orgId)
   const target = await loadTarget(doc)
@@ -414,6 +427,7 @@ const buildFile = async (ctx: MigrationContext, doc: ITemplateMigration, work: S
     ...(profile?.legacy_record_of_changes ? { legacyRecordCount: (profile.legacy_record_of_changes as unknown[]).length } : {}),
     targetIsSnapshot: !!planInput(doc).targetIsSnapshot,
     plannedLayout: work.layout,
+    ...(work.aiDetails?.size ? { aiDetails: work.aiDetails } : {}),
     ...(planInput(doc).numbering ? { numbering: planInput(doc).numbering } : {}),
     hasSpineElements: planInput(doc, work.planned).hasSpineElements
   }).catch((err: unknown) => {
@@ -662,7 +676,15 @@ export const applyMigration = async (ctx: MigrationContext, id: string, options:
       wc,
       translateRunner({ doc, userId: ctx.actor.userId }, options.translateExecutor),
       (afterRevert) =>
-        resolveAiChoices({ doc, projectId: ctx.projectId, userId: ctx.actor.userId, spine: afterRevert, ...(options.resolveExecutor ? { executor: options.resolveExecutor } : {}), onItem: (items) => touch(doc, { resolved_items: items }) })
+        resolveAiChoices({
+          doc,
+          projectId: ctx.projectId,
+          userId: ctx.actor.userId,
+          spine: afterRevert,
+          ...(options.resolveExecutor ? { executor: options.resolveExecutor } : {}),
+          onItem: (items) => touch(doc, { resolved_items: items }),
+          sourceRegion: regionLoader(doc, profile, spine)
+        })
     )
     // Đơn vị dịch không ra chữ dù đã thử lại — tài liệu giữ chữ gốc, lưu key để toDto() map sang tên mục báo BA (FLF-471).
     await touch(doc, { untranslated_keys: work.translation?.untranslated_keys ?? [] })

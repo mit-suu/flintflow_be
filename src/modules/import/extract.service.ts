@@ -461,6 +461,7 @@ const IDENTITY_FIELDS: Readonly<Record<string, readonly string[]>> = {
   glossary: ["term"],
   references: ["title"],
   verifications: ["requirement_id"],
+  constraints: ["statement"],
   permissions: ["screen_id", "role_id"]
 }
 

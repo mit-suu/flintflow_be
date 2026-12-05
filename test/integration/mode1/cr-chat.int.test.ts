@@ -98,6 +98,15 @@ describe("phase 8 - \"Sửa lại\" một vị trí theo hướng người dùng
     expect(promptsOf("# CR Propose").at(-1)).toContain("Ngưỡng 1 giây cho 95% request")
     expect(detail(await c.post(`${cr}/verify`)).change_request.status).toBe("ready_to_submit")
   })
+
+  it("soạn lại xong (CR `verifying`, chờ người dùng quyết đề xuất mới) ⇒ vẫn bỏ được đề xuất, không 409", async () => {
+    const { c } = await importedProject()
+    const { cr, verified } = await crToReady(c)
+    const loc = verified.locations.find((l) => l.conclusion === "edit")!
+    expect(detail(await c.post(`${cr}/locations/${loc.location_id}/owner-step-draft`, { instruction: "Ngưỡng 1 giây" })).change_request.status).toBe("verifying")
+    const dropped = detail(await c.patch(`${cr}/locations/${loc.location_id}`, { conclusion: "not_related", reason: "Không cần" }))
+    expect(dropped.locations.find((l) => l.location_id === loc.location_id)).toMatchObject({ conclusion: "not_related", can_restore: true })
+  })
 })
 
 describe("CR cần phần tử chưa có (2026-09-24: CR thêm bảng vào mục ERD đã có dữ liệu chỉ ra comment)", () => {

@@ -246,11 +246,32 @@ export const amendmentsText = (cr: Pick<IChangeRequest, "amendments">): string =
     ? `\n\nThe requester then added (all of these are part of the same change request):\n${cr.amendments.map((a, i) => `${i + 1}. ${a.text}`).join("\n")}`
     : ""
 
-export const crHeader = (cr: IChangeRequest) => ({
+/**
+ * FLF-519: cờ CR này xử lý (`flag_ids`), một dòng mỗi cờ: mã, loại (lens của cờ AI, không thì luật), phần tử đích, mục, nội
+ * dung. CR không từ cờ (hoặc cờ không còn trong Spine) ⇒ `""` — khối "Flags" của prompt bị bỏ (`{{#if flags}}`).
+ */
+export const crFlagsText = (cr: Pick<IChangeRequest, "flag_ids">, spine: Pick<Spine, "flags">): string => {
+  const byId = new Map((spine.flags ?? []).map((f) => [f.id, f]))
+  return truncate(
+    (cr.flag_ids ?? [])
+      .flatMap((id) => {
+        const f = byId.get(id)
+        if (!f) return []
+        const target = f.target_id ? `, element ${f.target_id}` : ""
+        return [`- ${f.id} (${f.lens || f.rule_id}${target}, section ${f.section_id}): ${f.message}`]
+      })
+      .join("\n"),
+    3000
+  )
+}
+
+/** Đầu prompt CR. Có `spine` ⇒ kèm `flags` (`crFlagsText`) cho skill đọc cờ (C-2). */
+export const crHeader = (cr: IChangeRequest, spine?: Pick<Spine, "flags">) => ({
   cr_id: cr.cr_id,
   title: cr.title,
   description: `${cr.description}${amendmentsText(cr)}${seedText(cr)}`,
-  source: `${cr.source.kind}${cr.source.ref ? ` - ${cr.source.ref}` : ""}`
+  source: `${cr.source.kind}${cr.source.ref ? ` - ${cr.source.ref}` : ""}`,
+  ...(spine ? { flags: crFlagsText(cr, spine) } : {})
 })
 
 const NO_ANSWER_KEEP = "(no answer - keep the document as it is and skip this part of the CR; never ask this again)"

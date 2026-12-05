@@ -9,6 +9,7 @@ import { PROJECT_TEXT_FIELDS, SRS_TEXT_FIELDS } from "../spine/srs-text-fields.j
 import { renderKind } from "../diagram/renderers/index.js"
 import {
   DIAGRAM_TEXT_FIELDS,
+  IEEE_TEXT_FIELDS,
   fitTranslation,
   hashSource,
   readUnitField,
@@ -35,7 +36,13 @@ const unit = (key: string): TranslationUnit | undefined => UNITS.find((u) => u.k
 
 /** N1: chữ chỉ vẽ lên sơ đồ — mũi tên sơ đồ ngữ cảnh, động từ ERD, nhãn wireframe. */
 const isDiagramOnly = (u: TranslationUnit): boolean =>
-  u.ref.group === "diagrams" || (u.ref.group !== "project" && (DIAGRAM_TEXT_FIELDS[u.ref.group] ?? []).includes(u.ref.field))
+  u.ref.group === "diagrams" || (u.ref.group !== "project" && u.ref.group !== "constraints" && (DIAGRAM_TEXT_FIELDS[u.ref.group] ?? []).includes(u.ref.field))
+
+/** 29148: dữ liệu in ra tài liệu nhưng ngoài danh sách dùng chung (fixture 19 màn chưa có dữ liệu này). */
+const isIeee = (u: TranslationUnit): boolean =>
+  u.ref.group === "constraints" ||
+  u.ref.statement_id !== undefined ||
+  (u.ref.group === "project" ? /^(limitations|org_groups\.label)$/.test(u.ref.field) : (IEEE_TEXT_FIELDS[u.ref.group as keyof typeof IEEE_TEXT_FIELDS] ?? []).includes(u.ref.field))
 
 describe("translationUnits - bảng §2.1 trên fixture 19 màn", () => {
   it("khoá theo id, không trùng key, đủ mọi nhóm của bảng", () => {
@@ -125,7 +132,7 @@ describe("danh sách field trùng phạm vi non_english_content", () => {
     // Một đơn vị đại diện cho mỗi (nhóm, field) — chạy luật trên cả fixture cho mọi đơn vị thì quá chậm. Chữ chỉ vẽ lên
     // sơ đồ (N1) không thuộc danh sách dùng chung — test riêng bên dưới
     const samples = new Map<string, TranslationUnit>()
-    for (const u of UNITS.filter((x) => !isDiagramOnly(x))) {
+    for (const u of UNITS.filter((x) => !isDiagramOnly(x) && !isIeee(x))) {
       const kind = `${u.ref.group}.${u.ref.validation_id ? "validations." : ""}${u.ref.field}`
       if (!samples.has(kind)) samples.set(kind, u)
     }
@@ -440,5 +447,53 @@ describe("nhãn cạnh luồng màn (flow_to trigger / guard)", () => {
       { to: "S02", trigger: "Gửi", guard: "OTP hợp lệ" },
       { to: "S04" }
     ])
+  })
+})
+
+describe("dữ liệu 29148 là đơn vị dịch", () => {
+  const spine = variant((s) => {
+    s.actors[0].characteristics = { expertise: "novice", frequency: "daily" }
+    s.functions[0].rationale = "Students need to sign in before they can register."
+    s.functions[0].statements = [
+      { id: `${s.functions[0].id}-S1`, text: "The system shall sign the student in when the credentials are valid.", rationale: "Goal G1." },
+      { id: `${s.functions[0].id}-S2`, text: "The system shall lock the account after five failed attempts." }
+    ]
+    s.constraints = [{ id: "CON-01", kind: "design", statement: "The product runs inside a modern web browser." }]
+    s.project.limitations = ["Offline use is not supported."]
+    s.project.org_groups = [{ key: "G1", label: "Account access", function_ids: [s.functions[0].id] }]
+  })
+  const units = translationUnits(spine)
+  const fnId = spine.functions[0].id
+  const actorId = spine.actors[0].id
+
+  it("đủ đơn vị: statements text / rationale, constraints, characteristics, limitations, org_groups.label", () => {
+    const keys = new Set(units.map((u) => u.key))
+    for (const key of [
+      `functions[id=${fnId}].statements[id=${fnId}-S1].text`,
+      `functions[id=${fnId}].statements[id=${fnId}-S1].rationale`,
+      `functions[id=${fnId}].statements[id=${fnId}-S2].text`,
+      `functions[id=${fnId}].rationale`,
+      "constraints[id=CON-01].statement",
+      `actors[id=${actorId}].characteristics`,
+      "project.limitations",
+      "project.org_groups.label"
+    ]) {
+      expect(keys.has(key), key).toBe(true)
+    }
+    expect(keys.has(`functions[id=${fnId}].statements[id=${fnId}-S2].rationale`)).toBe(false)
+    expect(units.find((u) => u.key === `actors[id=${actorId}].characteristics`)?.value).toEqual(["novice", "daily"])
+  })
+
+  it("unitsOfValue: add constraints[], set statements[id=S].text, set functions[id=F] kèm statements", () => {
+    const con = spine.constraints![0]
+    expect(unitsOfValue("constraints[]", con, { ...con, statement: "San pham chay tren trinh duyet web hien dai." })).toHaveLength(1)
+    const st = spine.functions[0].statements![0]
+    expect(unitsOfValue(`functions[id=${fnId}].statements[id=${st.id}].text`, st.text, "He thong phai dang nhap sinh vien khi thong tin hop le.")).toHaveLength(1)
+    const whole = unitsOfValue(`functions[id=${fnId}]`, spine.functions[0], {
+      ...spine.functions[0],
+      rationale: "Sinh vien can dang nhap truoc khi dang ky.",
+      statements: spine.functions[0].statements!.map((x) => ({ ...x, text: "Cau tieng Viet cua he thong.", ...(x.rationale ? { rationale: "Muc tieu G1 cua du an." } : {}) }))
+    })
+    expect(whole.map((u) => u.key).filter((k) => k.includes("statements"))).toHaveLength(3)
   })
 })

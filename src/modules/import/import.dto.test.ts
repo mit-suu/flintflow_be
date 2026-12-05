@@ -94,12 +94,12 @@ describe("import.dto - response", () => {
   })
 
   it("GET /import khi chưa upload: import = null", () => {
-    const empty = { import: null, profile: null, extraction: { sections: [], needs_review_count: 0 }, blocks_count: 0 }
+    const empty = { import: null, profile: null, extraction: { sections: [], found_total: [], needs_review_count: 0 }, blocks_count: 0 }
     expect(getImportResponseSchema.safeParse(empty).success).toBe(true)
   })
 
   it("GET /import: credit_estimate tuỳ chọn, nullable; available_credits null với Viewer", () => {
-    const empty = { import: null, profile: null, extraction: { sections: [], needs_review_count: 0 }, blocks_count: 0 }
+    const empty = { import: null, profile: null, extraction: { sections: [], found_total: [], needs_review_count: 0 }, blocks_count: 0 }
     const estimate = { text_batches: 8, diagram_images: 1, ai_calls: 9, credits: 18, available_credits: 300 }
     expect(getImportResponseSchema.safeParse({ ...empty, credit_estimate: estimate }).success).toBe(true)
     expect(getImportResponseSchema.safeParse({ ...empty, credit_estimate: { ...estimate, available_credits: null } }).success).toBe(true)
@@ -227,7 +227,7 @@ describe("FLF-343 - import một mạch", () => {
   })
 
   it("credit_estimate có check_calls; heading_map / table_map có auto_confirmed; detector mới (toc, numbering, format)", () => {
-    const empty = { import: null, profile: null, extraction: { sections: [], needs_review_count: 0 }, blocks_count: 0 }
+    const empty = { import: null, profile: null, extraction: { sections: [], found_total: [], needs_review_count: 0 }, blocks_count: 0 }
     const estimate = { text_batches: 8, diagram_images: 1, check_calls: 3, ai_calls: 12, credits: 27, available_credits: 300 }
     expect(getImportResponseSchema.safeParse({ ...empty, credit_estimate: estimate }).success).toBe(true)
     for (const detected_by of ["toc", "numbering", "format"]) {

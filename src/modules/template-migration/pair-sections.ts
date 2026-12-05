@@ -20,6 +20,7 @@
  *   mục chứa phần tử) và phần nối (heading rỗng) **đi theo mục khung cha** — không bao giờ vào 4 nhóm. Heading phần tử của
  *   mẫu đích chỉ là ví dụ của mẫu ⇒ bỏ qua.
  */
+import type { HeadingAlternative } from "../import/template-profile.model.js"
 import { foldText, splitHeadingNumber, titleSimilarity } from "../import/text-similarity.js"
 import { overlapsOf } from "../import/content-slots.js"
 import { classifySection } from "../import/template-skeleton.js"
@@ -43,6 +44,8 @@ export interface NewHeading {
   guidance?: string
   /** Cấp heading trong file mẫu (đọc lúc chuẩn bị) — thiếu thì không áp luật "lồng dưới mục chứa phần tử". */
   level?: number
+  /** Gợi ý mục thay thế (tối đa 3) của heading `auto_confirmed`; bản ghi cũ không có. */
+  alternatives?: HeadingAlternative[]
 }
 
 /** `overlap`: mục FPT ↔ phần nhỏ `slot:*` dùng chung dữ liệu (mẫu bắt buộc chia nhỏ mục FPT). */

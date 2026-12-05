@@ -1,7 +1,7 @@
 ---
 skill_id: cr-clarify
 kind: action
-version: 1.10.0
+version: 1.12.0
 description: Mode 1 C-2 - decide whether a change request is clear, has the facts it needs and does not contradict the document; ask questions or return targets for impact search
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -16,6 +16,7 @@ reads:
 writes: []
 output_schema: crClarify
 language: user
+prompt_references: [contradictions]
 ---
 
 # CR Clarify
@@ -35,7 +36,9 @@ You never write edits.
 - CR {{cr_id}}: {{title}}
 - Description: {{description}}
 - Source: {{source}}
-- Round {{round}} of at most 3. Previous questions and answers (an empty answer means "I don't know", except for a contradiction question: there it means "keep the document as it is"):
+{{#if flags}}- Flags this CR resolves (it was made from them - rule 12):
+{{flags}}
+{{/if}}- Round {{round}} of at most 3. Previous questions and answers (an empty answer means "I don't know", except for a contradiction question: there it means "keep the document as it is"):
 {{clarifications}}
 - Source material attached by the user:
 {{materials}}
@@ -53,7 +56,7 @@ You never write edits.
    formatting, numbering).
 2. When ambiguous, ask at most 5 short questions in the reply language (Languages above), each answerable in one sentence or by
    attaching a document. Never repeat a question already answered. Never ask for something the material, the
-   answers or the current document already state.
+   answers or the current document already state. Ask **every** missing fact of one element in the **same round** (an NFR's threshold and its condition together), never one now and the rest next round. An element whose question was answered in a round above gets no follow-up question: a fact still missing for it goes to `missing_info`.
 3. On round 3 you must answer `ambiguous: false` with your best targets, and list in `missing_info` every fact that
    is still missing - the writer will assume a value and mark it for the reviewer.
 4. `targets.entity_paths`: keyed paths of Spine elements the CR changes, taken from the index
@@ -104,14 +107,15 @@ You never write edits.
    **any** section or a passage kept verbatim says now ("lock after 3 failed log-ins" vs a passage "locked after 5
    failed attempts"; "password ≥ 6 characters" vs a rule "at least 8 characters") and the CR does not say to change
    that place too ⇒ add one entry to `contradictions`: `question` quotes **both sides** (what the CR asks, what the
-   document says and where - section heading or document code) and asks which applies; `suggestions` =
-   `"Đổi theo CR và sửa cả chỗ cũ"`, `"Giữ như cũ, không áp dụng phần này của CR"` (in the reply language). A
-   contradiction is asked **in every round, also on round 3**, independent of `ambiguous`, and only once: never raise
-   again one already asked above - answered **or left empty** (an empty answer is "keep the document as it is", already
-   decided) and never reworded: the same conflict in other words is the same question. `suggestions` must fit the question
-   (the two choices above only when it asks to change or keep; for "who" / "how many" give the candidates, or none). When the answer is "follow the CR", put the old element (or its
-   `custom_sections[id=…]`) in `targets.entity_paths` too. A CR that only adds or edits without conflicting is not a
-   contradiction.
+   document says and where - section heading or document code) and asks which applies; `refs` = the codes of the
+   elements on both sides; `suggestions` = `"Đổi theo CR và sửa cả chỗ cũ"`, `"Giữ như cũ, không áp dụng phần này của CR"`
+   (reply language) when it asks to change or keep, the candidates for "who" / "how many" (or none). Independent of
+   `ambiguous`. **One decision, asked once**: a conflict about the same elements as a question above is decided -
+   answered or left empty - even in other words and even though the document still shows the old text (see the
+   reference below, also for CRs made from flags and answers pointing to attached material). When the answer is
+   "follow the CR", put the old element (or its `custom_sections[id=…]`) in `targets.entity_paths` too. A CR that
+   only adds or edits without conflicting is not a contradiction.
+
 13. **Reply language ≠ document language** (Languages above) ⇒ every name, heading or passage you quote from the document,
    in `questions`, `suggestions`, `contradictions` and `missing_info`, keeps its **original form first** and its translation
    into the reply language **in parentheses** right after - the original lets the writer find the element. Document EN,
@@ -141,4 +145,4 @@ When clear: `{ "ambiguous": false, "questions": [], "suggestions": [], "contradi
 
 When the request is unreasonable: `{ "ambiguous": false, "questions": [], "suggestions": [], "contradictions": [], "warnings": [{ "question": "Bỏ bước đăng nhập sẽ làm quy tắc BR-02 (đơn hàng phải do người dùng đã đăng nhập đặt) không còn đúng. Bạn vẫn muốn làm?", "suggestions": ["Vẫn làm", "Bỏ yêu cầu này"] }], "missing_info": [], "targets": { "entity_paths": ["use_cases[id=UC-01]"], "keywords": ["đăng nhập"] } }`
 
-When contradicting (with or without other questions): `{ "ambiguous": false, "questions": [], "suggestions": [], "contradictions": [{ "question": "CR yêu cầu khoá tài khoản sau 3 lần đăng nhập sai, nhưng mục Bảo mật đang ghi \"khoá sau 5 lần\". Áp dụng con số nào?", "suggestions": ["Đổi theo CR và sửa cả chỗ cũ", "Giữ như cũ, không áp dụng phần này của CR"] }], "missing_info": [], "targets": { "entity_paths": ["business_rules[id=BR-04]"], "keywords": ["khoá tài khoản"] } }`
+When contradicting (with or without other questions): `{ "ambiguous": false, "questions": [], "suggestions": [], "contradictions": [{ "question": "CR yêu cầu khoá tài khoản sau 3 lần đăng nhập sai, nhưng BR-04 đang ghi \"khoá sau 5 lần\". Áp dụng con số nào?", "suggestions": ["Đổi theo CR và sửa cả chỗ cũ", "Giữ như cũ, không áp dụng phần này của CR"], "refs": ["BR-04"] }], "missing_info": [], "targets": { "entity_paths": ["business_rules[id=BR-04]"], "keywords": ["khoá tài khoản"] } }`
