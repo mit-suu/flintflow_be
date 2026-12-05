@@ -651,7 +651,7 @@ describe("review cuối (R14–R19)", () => {
     await expectBlocked(flags.keep(projectId, "FL001", "lý do", seeded.userId))
     await expectBlocked(pkg.submitPackage(actor, 1))
     await expectBlocked(pkg.requestChanges(actor, { base_version: 1, reason: "x" }))
-    await expectBlocked(comments.assertConvertible(projectId, "C001"))
+    await expectBlocked(comments.assertConvertible(projectId, "C001", { userId: seeded.userId, role: "lead" }))
     await expectBlocked(convert.convertFromFpt(projectId, seeded.userId))
   })
 

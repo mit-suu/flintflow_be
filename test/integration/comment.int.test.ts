@@ -123,7 +123,7 @@ describe("UC-49 - comment trên bản nháp (mode 2)", () => {
     const actor = { projectId: seeded.projectId, projectName: "P", orgId: seeded.orgId, userId: seeded.userId, role: "lead" as const }
     const txn = await recordContentTxn(seeded.projectId, seeded.userId)
     await commentService.resolveComment(actor, "CM-001", { kind: "fixed", reason: null, txn }, { reopenSteps: false, cr_id: "CR-001" })
-    expect(await commentService.markConverted(seeded.projectId, "CM-002", "CR-002", seeded.userId, seeded.orgId)).toBe(true)
+    expect(await commentService.markConverted(seeded.projectId, "CM-002", "CR-002", { userId: seeded.userId, role: "lead" }, seeded.orgId)).toBe(true)
 
     const byCr = await commentService.sourceCommentsByCr(seeded.projectId, ["CR-001", "CR-002", "CR-003"])
     expect(byCr.get("CR-001")).toMatchObject({ comment_id: "CM-001", author: { _id: seeded.userId }, excerpt: "Sửa tên actor" })
