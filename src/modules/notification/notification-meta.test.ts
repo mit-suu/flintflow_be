@@ -681,6 +681,8 @@ describe("Notification Meta Contract (17 Types)", () => {
 
   // 11. review_package_submitted
   it("11. review_package_submitted: notifies leads with { projectId, projectName, cr_ids, spine_version }", async () => {
+    // Gói duyệt tra comment nguồn của từng CR; không có comment nào
+    commentMocks.Comment.find.mockResolvedValue([])
     spineMocks.spineRepository.get.mockResolvedValue({
       spine_version: 4,
       baseline_submission: null,
@@ -728,6 +730,8 @@ describe("Notification Meta Contract (17 Types)", () => {
 
   // 12. review_package_changes_requested
   it("12. review_package_changes_requested: notifies submitter with { projectId, projectName, reason }", async () => {
+    // Gói duyệt tra comment nguồn của từng CR; không có comment nào
+    commentMocks.Comment.find.mockResolvedValue([])
     spineMocks.spineRepository.get.mockResolvedValue({
       spine_version: 4,
       baseline_submission: {
@@ -845,7 +849,9 @@ describe("Notification Meta Contract (17 Types)", () => {
       {
         anchor: { section_id: "sec-1", block_index: 0 },
         version: { source: "draft" },
-        text: "Please double check the actor name."
+        text: "Please double check the actor name.",
+        // Không giao, không tag ⇒ báo mọi Lead/Analyst như cũ
+        mention_ids: []
       }
     )
 
@@ -954,7 +960,8 @@ describe("Notification Meta Contract (17 Types)", () => {
         role: "lead"
       },
       "CM-010",
-      { kind: "fixed", reason: null }
+      // Nhánh "giữ nguyên" không cần lượt thay đổi; thông báo giống hệt nhánh "đã sửa"
+      { kind: "kept", reason: "Khách xác nhận giữ nguyên cách gọi này." }
     )
 
     expect(notifySpy).toHaveBeenCalledWith(
@@ -980,7 +987,7 @@ describe("Notification Meta Contract (17 Types)", () => {
     }
     commentMocks.Comment.findOneAndUpdate.mockResolvedValue(updatedComment)
 
-    const converted = await markConverted(VALID_PROJECT_ID, "CM-010", "CR-099", VALID_ID_2, VALID_ID_1)
+    const converted = await markConverted(VALID_PROJECT_ID, "CM-010", "CR-099", { userId: VALID_ID_2, role: "lead" }, VALID_ID_1)
 
     expect(converted).toBe(true)
     expect(notifySpy).toHaveBeenCalledWith(

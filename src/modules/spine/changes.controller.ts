@@ -197,7 +197,10 @@ export const applyChanges = catchAsync(async (req: Request, res: Response) => {
       })
     }
     // FLF-271 (UC-40): sửa theo góp ý Lead ghim ⇒ góp ý tự đóng `fixed` khi có thay đổi thật; lỗi đóng không làm hỏng lượt áp
-    const resolvedCommentId = body.comment_id && result.changes.length > 0 ? await resolveFixedComment(req, auth, body.comment_id) : null
+    const resolvedCommentId =
+      body.comment_id && result.changes.length > 0 && result.txn
+        ? await resolveFixedComment(req, auth, body.comment_id, { txn: result.txn, spine_version: result.spine_version, cr_id: result.cr_id ?? null })
+        : null
     return sendSuccess(
       res,
       200,
@@ -220,15 +223,21 @@ export const applyChanges = catchAsync(async (req: Request, res: Response) => {
   }
 })
 
-/** Đóng comment `fixed` sau lượt áp (FLF-271). Comment đã xử lý / đã chuyển CR ⇒ bỏ qua; lỗi khác chỉ log. */
-const resolveFixedComment = async (req: Request, auth: Authorized, commentId: string): Promise<string | null> => {
+/** Đóng comment `fixed` sau lượt áp (FLF-271), gắn đúng lượt vừa áp làm nguồn. Comment đã xử lý / đã chuyển CR ⇒ bỏ qua; lỗi khác chỉ log. */
+const resolveFixedComment = async (
+  req: Request,
+  auth: Authorized,
+  commentId: string,
+  fix: { txn: string; spine_version: number; cr_id: string | null }
+): Promise<string | null> => {
   const role = req.orgContext?.role
   if (!role) return null
   try {
-    await commentService.resolveComment({ projectId: auth.projectId, projectName: auth.init.name ?? "", orgId: requireOrgId(req), userId: auth.userId, role }, commentId, { kind: "fixed", reason: null }, { reopenSteps: false })
+    await commentService.resolveComment({ projectId: auth.projectId, projectName: auth.init.name ?? "", orgId: requireOrgId(req), userId: auth.userId, role }, commentId, { kind: "fixed", reason: null, txn: fix.txn }, { reopenSteps: false, spine_version: fix.spine_version, cr_id: fix.cr_id })
     return commentId
   } catch (err) {
-    if (err instanceof ApiError && err.code === "COMMENT_NOT_OPEN") return null
+    // Comment đã đóng, hoặc đã giao cho người khác (lượt sửa vẫn ghi; người được giao / Lead tự kết luận sau)
+    if (err instanceof ApiError && (err.code === "COMMENT_NOT_OPEN" || err.code === "COMMENT_NOT_ASSIGNEE")) return null
     console.warn("[changes] không đóng được comment sau lượt sửa:", err)
     return null
   }
@@ -325,11 +334,15 @@ export const undoLastChange = catchAsync(async (req: Request, res: Response) => 
 export const listChanges = catchAsync(async (req: Request, res: Response) => {
   const auth = await authorize(req)
   const query = parse(changesQuerySchema, req.query)
-  const changes = await spineRepository.listChanges(auth.projectId, {
-    ...(query.from === undefined ? {} : { fromSeq: query.from }),
-    ...(query.to === undefined ? {} : { toSeq: query.to })
-  })
-  return sendSuccess(res, 200, changes)
+  const changes = query.txn
+    ? await spineRepository.listChangesOfTxn(auth.projectId, query.txn)
+    : await spineRepository.listChanges(auth.projectId, {
+        ...(query.from === undefined ? {} : { fromSeq: query.from }),
+        ...(query.to === undefined ? {} : { toSeq: query.to })
+      })
+  // Truy nguồn: op thuộc lượt đã sửa một comment ⇒ kèm comment đó (Lead đọc lịch sử thấy "Nguồn: CM-xxx")
+  const sources = await commentService.sourceCommentsByTxn(auth.projectId, changes.map((c) => c.txn))
+  return sendSuccess(res, 200, changes.map((c) => ({ ...c, source_comment: sources.get(c.txn) ?? null })))
 })
 
 /**

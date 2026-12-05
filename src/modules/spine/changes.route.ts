@@ -312,9 +312,14 @@ router.patch("/:projectId/assumptions/:assumptionId", authMiddleware, changesCon
  *         name: to
  *         schema:
  *           type: integer
+ *       - in: query
+ *         name: txn
+ *         description: Chỉ các op của một lượt thay đổi (bỏ qua from/to)
+ *         schema:
+ *           type: string
  *     responses:
  *       200:
- *         description: Change[] theo seq tăng dần (bao gồm hai đầu)
+ *         description: Change[] theo seq tăng dần (bao gồm hai đầu), mỗi op kèm `source_comment` (comment được lượt đó sửa) hoặc null
  */
 router.get("/:projectId/changes", authMiddleware, changesController.listChanges)
 

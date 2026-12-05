@@ -405,3 +405,18 @@ export const listChanges = async (projectId: string, range: ChangeRange = {}): P
   const docs = await ChangeModel.find({ projectId, seq }, null, { sort: { seq: 1 }, lean: true })
   return docs.map(parseChange)
 }
+
+/** Op của một lượt thay đổi (`txn`), seq tăng dần — "Xem thay đổi" từ comment đã sửa. */
+export const listChangesOfTxn = async (projectId: string, txn: string): Promise<Change[]> => {
+  const docs = await ChangeModel.find({ projectId, txn }, null, { sort: { seq: 1 }, lean: true })
+  return docs.map(parseChange)
+}
+
+/** Op ghi từ `since` (bao gồm), mới nhất trước, tối đa `limit` op — nguồn chọn lượt thay đổi đã sửa một comment. */
+export const listChangesSince = async (projectId: string, since: Date, limit: number): Promise<Change[]> => {
+  // `at` tăng theo `seq` ⇒ tìm op cuối cùng trước `since` (quét lùi theo index {projectId, seq}, dừng ngay ở ranh giới),
+  // rồi đọc theo seq. Lọc thẳng theo `at` không có index: còn ít op hơn `limit` là quét lùi tới đầu lịch sử dự án.
+  const before = await ChangeModel.findOne({ projectId, at: { $lt: since } }, { seq: 1 }, { sort: { seq: -1 }, lean: true })
+  const docs = await ChangeModel.find({ projectId, ...(before ? { seq: { $gt: before.seq } } : {}) }, null, { sort: { seq: -1 }, limit, lean: true })
+  return docs.map(parseChange)
+}
