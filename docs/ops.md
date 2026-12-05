@@ -116,10 +116,10 @@ tiếp. `.env.example` là danh sách đầy đủ kèm giải thích; dưới �
 | `NODE_ENV` | production | phải là `production`. Để `development` trên môi trường thật thì `app.ts:76` **cho qua mọi origin** dù `credentials: true`, và toàn bộ refine `isProd` của `env.ts` (secret ≥ 32, `MONGO_URI`/`APP_PUBLIC_URL` không localhost) đều tắt — hỏng im lặng, không có log nào báo |
 | `MONGO_URI` | có | production **không được** chứa `localhost` |
 | `JWT_ACCESS_SECRET` `JWT_REFRESH_SECRET` | có | production: ≥ 32 ký tự, không phải placeholder. `openssl rand -base64 48` |
-| `COOKIE_SAME_SITE` `COOKIE_DOMAIN` | production | FE và BE **khác site** (FE `flintflow.io.vn`, BE `*.azurewebsites.net`) ⇒ `COOKIE_SAME_SITE=none`, nếu để `lax` trình duyệt không gửi cookie `refreshToken` ⇒ `/auth/refresh` trả `MISSING_REFRESH_TOKEN`, user bị đăng xuất sau khi access token hết hạn (FLF-137). BE ở subdomain cùng site (`api.flintflow.io.vn`) ⇒ giữ `lax`, `COOKIE_DOMAIN=.flintflow.io.vn`. Local không lộ lỗi vì `localhost:3000`/`:5000` cùng site. App setting production đặt `none` + `COOKIE_DOMAIN` trống; có tác dụng từ lần merge develop → main ngày 2026-11-28 (trước đó `main` hardcode `sameSite: "lax"`) |
+| `COOKIE_SAME_SITE` `COOKIE_DOMAIN` | production | FE và BE **khác site** (FE `flintflow.io.vn`, BE `*.azurewebsites.net`) ⇒ `COOKIE_SAME_SITE=none`, nếu để `lax` trình duyệt không gửi cookie `refreshToken` ⇒ `/auth/refresh` trả `MISSING_REFRESH_TOKEN`, user bị đăng xuất sau khi access token hết hạn (FLF-137). BE ở subdomain cùng site (`api.flintflow.io.vn`) ⇒ giữ `lax`, `COOKIE_DOMAIN=.flintflow.io.vn`. Local không lộ lỗi vì `localhost:3000`/`:5000` cùng site. Production đặt `none` + `COOKIE_DOMAIN` trống (vẫn đúng sau khi BE chuyển sang `api.flintflow.io.vn`); có tác dụng từ lần merge develop → main ngày 2026-11-28 (trước đó `main` hardcode `sameSite: "lax"`) |
 | `MODAL_BASE_URL` | khi dùng skill `provider: glm` | **không còn default trong code**; để trống ⇒ `AI_PROVIDER_NOT_CONFIGURED` |
 | `APP_PUBLIC_URL` | khi bật billing | domain public của **BE này** để payment service POST callback (`payment-service.client.ts:48`); production không được là localhost |
-| `PLANTUML_BASE_URL` | production | thiếu ⇒ default `localhost:8080` ⇒ **mọi** diagram `render_status: "error"` trong khi `/health` vẫn trả HTTP 200. Production: `https://flintflow-plantuml.azurewebsites.net` (§5) |
+| `PLANTUML_BASE_URL` | production | thiếu ⇒ default `localhost:8080` ⇒ **mọi** diagram `render_status: "error"` trong khi `/health` vẫn trả HTTP 200. Production: `http://plantuml:8080` (container cùng compose, §5) |
 | `PLANTUML_TIMEOUT_MS` | không | default 15000. Production đặt **30000**: use-case ~70 UC mất 13 s ở lượt đầu sau khi PlantUML restart (JVM chưa JIT-warm), warm còn ~4 s |
 | `GOTENBERG_URL` | production | thiếu ⇒ default `localhost:3001` ⇒ xuất PDF luôn `503 PDF_EXPORT_UNAVAILABLE` trong khi `/health` vẫn HTTP 200 (`gotenberg: "error"`). Production: Container App `flintflow-gotenberg` (§5) |
 | `GOTENBERG_TIMEOUT_MS` | không | default 60000. Production đặt **90000**, khớp `--api-timeout=90s` của Gotenberg: tài liệu lớn ở lượt đầu sau khi container khởi động lâu hơn nhiều so với lúc warm |
@@ -377,44 +377,41 @@ Gemini free tier: 1 000 text embed / ngày (mỗi text trong lô tính một lư
 
 ## 5. Production trên Azure
 
-Subscription `Azure for Students`, region Southeast Asia.
+Subscription `Azure for Students` (account mới từ 2026-12-05), region **Japan East** — subscription chỉ cho tạo
+resource ở 5 vùng châu Á, không có Southeast Asia.
 
-| Thành phần | Tài nguyên | App Service Plan |
-| --- | --- | --- |
-| Backend | Web App `flintflow-be` (RG `flintflow-be_group`), image từ ACR `flintflowacr` | `ASP-mitsu-b404` (B1) — dùng chung với `payment-service` và 2 app khác |
-| PlantUML | Web App `flintflow-plantuml` (RG `flintflow-be_group`), image `plantuml/plantuml-server:jetty-v1.2025.4` kéo thẳng từ Docker Hub, **không qua ACR** | `ASP-mitsu-b404` (B1) — **chung** với BE (xem dưới) |
-| Gotenberg | Container App `flintflow-gotenberg` trong environment `flintflow-aca-env` (RG `flintflow-be_group`, Consumption), image `flintflowacr.azurecr.io/gotenberg:8.38.1` | không dùng App Service Plan — scale về 0 |
-| Frontend | không nằm trên Azure | — |
+| Thành phần | Chạy ở đâu |
+| --- | --- |
+| Backend | Container `backend` trong `/opt/flintflow` trên VM `qh-inbox-vm` (RG `qhstudio-rg`, Ubuntu ARM64, 2 vCPU / 4 GB), image `ghcr.io/mit-suu/flintflow-be` |
+| Payment service | Container `payment` cùng compose, image `ghcr.io/mit-suu/payment-service` |
+| PlantUML | Container `plantuml` cùng compose, image `plantuml/plantuml-server:jetty-v1.2025.4`, `-Xmx320m` |
+| MongoDB | Replica set `rs0` ở `/opt/flintflow-mongo` cùng VM, chỉ nghe `127.0.0.1` và IP private `10.20.1.4`, cache WiredTiger 0,75 GB |
+| TLS / domain | `https://api.flintflow.io.vn` (DNS ở zonedns.vn) qua nginx của `shared-inbox` cùng VM; payment nằm dưới `/pay/` |
+| Gotenberg | Container App `flintflow-gotenberg` (RG `flintflow-be_group`), xem dưới |
+| Frontend | không nằm trên Azure (Vercel) |
 
-**PlantUML đang chung plan với BE.** Thiết kế ban đầu tách PlantUML ra plan riêng: nó là JVM, bật Always On
-nên giữ RAM thường trú, mà plan B1 thiếu RAM thì App Service restart cả plan, kéo theo `payment-service`.
-Thực tế plan riêng chưa được tạo; `ASP-mitsu-b404` đang gánh 5 app, RAM trung bình ~74%, đỉnh 97% (đo
-2026-11-28). Vì vậy Gotenberg không đặt lên plan này.
+VM dùng chung với shared inbox của QH Studio. Nginx của inbox vào network Docker `edge` và include
+`/opt/flintflow/nginx/*.conf`; file `flintflow.conf` ở đó định tuyến `api.flintflow.io.vn` tới `backend:5000` và
+`/pay/` tới `payment:5000`. Chứng chỉ Let's Encrypt do certbot của inbox gia hạn. Secret nằm ở
+`/opt/flintflow/backend.env` và `payment.env` (quyền 600) — sửa biến môi trường là sửa file đó rồi
+`docker compose up -d backend`.
 
-**Vì sao Always On.** ~10-20 lượt generate/ngày nên container idle gần như cả ngày. Không bật thì App
-Service unload sau ~20 phút, và lượt render kế tiếp lãnh cold start JVM 10-30 s — vượt
-`PLANTUML_TIMEOUT_MS`. Đây là lý do phải trả tiền cho plan B1 thay vì dùng Free.
+PlantUML không publish cổng ra ngoài, chỉ backend gọi được qua network nội bộ của compose
+(`PLANTUML_BASE_URL=http://plantuml:8080`). Backend gọi payment bằng `PAYMENT_SERVICE_URL=http://payment:5000`.
 
-App setting của `flintflow-plantuml`: `WEBSITES_PORT=8080` · `PLANTUML_LIMIT_SIZE=8192` · Always On ·
-HTTPS only. Thiếu `WEBSITES_PORT` thì app trả 503 vĩnh viễn và log chỉ nói "container didn't respond to
-HTTP pings", không nói gì về cổng.
+**Deploy.** Push `main` ⇒ workflow `deploy` build image ARM64 trên runner `ubuntu-24.04-arm`, đẩy lên GHCR,
+SSH vào VM (`VM_HOST`, `VM_USER`, `VM_SSH_KEY`), `docker compose pull backend && up -d --no-deps backend`, rồi
+chờ `/health` trong container. Payment service làm y hệt trong repo `payment_service`.
 
-**Mạng.** `.puml` chứa dữ liệu khách hàng, nên `flintflow-plantuml` chỉ nhận request từ outbound IP của
-`flintflow-be` (26 rule Allow + Deny all mặc định). Hệ quả: curl thẳng từ máy vào PlantUML trả **403** —
-đó là đúng, đường kiểm còn lại là `/health` của BE. Đổi plan của BE làm đổi outbound IP ⇒ phải thêm rule
-cho dải mới:
+**Sao lưu MongoDB.** Cron trên VM chạy `/opt/flintflow-mongo/backup.sh` mỗi 6 giờ: `mongodump` lên container
+`db-backups/flintflow-mongo/` của storage `qhstudiomediaepd3s`, xoá bản cũ hơn 30 ngày.
 
-```bash
-az webapp show -g flintflow-be_group -n flintflow-be --query possibleOutboundIpAddresses -o tsv
-az webapp config access-restriction add -g flintflow-be_group -n flintflow-plantuml --rule-name allow-be-<n> --action Allow --ip-address <ip>/32 --priority <n>
-```
-
-`deploy.yml` **không phải đổi**: PlantUML là app độc lập, không nằm trong pipeline.
+Toàn bộ quá trình chuyển account và kiến trúc nằm ở `Flintflow-space/docs/azure-migration/README.md`.
 
 ### Gotenberg (xuất PDF, FLF-316)
 
 **Mô hình.** Azure Container Apps (Consumption), `minReplicas 0`, `maxReplicas 1`, 1 vCPU / 2 GiB. Không
-chiếm RAM của `ASP-mitsu-b404`; lưu lượng demo nằm trong hạn mức miễn phí hằng tháng của Consumption.
+chiếm RAM của VM; lưu lượng demo nằm trong hạn mức miễn phí hằng tháng của Consumption.
 Đánh đổi: lượt xuất PDF đầu tiên sau một lúc không dùng chịu cold start ~10-20 s (nằm trong
 `GOTENBERG_TIMEOUT_MS=90000`).
 
@@ -430,7 +427,7 @@ TAG=8.38.1   # GHIM, cùng tag với docker-compose.yml
 URL="/subscriptions/<sub>/resourceGroups/$RG/providers/Microsoft.App/containerApps/$APP?api-version=2024-03-01"
 
 # 1. Image qua ACR: kéo ẩn danh từ Docker Hub bị chặn rate limit trên IP dùng chung của Azure
-az acr import -n flintflowacr --source docker.io/gotenberg/gotenberg:$TAG --image gotenberg:$TAG
+az acr import -n flintflowacrepd3s --source docker.io/gotenberg/gotenberg:$TAG --image gotenberg:$TAG
 
 # 2. Container: image ACR (registry dùng admin user của ACR, secret `acr-password`), cổng 3000, ingress external,
 #    command ["gotenberg"] + args tắt route không dùng (chromium, webhook, downloadFrom — tránh bị dùng để tải URL
@@ -445,7 +442,8 @@ az webapp show -g $RG -n flintflow-be --query possibleOutboundIpAddresses -o tsv
 az webapp config appsettings set -g $RG -n flintflow-be --settings GOTENBERG_URL=https://<fqdn> GOTENBERG_TIMEOUT_MS=90000
 ```
 
-FQDN hiện tại: `flintflow-gotenberg.ambitioussky-a0b192c0.southeastasia.azurecontainerapps.io`.
+FQDN hiện tại: `flintflow-gotenberg.delightfulwave-8fc326a0.japaneast.azurecontainerapps.io`. Chỉ nhận request từ IP
+public của VM (`20.89.50.243/32`, rule `flintflow-vm`); đổi IP VM thì phải sửa rule này.
 
 Kiểm sau deploy:
 
@@ -457,7 +455,6 @@ curl -s https://<api>/health | jq                                  # "gotenberg"
 
 Rồi xuất PDF một tài liệu lớn (fixture 19 màn) trên production.
 
-Đổi plan của BE làm đổi outbound IP ⇒ cập nhật rule IP cho **cả** `flintflow-plantuml` và `flintflow-gotenberg`.
 Gỡ: `az rest --method delete --url "$URL"` (+ environment `flintflow-aca-env` nếu không còn app) + xoá
 `GOTENBERG_URL` trên `flintflow-be`.
 
@@ -532,7 +529,7 @@ Sau mỗi lần xoay: `curl /health` và một lượt đăng nhập thật.
 | --- | --- | --- | --- |
 | `backend-ci` | be | push/PR main·master·develop | typecheck (cả test) · unit + integration + coverage · build |
 | `docker` | be | push/PR main·master·develop | build image BE và FE · `docker compose up` thật rồi kiểm `/health` và transaction |
-| `deploy` | be | push `main` | build → ACR → Azure Web App |
+| `deploy` | be | push `main` | build ARM64 → GHCR → `docker compose up` trên VM |
 | `frontend-ci` | fe | push/PR main·master·develop | typecheck · lint · unit · build · **e2e Playwright** trên BE thật |
 | `docker` | fe | push/PR main·master·develop | build image FE, chạy thử container |
 
