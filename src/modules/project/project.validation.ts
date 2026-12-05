@@ -106,7 +106,8 @@ export const ScreenMockupsQuerySchema = z.object({
 })
 
 export const RenameProjectSchema = z.object({
-  name: z.string().min(1).max(100).trim()
+  // Trim trước khi kiểm độ dài; tên trống/thiếu để controller trả NAME_REQUIRED (giữ mã lỗi cũ)
+  name: z.string().trim().max(100, "Tên dự án tối đa 100 ký tự.").optional()
 })
 
 /** `folderId: null` ⇒ đưa dự án ra khỏi thư mục. */
