@@ -28,7 +28,7 @@ import { Mode1Error } from "./mode1.errors.js"
 import { toIso } from "./mode1.http.js"
 import { parseDocument, type ParsedBlock } from "./parse.service.js"
 import { preflightDocx } from "./preflight.service.js"
-import { assignBlockSections, autoConfirmMapping, classifyGuidance, matchProfile, needsMappingReview } from "./profile-match.service.js"
+import { assignBlockSections, autoConfirmMapping, classifyGuidance, matchProfile, needsMappingReview, withoutSlotOverlaps } from "./profile-match.service.js"
 import { isKnownSectionId, sectionTitle } from "./section-catalog.js"
 import { normalizeTemplateFamily } from "./part-bank.js"
 import { slotOverlaps } from "./content-slots.js"
@@ -444,6 +444,8 @@ const parseImport = async (doc: IImportedDocument, opts: { orgDefaultDrop: boole
   // FLF-343: không dừng ở bước xác nhận mapping — mục độ tin thấp tự nhận (giữ độ tin), finalize gắn cờ "Cần xem"
   // FLF-460: tách lại lúc Bắt đầu ⇒ giữ nhãn / phạm vi / xác nhận người dùng đã chỉnh tay (theo block_id, ổn định qua bookmark)
   if (opts.keepManual?.length) profile.heading_map = restoreManualHeadings(profile.heading_map, opts.keepManual)
+  // Mapping mẫu org / chỉnh tay áp sau khi khớp có thể mang lại cặp mục + phần nhỏ của chính nó ⇒ khử lần nữa
+  profile.heading_map = withoutSlotOverlaps(profile.heading_map)
   autoConfirmMapping(profile)
   const sections = assignBlockSections(blocks, profile.heading_map)
   // Record of Changes đọc ngay lúc tách file (FLF-252) — finalize dùng đúng các dòng đọc từ file
@@ -711,6 +713,9 @@ export const patchMapping = async (projectId: string, body: MappingPatchRequest)
   const relabeled = new Set<string>()
   /** Có heading đổi sang mục khác (khác với chỉ đổi nhãn phạm vi) ⇒ chắc chắn có mục phải đọc. */
   let sectionChanged = false
+  /** Cặp trùng đã có trước lần sửa này (dữ liệu cũ) — không chặn lần sửa không tạo ra nó. */
+  const overlapKey = ([section, slot]: [string, string]) => `${section}|${slot}`
+  const priorOverlaps = new Set(slotOverlaps(profile.heading_map.map((h) => h.section_id)).map(overlapKey))
 
   for (const h of body.headings) {
     const entry = profile.heading_map.find((e) => e.block_id === h.block_id)
@@ -748,8 +753,9 @@ export const patchMapping = async (projectId: string, body: MappingPatchRequest)
     entry.field_path = t.field_path
     entry.confirmed = true
   }
-  // FLF-278: một phần nhỏ và mục FPT chứa nó cùng có heading ⇒ phần dữ liệu đó in hai lần
-  const overlaps = slotOverlaps(profile.heading_map.map((h) => h.section_id))
+  // FLF-278: một phần nhỏ và mục FPT chứa nó cùng có heading ⇒ phần dữ liệu đó in hai lần. Chỉ chặn cặp do chính lần sửa này
+  // tạo ra: cặp có sẵn từ trước không được khoá mọi lần sửa khác (FE cảnh báo cố định tại hai heading đó)
+  const overlaps = slotOverlaps(profile.heading_map.map((h) => h.section_id)).filter((pair) => !priorOverlaps.has(overlapKey(pair)))
   if (overlaps.length) {
     throw new Mode1Error("IMPORT_INVALID_STATE", "Một heading nhận cả mục, heading khác nhận một phần của chính mục đó - nội dung sẽ in hai lần. Chỉ giữ một bên.", {
       status: doc.status, to: "extracting", allowed: [], overlaps: overlaps.map(([section, slot]) => ({ section_id: section, slot_id: slot }))
