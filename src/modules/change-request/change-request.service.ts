@@ -30,7 +30,7 @@ import { ApiError } from "../../shared/utils/api-error.js"
 import { unlockPaths } from "./lock.service.js"
 import { checkBeforeWrite, crOwnerLabel, othersPending, pendingSections } from "./concurrent-edit.js"
 import { userIdentities, userIdentity, type UserIdentity } from "../user/user-identity.js"
-import { changedProjectFields, elementText, locationDisplay } from "./location-display.js"
+import { changedProjectFields, conflictTexts, locationDisplay } from "./location-display.js"
 import { LARGE_CR_LOCATIONS, previewAfter, proposeEstimate, type ProposeEstimate } from "./propose.service.js"
 import { hasPendingWarning, recheckBeforeWrite } from "./verify.service.js"
 import { getActionCost } from "../../shared/ai/credit-reservation.service.js"
@@ -151,7 +151,11 @@ export const toDetail = async (cr: IChangeRequest): Promise<ChangeRequestDetail>
   const spine = record ? stripRecord(record) : null
   const docLang = spine ? await crDocumentLanguage(String(cr.projectId), spine) : undefined
   const pending = await othersPending(cr.projectId, cr.cr_id, locations.map((l) => l.path))
-  const asText = (json: string | null | undefined) => (json ? elementText(parseJson(json)) : "")
+  // So sánh 3 cột: chữ chính + field khác mà ba bản khác nhau (actor, độ ưu tiên…) — không thì ba dòng có thể giống hệt
+  const conflictDto = (c: { at_proposal_text: string; current_text: string; proposal_text?: string | null }) => {
+    const [at_proposal, current, proposal] = conflictTexts([c.at_proposal_text, c.current_text, c.proposal_text ?? null])
+    return { at_proposal: at_proposal ?? "", current: current ?? "", proposal }
+  }
   return {
     change_request: { ...toCrDto(cr), ...ownerFields(await userIdentity(String(cr.created_by))) },
     locations: locations.map((l) => {
@@ -171,7 +175,7 @@ export const toDetail = async (cr: IChangeRequest): Promise<ChangeRequestDetail>
         conclusion: l.conclusion ?? null,
         reason: l.reason ?? null,
         proposal: l.proposal
-          ? { ...shownTexts(l.path, l.proposal), comment_text: l.proposal.comment_text ?? null, spine_ops: [...(l.proposal.spine_ops ?? [])], assumptions: [...(l.proposal.assumptions ?? [])] }
+          ? { ...shownTexts(l.path, l.proposal), comment_text: l.proposal.comment_text ?? null, spine_ops: [...(l.proposal.spine_ops ?? [])], assumptions: [...(l.proposal.assumptions ?? [])], explanation: l.proposal.explanation ?? null }
           : null,
         manual: l.manual,
         redo_count: l.redo_count,
@@ -186,6 +190,7 @@ export const toDetail = async (cr: IChangeRequest): Promise<ChangeRequestDetail>
         group_id: l.group_id ?? null,
         warning: l.warning ? { text: l.warning.text, reason: l.warning.reason } : null,
         kept_intent: l.kept_intent ?? false,
+        can_restore: !!l.dropped_proposal,
         kept_violations: [...(l.kept_violations ?? [])],
         diagram_targets: (l.diagram_targets ?? []).map((t) => ({ element_id: t.element_id, target: t.target, reason: t.reason ?? "" })),
         diagram_slots: (l.diagram_slots ?? []).map((s) => ({ slot: s.slot, is_new: !!s.is_new })),
@@ -200,9 +205,7 @@ export const toDetail = async (cr: IChangeRequest): Promise<ChangeRequestDetail>
         ),
         conflict: l.conflict
           ? {
-              at_proposal: asText(l.conflict.at_proposal_text),
-              current: asText(l.conflict.current_text),
-              proposal: l.conflict.proposal_text ? asText(l.conflict.proposal_text) : null,
+              ...conflictDto(l.conflict),
               changed_by: l.conflict.changed_by,
               changed_at: toIso(l.conflict.changed_at),
               proposed_at: toIso(l.conflict.proposed_at),
@@ -320,7 +323,8 @@ export const createCr = async (projectId: string, userId: string, body: CreateCr
     projectId,
     cr_id: formatCrId(counter.seq),
     title: body.title,
-    description: body.description,
+    // FLF-519: CR từ cờ để trống mô tả ⇒ lấy nội dung cờ (chữ người dùng gõ, nếu có, đứng trước)
+    description: body.description || fromFlags?.description || body.title,
     source: body.source,
     requester: body.requester,
     seed: internal.seed ?? mergeSeeds(body.preview_id ? seedFromPreview(projectId, userId, body.preview_id) : null, fromFlags?.seed ?? null),

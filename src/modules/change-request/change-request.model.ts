@@ -25,6 +25,11 @@ export interface CrClarification {
   warning_questions?: number[]
   /** FLF-474: loại từng câu (song song `questions`): mâu thuẫn / cảnh báo hỏi cả khi hết vòng, hay câu mơ hồ. CR cũ không có. */
   kinds?: ("contradiction" | "ambiguous")[]
+  /**
+   * FLF-519: khoá quyết định của câu mâu thuẫn (song song `questions`): mã phần tử hai bên (`["FR-3.7.5","NFR-27"]`). Câu
+   * khác cùng phần tử là cùng quyết định, không hỏi lại dù diễn đạt khác. Câu mơ hồ `[]`; CR cũ không có.
+   */
+  contradiction_refs?: string[][]
 }
 
 /**
@@ -155,7 +160,8 @@ const changeRequestSchema = new Schema<IChangeRequest>(
             answers: [String],
             suggestions: { type: [[String]], default: [] },
             warning_questions: { type: [Number], default: [] },
-            kinds: { type: [String], default: [] }
+            kinds: { type: [String], default: [] },
+            contradiction_refs: { type: [[String]], default: [] }
           },
           opts
         )

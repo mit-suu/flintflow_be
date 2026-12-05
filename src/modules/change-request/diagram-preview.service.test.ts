@@ -104,6 +104,43 @@ describe("diagramPreview", () => {
   })
 })
 
+describe("FLF-524: so sánh 3 cột khi hai người sửa cùng lúc - ảnh của từng bản", () => {
+  /** Người khác đã ghi: khối ảnh gốc thành chỗ vẽ lại (bỏ ảnh). Xung đột giữ bản chụp lúc AI soạn (còn ảnh gốc). */
+  const conflicted = () => {
+    const s = withOriginal()
+    const atProposal = JSON.stringify(s.custom_sections.find((c) => c.id === "CS01"))
+    s.custom_sections = s.custom_sections.map((c) => (c.id === "CS01" ? { ...c, blocks: c.blocks.map((b) => ({ ...b, image_ref: null, text: "" })) } : c))
+    store.spine = s
+    store.locations = [{ location_id: "L1", path: "custom_sections[id=CS01]", found_by: ["diagram"], conclusion: "edit", proposal: null, conflict: { at_proposal_text: atProposal } }]
+  }
+  beforeEach(() => {
+    pumlSeen.length = 0
+  })
+
+  it("at_proposal ⇒ ảnh gốc theo bản chụp trong xung đột, dù Spine hiện tại đã bỏ ảnh", async () => {
+    conflicted()
+    expect((await diagramPreview(cr, "L1", "usecase", null, { variant: "at_proposal" }, deps as never)).image.toString()).toBe("orig")
+    // variant cũ đọc khối hiện tại ⇒ không còn ảnh gốc
+    await expect(diagramPreview(cr, "L1", "usecase", null, { variant: "original" }, deps as never)).rejects.toMatchObject({ statusCode: 404 })
+  })
+
+  it("current ⇒ chỗ đã thành chỗ vẽ lại thì vẽ sơ đồ từ dữ liệu hiện tại (không đề xuất của CR); còn ảnh gốc thì trả ảnh gốc", async () => {
+    conflicted()
+    store.locations.push({ location_id: "L2", path: "use_cases[id=UC01]", found_by: ["spine_link"], conclusion: "edit", proposal: { spine_ops: [{ op: "set", path: "use_cases[id=UC01].name", value: "Enrollz" }] } })
+    const out = await diagramPreview(cr, "L1", "usecase", null, { variant: "current" }, deps as never)
+    expect(out.image.toString()).toBe("png")
+    expect(pumlSeen.join("\n")).not.toContain("Enrollz")
+    store.spine = withOriginal()
+    expect((await diagramPreview(cr, "L1", "usecase", null, { variant: "current" }, deps as never)).image.toString()).toBe("orig")
+  })
+
+  it("at_proposal khi vị trí không có xung đột ⇒ 404", async () => {
+    store.spine = withOriginal()
+    store.locations = [{ location_id: "L1", path: "custom_sections[id=CS01]", found_by: ["diagram"], conclusion: "edit", proposal: null, conflict: null }]
+    await expect(diagramPreview(cr, "L1", "usecase", null, { variant: "at_proposal" }, deps as never)).rejects.toMatchObject({ statusCode: 404 })
+  })
+})
+
 describe("FLF-511: chọn khối và phần theo slot (hàm thuần)", () => {
   // Hai chỗ trong một mục riêng; khối thứ hai nằm sau một khối ảnh khác loại nên thứ tự chỗ khác vị trí khối
   const s = structuredClone(FULL)

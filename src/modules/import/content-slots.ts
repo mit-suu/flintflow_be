@@ -10,8 +10,9 @@
  * heading (`slotOverlaps`).
  */
 
-import type { Spine } from "../spine/spine.types.js"
-import { LOCALIZATION_CATEGORIES, SECURITY_CATEGORIES, commonCategoryIn } from "../render/labels.js"
+import type { Constraint, Spine } from "../spine/spine.types.js"
+import { LOCALIZATION_CATEGORIES, commonCategoryIn } from "../render/labels.js"
+import { hasSecurityItems } from "../spine/security-items.js"
 
 export interface ContentSlotDef {
   id: `slot:${string}`
@@ -54,8 +55,23 @@ export const CONTENT_SLOTS: readonly ContentSlotDef[] = Object.freeze([
   // FLF-390: mục "Phân tán" của "Thiết kế và triển khai" (mẫu IEEE / jam01 3.5) — chỗ in sơ đồ triển khai. Dữ liệu chỉ từ
   // ảnh sơ đồ (đọc ảnh) hoặc người dùng yêu cầu, không trích từ chữ
   // FLF-390 / QLHS 11/11: mục "Phân tán" chứa sơ đồ triển khai ⇒ trích `deployment_nodes` (ảnh + chữ); trước đây targets rỗng nên ảnh không được đọc
-  { id: "slot:distribution", label_en: "Distribution", label_vi: "Phân tán", parents: [], targets: ["deployment_nodes"] }
+  { id: "slot:distribution", label_en: "Distribution", label_vi: "Phân tán", parents: [], targets: ["deployment_nodes"] },
+  // 29148 "Design constraints" / "Standards compliance": Spine có chỗ riêng (`constraints[]`, chia theo `kind`). Mỗi ô chỉ là MỘT PHẦN của mục
+  // FPT cha (4.2.4 còn nfrs khác, 5.4 còn giả định / rủi ro) ⇒ `PARTIAL_ONLY_PARENTS`
+  { id: "slot:constraints", label_en: "Design constraints", label_vi: "Ràng buộc thiết kế", parents: ["fixed:4.2.4"], targets: ["constraints"] },
+  { id: "slot:standards", label_en: "Standards compliance", label_vi: "Tuân thủ tiêu chuẩn", parents: ["fixed:5.4"], targets: ["constraints"] }
 ])
+
+/** Loại ràng buộc in dưới "Standards compliance"; mọi loại khác in dưới "Design constraints". */
+const STANDARD_CONSTRAINT_KINDS: readonly Constraint["kind"][] = ["standard", "regulatory"]
+
+/** Ô (`slot:constraints` / `slot:standards`) in một ràng buộc. */
+export const constraintSlotOf = (c: Pick<Constraint, "kind">): "slot:constraints" | "slot:standards" =>
+  STANDARD_CONSTRAINT_KINDS.includes(c.kind) ? "slot:standards" : "slot:constraints"
+
+/** Ràng buộc của Spine thuộc ô `slotId`. */
+export const constraintsOfSlot = (spine: Pick<Spine, "constraints">, slotId: string): Constraint[] =>
+  (spine.constraints ?? []).filter((c) => constraintSlotOf(c) === slotId)
 
 const SLOT_BY_ID = new Map<string, ContentSlotDef>(CONTENT_SLOTS.map((s) => [s.id, s]))
 export const isContentSlot = (id: string | null | undefined): boolean => !!id && SLOT_BY_ID.has(id)
@@ -74,13 +90,49 @@ export const overlapsOf = (id: string): string[] => {
  * mở): mục cũ `parentId` đặt vào heading `slotId` mà in theo id slot thì mất phần còn lại. Slot duy nhất của mục cha (5.1 ↔ Quy tắc
  * nghiệp vụ) là cả mục, không tính.
  */
-export const isPartialSlotOf = (slotId: string, parentId: string): boolean => slotId !== parentId && slotParents(slotId).includes(parentId) && overlapsOf(parentId).length > 1
+export const isPartialSlotOf = (slotId: string, parentId: string): boolean =>
+  slotId !== parentId && slotParents(slotId).includes(parentId) && (overlapsOf(parentId).length > 1 || PARTIAL_ONLY_PARENTS.has(parentId))
+
+/** Mục FPT cha mà phần nhỏ của nó không bao giờ là cả mục (4.2.4 còn NFR bảo mật, bảo trì, khả chuyển… ngoài ràng buộc thiết kế). */
+const PARTIAL_ONLY_PARENTS: ReadonlySet<string> = new Set(["fixed:4.2.4"])
+
+/** Ô có dữ liệu riêng: mục FPT cha (4.2.4 in nfrs + limitations) không in `constraints[]` nên cùng có heading vẫn không in hai lần. */
+export const OWN_DATA_SLOTS:ReadonlySet<string> = new Set(["slot:constraints"])
 
 /** Cặp (mục FPT, slot) cùng có heading trong mapping ⇒ nội dung in hai lần. */
 export const slotOverlaps = (sectionIds: Iterable<string>): [string, string][] => {
   const used = new Set(sectionIds)
-  return CONTENT_SLOTS.flatMap((s) => (used.has(s.id) ? s.parents.filter((p) => used.has(p)).map((p): [string, string] => [p, s.id]) : []))
+  return CONTENT_SLOTS.flatMap((s) =>
+    used.has(s.id) && !OWN_DATA_SLOTS.has(s.id) ? s.parents.filter((p) => used.has(p)).map((p): [string, string] => [p, s.id]) : []
+  )
 }
+
+/** Ô chỉ 29148 mới có: IEEE 830 / mẫu trường (FU) không có Apportioning, Verification, Design constraints, Standards compliance. */
+const IEEE_29148_ONLY_SLOTS: ReadonlySet<string> = new Set(["slot:apportioning", "slot:verification", "slot:constraints", "slot:standards"])
+
+/** Khung mẫu (id mục của layout) là khung ISO/IEC/IEEE 29148 — có ít nhất một ô chỉ 29148 mới có. */
+export const isIeee29148Layout = (sectionIds: Iterable<string>): boolean => {
+  for (const id of sectionIds) if (IEEE_29148_ONLY_SLOTS.has(id)) return true
+  return false
+}
+
+/** Bước soạn NFR độ tin cậy / sẵn sàng - bước sở hữu heading Availability riêng của khung 29148. */
+export const AVAILABILITY_OWNER_STEP = "S-6.3"
+
+const AVAILABILITY_HEADING = /^(?:\d+(?:\.\d+)*[.)]?\s+)?(?:availability|tính sẵn sàng)$/u
+
+/** Heading riêng của mục Availability ("3.5.2 Availability", "Tính sẵn sàng"). */
+export const isAvailabilityHeading = (heading: string): boolean => AVAILABILITY_HEADING.test(heading.normalize("NFC").trim().toLowerCase())
+
+/**
+ * Mẫu 29148 tách Reliability (`fixed:4.2.2`) và Availability thành hai heading: heading riêng của Availability (mục riêng
+ * `custom:*`, vì `fixed:4.2.2` đã thuộc heading Reliability) in các NFR `category = availability`, heading Reliability chỉ in
+ * phần còn lại. Mẫu khác (FPT, FU, IEEE 830) không đổi.
+ */
+export const holdsAvailabilityNfrs = (heading: string, ieee29148: boolean): boolean => ieee29148 && isAvailabilityHeading(heading)
+
+/** Khoá phần tử (`nfrs:<id>`, như `SectionSlice.items`) của các NFR availability. */
+export const availabilityNfrKeys = (spine: Pick<Spine, "nfrs">): string[] => spine.nfrs.filter((n) => n.category === "availability").map((n) => `nfrs:${n.id}`)
 
 /** Bộ mục của layout cộng mục FPT cha của các slot (cha "có mặt" qua các phần nhỏ của nó). */
 export const withSlotParents = (ids: Iterable<string>): Set<string> => {
@@ -120,8 +172,8 @@ export const slotHasData = (spine: Spine, slotId: string): boolean => {
     case "slot:open_questions":
       return spine.other_requirements.some((o) => o.kind === "open_question")
     case "slot:security":
-      // Bug #3: loại ghi tự do ("Bảo mật") cũng tính — so sau `normalizeCommonCategory`
-      return spine.common_requirements.some((c) => commonCategoryIn(c.category, SECURITY_CATEGORIES))
+      // nfrs[security] (dự án mới) + yêu cầu chung bảo mật cũ (kể cả loại ghi tự do "Bảo mật", bug #3)
+      return hasSecurityItems(spine)
     case "slot:localization":
       return spine.common_requirements.some((c) => commonCategoryIn(c.category, LOCALIZATION_CATEGORIES))
     case "slot:analysis_models":
@@ -134,6 +186,9 @@ export const slotHasData = (spine: Spine, slotId: string): boolean => {
       return (spine.verifications ?? []).length > 0
     case "slot:distribution":
       return (spine.deployment_nodes ?? []).length > 0
+    case "slot:constraints":
+    case "slot:standards":
+      return constraintsOfSlot(spine, slotId).length > 0
     default:
       return false
   }
@@ -146,7 +201,7 @@ export const slotHasData = (spine: Spine, slotId: string): boolean => {
  * sau (Safety, Hardware Interfaces… Spine không có dữ liệu). So trên tiêu đề đã bỏ số gõ tay, chữ thường.
  */
 const SUGGESTION_RULES: readonly [RegExp, string | null][] = [
-  [/\bsafety\b|maintainab|portab|supportab|\blegal\b|licens|document conventions?|\breferences?\b|data retention|archiv/, null],
+  [/\bsafety\b|supportab|\blegal\b|licens|document conventions?|\breferences?\b|data retention|archiv/, null],
   [/\bdistribution\b|phân tán|deployment (view|diagram|topology)|sơ đồ triển khai|^(sơ đồ )?(triển khai|deployment)$/, "slot:distribution"],
   [/\bpurpose\b|mục đích|\bvision\b|tầm nhìn/, "slot:vision"],
   [/\bgoals?\b|\bobjectives?\b|mục tiêu/, "slot:goals"],
@@ -237,7 +292,7 @@ export const bindFixedTemplateHeadings = <T extends { heading_text: string; sect
       const child = bound[k]
       if (!child.heading_text.trim()) continue
       if (child.level === null || child.level === undefined || child.level <= level) break
-      if (child.section_id === entry.section_id || slotParents(child.section_id).includes(entry.section_id)) return { ...entry, section_id: "unmapped" }
+      if (child.section_id === entry.section_id || (!OWN_DATA_SLOTS.has(child.section_id) && slotParents(child.section_id).includes(entry.section_id))) return { ...entry, section_id: "unmapped" }
     }
     return entry
   })

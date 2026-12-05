@@ -361,6 +361,8 @@ export const IMPORT_EXTRACT_ENTITIES = [
   // FLF-365: mẫu IEEE 29148
   "references",
   "verifications",
+  // 29148: ràng buộc thiết kế / chuẩn / pháp lý
+  "constraints",
   // FLF-390: nút triển khai đọc từ sơ đồ triển khai (skill `import-extract-diagram` đã mô tả; thiếu ở đây ⇒ mọi lần đọc
   // ảnh deployment trượt schema, QLHS 11/11 bug #11)
   "deployment_nodes"
@@ -423,12 +425,19 @@ export type SkeletonGenericNamesOutput = z.infer<typeof skeletonGenericNamesSche
 
 /**
  * D8 (TEMPLATE_MIGRATION_RESOLVE): `ops` thêm phần tử có cấu trúc từ chữ của một mục riêng (chỉ `add` vào mảng đích), `choice` chọn cách ghép cho
- * conflict (một trong các lựa chọn cụ thể được đưa vào prompt). Một trong hai theo loại mục; mục không chuyển / chọn được ⇒ cả hai rỗng.
+ * conflict (một trong các lựa chọn cụ thể được đưa vào prompt); `column_map` xếp cột bảng cũ vào bảng mới (`table_map`); `item_targets` /
+ * `block_targets` chia mục bị tách (`split_map`). Mục không chuyển / chọn được ⇒ để rỗng.
  */
 export const templateMigrationResolveSchema = z.object({
   ops: z.array(z.object({ op: z.literal("add"), path: z.string().min(1), value: z.unknown() })).max(100).default([]),
   choice: z.string().trim().min(1).nullable().default(null),
-  notes: z.string().nullable().default(null)
+  notes: z.string().nullable().default(null),
+  /** `table_map`: cột mới ⇒ cột cũ (`null` = để trống). */
+  column_map: z.array(z.object({ new_column: z.string(), old_column: z.string().nullable() })).max(100).default([]),
+  /** `split_map` theo phần tử Spine. */
+  item_targets: z.array(z.object({ id: z.string().min(1), new_key: z.string().min(1) })).max(500).default([]),
+  /** `split_map` theo khối chữ (chỉ số khối đã gửi). */
+  block_targets: z.array(z.object({ index: z.number().int().min(0), new_key: z.string().min(1) })).max(1000).default([])
 })
 export type TemplateMigrationResolveOutput = z.infer<typeof templateMigrationResolveSchema>
 
@@ -524,10 +533,17 @@ export const crClarifySchema = z
     suggestions: z.array(z.array(z.string().min(1)).max(4)).max(5).default([]),
     /**
      * FLF-367: CR mâu thuẫn với nội dung đang có (Spine mọi section, đoạn văn giữ nguyên) ⇒ câu hỏi trích cả hai phía +
-     * lựa chọn (đổi theo CR và sửa chỗ cũ / giữ như cũ). Không tính vào `ambiguous`, không bị giới hạn số vòng.
+     * lựa chọn (đổi theo CR và sửa chỗ cũ / giữ như cũ). Không tính vào `ambiguous`. FLF-519: `refs` = mã phần tử hai bên
+     * (khoá quyết định, chống hỏi lại khi diễn đạt khác); output cũ không có / sai hình ⇒ bỏ (code dùng mã trong câu).
      */
     contradictions: z
-      .array(z.object({ question: z.string().trim().min(1), suggestions: z.array(z.string().min(1)).max(4).default([]) }))
+      .array(
+        z.object({
+          question: z.string().trim().min(1),
+          suggestions: z.array(z.string().min(1)).max(4).default([]),
+          refs: z.array(z.string().trim().min(1)).max(10).optional().catch(undefined)
+        })
+      )
       .max(5)
       .default([]),
     /**
@@ -583,6 +599,8 @@ export const crProposeSchema = z.object({
         spine_ops: z.array(opSchema).default([]),
         /** Mode 1 v3 phase 7: dữ kiện model tự giả định khi viết đề xuất này. */
         assumptions: z.array(z.string().min(1)).max(10).default([]),
+        /** Câu AI nói với người yêu cầu trong chat (ngôn ngữ chat, khác `reason` viết theo ngôn ngữ tài liệu); thiếu / sai ⇒ bỏ qua. */
+        explanation: z.string().trim().min(1).max(800).optional().catch(undefined),
         /** C-4: yêu cầu không hợp lý ở chỗ này ⇒ cảnh báo + lý do (kết luận `comment`, chưa soạn) cho tới khi BA chọn "Vẫn làm". */
         warning: z.object({ text: z.string().trim().min(1), reason: z.string().trim().min(1) }).nullable().optional()
       })

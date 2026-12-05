@@ -6,7 +6,7 @@
  * điều đó bằng cách parse đầu ra bằng đúng schema mà `response-parser.ts` dùng.
  */
 import { describe, expect, it } from "vitest"
-import { callMockLLM, mockOutputFor, mockTranslateItems } from "./mock.provider.js"
+import { callMockLLM, mockOutputFor, mockMigrationResolve, mockTranslateItems } from "./mock.provider.js"
 import { ActionType } from "../ai-action.types.js"
 import {
   changeInstructionSchema,
@@ -133,5 +133,21 @@ describe("mockOutputFor - cr_record_summary (FLF-492)", () => {
       { cr_id: "CR-001", kind: "D", text: "[MOCK AI] Delete message MSG-63" }
     ])
     expect(crRecordSummarySchema.parse(json(mockOutputFor(ActionType.CR_RECORD_SUMMARY, "prompt bất kỳ") as string)).rows).toEqual([])
+  })
+})
+
+describe("mockMigrationResolve (đổi mẫu)", () => {
+  it("table_map ghép cột cùng tên; split_map đưa mọi phần vào heading đầu; kind khác không giải quyết", () => {
+    const table = mockMigrationResolve('- Kind: `table_map`\nold_columns: ["Version","Note"]\nnew_columns: ["version","Author"]\nallowed choices: map_by_header')
+    expect(table.column_map).toEqual([
+      { new_column: "version", old_column: "Version" },
+      { new_column: "Author", old_column: null }
+    ])
+    const split = mockMigrationResolve('- Kind: `split_map`\n- index: 0 | A\n- index: 2 | B\nunit: block\ncandidates: ["n1","n2"]')
+    expect(split.block_targets).toEqual([
+      { index: 0, new_key: "n1" },
+      { index: 2, new_key: "n1" }
+    ])
+    expect(mockMigrationResolve("- Kind: `conflict`").choice).toBeNull()
   })
 })

@@ -110,6 +110,51 @@ describe("C-6 kiểm lại trên nội dung hiện tại", () => {
   })
 })
 
+describe("người khác xoá hẳn chỗ đang sửa (BF §3.2)", () => {
+  const deletedConflict = async () => {
+    const { c, projectId } = await importedProject()
+    const { cr } = await crToReady(c)
+    const spine = (await spineRepository.get(projectId))!
+    await applyTransaction(projectId, { base_version: spine.spine_version, ops: [{ op: "add", path: "nfrs[]", value: { ...spine.nfrs.find((n) => n.id === "NFR-01")!, id: "NFR-98" } }, { op: "remove", path: NFR }], by: "CR-099", reason: "CR-099: bỏ NFR", step_id: null })
+    const d = await confirm(c, cr)
+    expect(d.change_request.status).toBe("manual_fix")
+    const nfr = nfrOf(d)
+    expect(nfr.conflict).toMatchObject({ changed_by: "CR-099", current: "" })
+    expect(nfr.current_text).toBe("")
+    return { c, projectId, cr, nfr }
+  }
+
+  it("AI soạn lại ⇒ hỏi giữ bản nào (không gọi model); trả lời ⇒ thêm lại ngay trong CR này ở ô thêm mới, hết xung đột", async () => {
+    const { c, projectId, cr, nfr } = await deletedConflict()
+    const before = promptsOf("# CR Propose").length
+    const asked = detail(await c.post(`${cr}/locations/${nfr.location_id}/owner-step-draft`, { instruction: "Áp yêu cầu gốc lên nội dung hiện tại" }))
+    const q = asked.locations.find((l) => l.location_id === nfr.location_id)!.conflict!.question!
+    expect(q.text).toContain("CR-099 vừa xoá")
+    expect(q.suggestions).toHaveLength(1)
+    expect(promptsOf("# CR Propose").length).toBe(before)
+
+    const redone = detail(await c.post(`${cr}/locations/${nfr.location_id}/owner-step-draft`, { instruction: q.suggestions[0] }))
+    const loc = redone.locations.find((l) => l.location_id === nfr.location_id)!
+    expect(loc.path).toBe("nfrs[]")
+    expect(loc.conflict).toBeNull()
+    expect(promptsOf("# CR Propose").length).toBe(before + 1)
+    const prompt = promptsOf("# CR Propose").at(-1)!
+    expect(prompt).toContain("Re-add the element")
+    expect(prompt).toContain(q.suggestions[0])
+    expect(prompt).toContain("nfrs[]")
+    const doc = (await ChangeRequest.findOne({ projectId, cr_id: cr.split("/").pop() }).lean())!
+    expect(doc.clarifications.at(-1)).toMatchObject({ questions: [q.text], answers: [q.suggestions[0]] })
+  })
+
+  it("Giữ việc xoá của người kia = bỏ đề xuất của mình ở chỗ này (không gọi model)", async () => {
+    const { c, cr, nfr } = await deletedConflict()
+    const before = promptsOf("# CR Propose").length
+    const dropped = detail(await c.patch(`${cr}/locations/${nfr.location_id}`, { conclusion: "not_related", reason: "Giữ việc xoá của CR-099" }))
+    expect(nfrOf(dropped)).toMatchObject({ conflict: null, conclusion: "not_related" })
+    expect(promptsOf("# CR Propose").length).toBe(before)
+  })
+})
+
 describe("đề xuất chưa xác nhận không chặn ai", () => {
   it("CR tạo sau ghi trước; CR tạo trước xác nhận sau ⇒ kiểm lại trên nội dung mới", async () => {
     const { c, seeded, projectId } = await importedProject()

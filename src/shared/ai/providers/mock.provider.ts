@@ -78,7 +78,37 @@ export const mockTranslateItems = (prompt: string): { key: string; text: string 
  * FLF-492: "viết gọn" giả — đọc khối `Rows:` (một dòng JSON ngay sau nhãn) và trả mỗi dòng với câu dựng sẵn cắt còn 60 ký tự. Cho
  * FE / dev / E2E chạy thử tuỳ chọn "AI viết gọn" mà không gọi model. Không đọc được ⇒ `[]`.
  */
-export const mockRecordSummaryRows = (prompt: string): { cr_id: string; kind: string; text: string }[] => {
+/**
+ * Đổi mẫu (TEMPLATE_MIGRATION_RESOLVE) không gọi mạng: `table_map` ⇒ cột mới ghép cột cũ cùng tên (không phân biệt hoa thường), còn lại
+ * để trống; `split_map` ⇒ mọi phần vào heading đầu; kind khác ⇒ không giải quyết được (bước áp dụng dùng cách an toàn).
+ */
+export const mockMigrationResolve = (prompt: string): Record<string, unknown> => {
+  const empty = { ops: [], choice: null, column_map: [], item_targets: [], block_targets: [] }
+  const kind = /- Kind: `(\w+)`/.exec(prompt)?.[1]
+  const list = (name: string): string[] => {
+    try {
+      const raw = new RegExp(`^${name}: (\\[.*\\])$`, "m").exec(prompt)?.[1]
+      return raw ? (JSON.parse(raw) as string[]) : []
+    } catch {
+      return []
+    }
+  }
+  if (kind === "table_map") {
+    const old = list("old_columns")
+    const column_map = list("new_columns").map((c) => ({ new_column: c, old_column: old.find((o) => o.trim().toLowerCase() === c.trim().toLowerCase()) ?? null }))
+    return { ...empty, column_map, notes: "[MOCK AI] Xếp cột theo tên." }
+  }
+  if (kind === "split_map") {
+    const first = list("candidates")[0]
+    if (!first) return { ...empty, notes: "[MOCK AI] Không chia được." }
+    const ids = [...prompt.matchAll(/^- id: (\S+) \|/gm)].map((m) => ({ id: m[1], new_key: first }))
+    const blocks = [...prompt.matchAll(/^- index: (\d+) \|/gm)].map((m) => ({ index: Number(m[1]), new_key: first }))
+    return { ...empty, item_targets: ids, block_targets: blocks, notes: "[MOCK AI] Chia vào heading đầu." }
+  }
+  return { ...empty, notes: "[MOCK AI] Không giải quyết được." }
+}
+
+export const mockRecordSummaryRows =(prompt: string): { cr_id: string; kind: string; text: string }[] => {
   const markers = [...prompt.matchAll(/(?:^|\n)Rows:\r?\n/g)]
   const last = markers[markers.length - 1]
   if (!last || last.index === undefined) return []
@@ -119,7 +149,7 @@ export const mockOutputFor = (actionType: string | undefined, prompt: string): s
     return fenced({ rows: mockRecordSummaryRows(prompt) })
   }
   if (actionType === "template_migration_resolve") {
-    return fenced({ ops: [], choice: null, notes: "[MOCK AI] Không giải quyết được." })
+    return fenced(mockMigrationResolve(prompt))
   }
   if (actionType === "translate_document") {
     return fenced({ items: mockTranslateItems(prompt) })

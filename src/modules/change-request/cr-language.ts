@@ -46,6 +46,13 @@ export const documentLanguageText = (language: UserLocale): string =>
 export const crReplyLanguage = (requesterText: string, accountLocale: UserLocale | null | undefined): UserLocale =>
   resolveReplyLanguage(detectMessageLanguage(requesterText), accountLocale)
 
+/** Chữ người yêu cầu đã viết cho CR (tiêu đề, mô tả, lệnh gộp, câu trả lời) - nguồn đoán ngôn ngữ chat. */
+export const crRequesterText = (cr: { title: string; description: string; amendments?: { text: string }[]; clarifications: { answers: string[] }[] }): string =>
+  [cr.title, cr.description, ...(cr.amendments ?? []).map((a) => a.text), ...cr.clarifications.flatMap((c) => c.answers)].join("\n")
+
+/** C-4: tên ngôn ngữ chat cho `explanation` (câu AI nói với người yêu cầu), khác ngôn ngữ tài liệu của `reason` / nội dung. */
+export const chatLanguageText = (language: UserLocale): string => LANGUAGE_NAME[language]
+
 /**
  * Dòng "Languages" của prompt C-2. Khác ngôn ngữ ⇒ tên / tiêu đề / đoạn trích từ tài liệu giữ nguyên bản gốc, kèm bản dịch
  * trong ngoặc — bản gốc đứng trước để câu trả lời (gợi ý được chọn) vẫn khớp đúng phần tử ở C-4. Cùng ngôn ngữ ⇒ không dịch.
