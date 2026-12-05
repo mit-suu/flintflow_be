@@ -513,6 +513,30 @@ describe("writeTemplateDocx", () => {
       expect(await head({ ...doc, version: "1.1", source: "draft", generatedAt: "2026-12-05T09:00:00Z" })).toEqual(["FAP", "Software Requirement Specification", "Version: 1.1", "Date: 2026-12-05", "WORKING DRAFT - NOT BASELINED"])
     })
 
+    it("thân chức năng dựng lại theo kiểu chữ thân dưới tiêu đề con, không chép chú giải nghiêng 10pt của bảng lịch sử", async () => {
+      // Heading đầu file là bảng lịch sử, đoạn đầu sau nó là chú giải "*A - Added…" in nghiêng 10pt (bản xuất của FlintFlow)
+      const zip = await JSZip.loadAsync(await withSubheadings())
+      const legend = `<w:p><w:r><w:rPr><w:i/><w:iCs/><w:sz w:val="20"/></w:rPr><w:t>*A - Added, M - Modified, D - Deleted</w:t></w:r></w:p>`
+      zip.file("word/document.xml", (await zip.file("word/document.xml")!.async("string")).replace("<w:body>", `<w:body>${heading("Record of Changes")}${legend}`))
+      const input = await zip.generateAsync({ type: "nodebuffer" })
+      const headings = (await parseDocument(input)).blocks.filter((b) => b.kind === "heading")
+      const ids = ["fixed:8", "function:FN1", "group:source:", "group:source:", "function:FN2", "group:source:", "fixed:9"]
+      const map = headings.map((h, i) => ({ block_id: h.block_id, section_id: ids[i] === "group:source:" ? `group:source:${h.block_id}` : ids[i] }))
+      const groups = map.filter((m) => m.section_id.startsWith("group:source:")).map((m) => ({ id: m.section_id, number: "", heading: "", level: 2, blocks: [] }))
+      const record = { id: "fixed:8", number: "", heading: "Record of Changes", level: 1, blocks: [{ type: "paragraph" as const, runs: runs("*A - Added, M - Modified, D - Deleted") }] }
+      const fn1 = { id: "function:FN1", number: "3.2.1", heading: "3.2.1 Update Profile", level: 1, blocks: [{ type: "heading" as const, level: 2, text: "Function trigger" }, { type: "paragraph" as const, runs: runs("New trigger") }] }
+      const fn2 = { id: "function:FN2", number: "3.2.2", heading: "3.2.2 Switch Language", level: 1, blocks: [{ type: "paragraph" as const, runs: runs("FN2 trigger") }] }
+      const appendix = { id: "fixed:9", number: "", heading: "Appendix", level: 1, blocks: [{ type: "paragraph" as const, runs: runs("Appendix body") }] }
+      const doc = document()
+      doc.sections = [record, fn1, groups[0], groups[1], fn2, groups[2], appendix]
+      const output = await writeTemplateDocx(doc, input, map, [], { keepSource: new Set(["fixed:8", "function:FN2", "fixed:9", ...groups.map((g) => g.id)]), importedSectionIds: new Set(doc.sections.map((s) => s.id)) })
+      const rebuilt = (await parseDocument(output)).blocks.find((b) => b.text === "New trigger")!
+      const rPr = wKid(wKid(rebuilt.element, "r")!, "rPr")!
+      expect(wKid(rPr, "i")).toBeUndefined()
+      expect(wAttr(wKid(rPr, "sz"), "val")).toBe("23")
+      expect(wAttr(wKid(rPr, "rFonts"), "ascii")).toBe("Cambria")
+    })
+
     it("chức năng bị CR xoá ⇒ bỏ cả heading, thân lẫn tiêu đề con của nó", async () => {
       const { input, map, groups, fn2, appendix } = await setup(), doc = document()
       doc.sections = [fn2, groups[2], appendix]
