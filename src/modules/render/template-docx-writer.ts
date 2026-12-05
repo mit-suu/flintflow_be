@@ -12,6 +12,7 @@ import type { TableMapEntry } from "../import/template-profile.model.js"
 import { isPlaceholderText } from "../import/template-markers.js"
 import { requestFieldUpdate } from "../template-migration/ooxml-transplant.js"
 import { SOURCE_GROUP } from "./layout-sections.js"
+import { WRITER_TEXT } from "./labels.js"
 
 const TEMPLATE_LAYOUT_UNAVAILABLE = "TEMPLATE_LAYOUT_UNAVAILABLE"
 
@@ -177,6 +178,22 @@ export async function writeTemplateDocx(
     }
   }
   const subSlotSet = new Set([...subSlots.values()].flat())
+  /**
+   * FLF-530: tiêu đề con của mục chức năng / tính năng dựng lại (hoặc CR thêm) in thành heading theo đúng heading con của file
+   * (style, cấp) thay vì đoạn chữ đậm — file vốn có heading ở cấp đó nên không phải "bịa" cấp heading. Mẫu của chính mục trước,
+   * không có thì heading con đầu tiên cùng cấp trong file.
+   */
+  const samplesOf = (subs: readonly Slot[]): Map<number, Element> => {
+    const out = new Map<number, Element>()
+    for (const sub of subs) if (!out.has(sub.heading.level ?? 1)) out.set(sub.heading.level ?? 1, sub.heading.element)
+    return out
+  }
+  const fileSubHeadings = samplesOf([...subSlotSet])
+  const subHeadingSamples = (slot: Slot | undefined): ReadonlyMap<number, Element> | undefined => {
+    if (!fileSubHeadings.size) return undefined
+    const own = slot ? samplesOf(subSlots.get(slot) ?? []) : new Map<number, Element>()
+    return new Map([...fileSubHeadings, ...own])
+  }
   /** Bỏ heading + thân (trừ ngắt trang / section) của slot con khi mục chủ đã dựng lại hoặc bị xoá. */
   const removeSubSlots = (slot: Slot): void => {
     for (const sub of subSlots.get(slot) ?? []) {
@@ -264,6 +281,8 @@ export async function writeTemplateDocx(
     cursor: { table: number }
     /** FLF-416: mục chèn mới không có bảng nguồn ⇒ in bảng FlintFlow thật, không trải thành đoạn. */
     freeTables?: boolean
+    /** FLF-530: cấp heading ⇒ heading con mẫu của file (mục chức năng / tính năng có tiêu đề con). */
+    headingSamples?: ReadonlyMap<number, Element>
   }
   const writeBlocks = async (section: RenderedSection, ctx: BlockContext, out: Element[]): Promise<void> => {
     for (const block of section.blocks) {
@@ -271,7 +290,14 @@ export async function writeTemplateDocx(
         case "paragraph":
           if (!isInstructionText(block.runs.map((r) => r.text).join(""))) out.push(paragraph(xml, block.runs, ctx.pattern))
           break
-        case "heading": out.push(paragraph(xml, [{ text: block.text, bold: true }], ctx.pattern)); break
+        case "heading": {
+          const sample = ctx.headingSamples?.get(block.level)
+          if (!sample) { out.push(paragraph(xml, [{ text: block.text, bold: true }], ctx.pattern)); break }
+          const heading = paragraph(xml, [{ text: block.text }], sample)
+          for (const pr of wAll(heading, "sectPr")) pr.parentNode?.removeChild(pr)
+          out.push(heading)
+          break
+        }
         case "bullet_list":
         case "numbered_list":
           out.push(...listParagraphs(xml, ctx, listFormat, block.items, block.type === "bullet_list"))
@@ -371,7 +397,7 @@ export async function writeTemplateDocx(
       for (const section of slot.sections) {
         // Descendant data belongs inside the source region, never in invented heading levels.
         if (section.id !== slot.section_id) output.push(paragraph(xml, [{ text: section.heading, bold: true }], pattern))
-        await writeBlocks(section, { paragraphs, tables, pattern, cursor }, output)
+        await writeBlocks(section, { paragraphs, tables, pattern, cursor, headingSamples: REPEATING_SECTION.test(section.id) ? subHeadingSamples(slot) : undefined }, output)
       }
       const parent = slot.heading.element.parentNode!
       // A leading page/section break belongs before the slot's generated content.
@@ -433,7 +459,7 @@ export async function writeTemplateDocx(
       const parent = next?.heading.element.parentNode ?? body
       await tolerate([section.id], async () => {
         const output: Element[] = [insertedHeading(section)]
-        await writeBlocks(section, { paragraphs: [], tables: [], pattern, cursor: { table: 0 }, freeTables: true }, output)
+        await writeBlocks(section, { paragraphs: [], tables: [], pattern, cursor: { table: 0 }, freeTables: true, headingSamples: REPEATING_SECTION.test(section.id) ? subHeadingSamples(undefined) : undefined }, output)
         for (const node of output) parent.insertBefore(node, ref)
       })
     }
@@ -508,6 +534,8 @@ export async function writeTemplateDocx(
   if ((sectionsRemoved || renumbered) && !(rearrange || frameMode)) await requestFieldUpdate(pkg)
   // Mẫu để điền: thay chữ giữ chỗ của bìa. Dự án có sẵn: bìa là của file đã viết ⇒ giữ nguyên
   if (!sourceMode) replacePlaceholders(xml, { "[Project name]": doc.projectName, "[Version]": doc.version, "[Date]": doc.generatedAt.slice(0, 10) })
+  // FLF-530: bìa của file đã viết giữ nguyên, trừ dòng phiên bản / ngày / nhãn bản — phải là của bản đang xuất, không phải của file gốc
+  else refreshSourceCover(xml, headings[0]?.element, doc)
   // Import-only anchors are useful while resolving slots, but untouched source
   // paragraphs must not acquire extra bookmarks in the exported package.
   const addedIds = new Set(wAll(xml, "bookmarkStart").filter((b) => !originalBookmarkIds.has(wAttr(b, "id"))).map((b) => wAttr(b, "id")))
@@ -961,6 +989,44 @@ async function image(pkg: DocxPackage, xml: Document, doc: RenderedDocument, blo
 }
 
 /** Replace across split runs while preserving every run's properties and surrounding text. */
+const COVER_VERSION = /^(\s*(?:version|phiên bản)\s*:\s*)\S.*$/i
+const COVER_DATE = /^(\s*(?:date|ngày)\s*:\s*)\S.*$/i
+const COVER_BANNERS = new Set(Object.values(WRITER_TEXT).flatMap((t) => [t.baselineBanner, t.draftBanner]).concat("DRAFT").map((t) => t.toUpperCase()))
+
+/** Đặt chữ của đoạn: chữ vào run đầu (giữ định dạng run đó), các run sau để trống. */
+function setParagraphText(p: Element, text: string): void {
+  const texts = wAll(p, "t")
+  if (!texts.length) return
+  texts[0].textContent = text
+  texts[0].setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve")
+  for (const t of texts.slice(1)) t.textContent = ""
+}
+
+/**
+ * FLF-530: bìa (đoạn đứng trước heading đầu tiên) của dự án có sẵn — chỉ dòng đúng dạng "Version: …" / "Phiên bản: …", "Date: …" /
+ * "Ngày: …" và nhãn bản ("BASELINE", "WORKING DRAFT - NOT BASELINED"…) được cập nhật theo bản đang xuất; chữ khác của bìa giữ nguyên.
+ */
+function refreshSourceCover(xml: Document, firstHeading: Element | undefined, doc: RenderedDocument): void {
+  const body = wKid(xml.documentElement, "body")
+  if (!body || !firstHeading) return
+  const isDraft = doc.source === "draft" || doc.watermark === "DRAFT"
+  for (const p of wKids(body)) {
+    if (p === firstHeading) break
+    if (!isW(p, "p")) continue
+    const text = wAll(p, "t").map((t) => t.textContent ?? "").join("")
+    const version = COVER_VERSION.exec(text)
+    const date = COVER_DATE.exec(text)
+    let next: string | null = null
+    if (version) next = `${version[1]}${doc.version}`
+    else if (date) next = `${date[1]}${doc.generatedAt.slice(0, 10)}`
+    else if (COVER_BANNERS.has(text.trim().toUpperCase())) {
+      const vi = /[À-ỹ]/.test(text)
+      next = isDraft ? WRITER_TEXT[vi ? "vi" : "en"].draftBanner : WRITER_TEXT.en.baselineBanner
+    }
+    if (next !== null && next !== text) setParagraphText(p, next)
+  }
+}
+
 function replacePlaceholders(xml: Document, replacements: Record<string, string>): void {
   for (const p of wAll(xml, "p")) {
     const texts = wAll(p, "t")

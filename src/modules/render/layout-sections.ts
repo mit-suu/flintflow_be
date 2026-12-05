@@ -1415,10 +1415,20 @@ export const buildLayoutSections = (
   // cho nó (vào mục lục như FLF-413); heading con trong thân vẫn là heading dưới heading mục, không thành đoạn đậm.
   const templateRepeats = template.layout.some((e) => isRepeatingSection(e.section_id))
   const insertedByCr = (id: string) => templateRepeats && isRepeatingSection(id) && !layoutIds.has(id)
+  // FLF-530: mục chức năng / tính năng mà file có tiêu đề con (slot `group:source:*` cấp sâu hơn ngay sau nó) — heading con trong
+  // thân ứng với heading của chính file, không làm phẳng thành đoạn đậm (writer in theo style heading con của file)
+  const sourceSubHeaded = new Set<string>()
+  const orderedLayout = [...template.layout].sort((a, b) => a.order - b.order)
+  orderedLayout.forEach((e, i) => {
+    if (!isRepeatingSection(e.section_id)) return
+    for (let j = i + 1; j < orderedLayout.length && orderedLayout[j].level > e.level; j++) {
+      if (orderedLayout[j].section_id.startsWith(SOURCE_GROUP)) { sourceSubHeaded.add(e.section_id); break }
+    }
+  })
   const push = (section: RenderedSection, level: number) => {
     if (template.fixedTemplate) {
       // Only the template's own headings contribute to its outline.
-      const flatten = !insertedByCr(section.id)
+      const flatten = !insertedByCr(section.id) && !sourceSubHeaded.has(section.id)
       section.blocks = emitted.has(section.id) ? [] : section.blocks.map((b) => b.type === "heading" && flatten ? { type: "paragraph", runs: [{ text: b.text, bold: true }] } : b)
       emitted.add(section.id)
     }

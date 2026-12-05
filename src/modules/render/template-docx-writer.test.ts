@@ -460,8 +460,8 @@ describe("writeTemplateDocx", () => {
       return zip.generateAsync({ type: "nodebuffer" })
     }
     // Heading map như `repairFixedTemplateLayout` trả: tiêu đề con trùng mục ⇒ `group:source:<block>`
-    const setup = async () => {
-      const input = await withSubheadings(), parsed = await parseDocument(input)
+    const setup = async (file?: Buffer) => {
+      const input = file ?? await withSubheadings(), parsed = await parseDocument(input)
       const headings = parsed.blocks.filter((b) => b.kind === "heading")
       const ids = ["function:FN1", "group:source:a", "group:source:b", "function:FN2", "group:source:c", "fixed:9"]
       const map = headings.map((h, i) => ({ block_id: h.block_id, section_id: ids[i] === "fixed:9" ? ids[i] : ids[i].startsWith("group:source:") ? `group:source:${h.block_id}` : ids[i] }))
@@ -482,9 +482,35 @@ describe("writeTemplateDocx", () => {
       expect(out).not.toContain("Old trigger")
       expect(out).not.toContain("Old detail")
       expect(out).not.toContain("#Function details")
-      // Còn đúng một heading "Function trigger": của chức năng chưa sửa (FN2), nguyên văn
-      expect(out.filter((t) => t === "#Function trigger")).toHaveLength(1)
-      expect(out.slice(out.indexOf("#3.2.2 Switch Language"))).toEqual(["#3.2.2 Switch Language", "#Function trigger", "FN2 trigger", "#Appendix", "Appendix body"])
+      // Tiêu đề con của bản dựng lại là heading thật (không phải chữ đậm), cùng style heading con của file; FN2 giữ nguyên văn
+      expect(out).toEqual(["#3.2.1 Update Profile", "#Function trigger", "New trigger", "#3.2.2 Switch Language", "#Function trigger", "FN2 trigger", "#Appendix", "Appendix body"])
+    })
+
+    it("tiêu đề con của chức năng dựng lại / CR thêm mới theo style heading con của file", async () => {
+      const { input, map, groups, fn2, appendix } = await setup(), doc = document()
+      const fn1 = { id: "function:FN1", number: "3.2.1", heading: "3.2.1 Update Profile", level: 1, blocks: [{ type: "heading" as const, level: 2, text: "Function trigger" }, { type: "paragraph" as const, runs: runs("New trigger") }] }
+      const fn3 = { id: "function:FN3", number: "3.2.3", heading: "3.2.3 Log Out", level: 1, blocks: [{ type: "heading" as const, level: 2, text: "Function details" }, { type: "paragraph" as const, runs: runs("FN3 detail") }] }
+      doc.sections = [fn1, groups[0], groups[1], fn2, groups[2], fn3, appendix]
+      const output = await writeTemplateDocx(doc, input, map, [], { keepSource: new Set(["function:FN2", "fixed:9", ...groups.map((g) => g.id)]), importedSectionIds: new Set([...doc.sections.map((s) => s.id)].filter((id) => id !== "function:FN3")) })
+      const blocks = (await parseDocument(output)).blocks
+      const styleOf = (b: (typeof blocks)[number]) => wAttr(wKid(wKid(b.element, "pPr")!, "pStyle"), "val")
+      const subHeadings = blocks.filter((b) => b.kind === "heading" && /^Function (trigger|details)$/.test(b.text))
+      expect(subHeadings.map((b) => b.text)).toEqual(["Function trigger", "Function trigger", "Function details"])
+      expect(subHeadings.map(styleOf)).toEqual(["Heading2", "Heading2", "Heading2"])
+      expect(blocks.some((b) => b.text === "FN3 detail")).toBe(true)
+    })
+
+    it("bìa của file: dòng Version / Date / nhãn bản theo bản đang xuất, chữ khác giữ nguyên", async () => {
+      const zip = await JSZip.loadAsync(await withSubheadings())
+      const cover = ["FAP", "Software Requirement Specification", "Version: 4.0", "Date: 2026-12-02", "BASELINE"].map((t) => `<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>${t}</w:t></w:r></w:p>`).join("")
+      zip.file("word/document.xml", (await zip.file("word/document.xml")!.async("string")).replace("<w:body>", `<w:body>${cover}`))
+      const { input, map, groups, fn2, appendix } = await setup(await zip.generateAsync({ type: "nodebuffer" })), doc = document()
+      const fn1 = { id: "function:FN1", number: "3.2.1", heading: "3.2.1 Update Profile", level: 1, blocks: [{ type: "paragraph" as const, runs: runs("Old trigger") }] }
+      doc.sections = [fn1, groups[0], groups[1], fn2, groups[2], appendix]
+      const keepAll = { keepSource: new Set(doc.sections.map((s) => s.id)), importedSectionIds: new Set(doc.sections.map((s) => s.id)) }
+      const head = async (d: RenderedDocument) => (await texts(await writeTemplateDocx(d, input, map, [], keepAll))).slice(0, 5)
+      expect(await head({ ...doc, version: "1.0", source: "baseline", generatedAt: "2026-12-04T09:00:00Z" })).toEqual(["FAP", "Software Requirement Specification", "Version: 1.0", "Date: 2026-12-04", "BASELINE"])
+      expect(await head({ ...doc, version: "1.1", source: "draft", generatedAt: "2026-12-05T09:00:00Z" })).toEqual(["FAP", "Software Requirement Specification", "Version: 1.1", "Date: 2026-12-05", "WORKING DRAFT - NOT BASELINED"])
     })
 
     it("chức năng bị CR xoá ⇒ bỏ cả heading, thân lẫn tiêu đề con của nó", async () => {
