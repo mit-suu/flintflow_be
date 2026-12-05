@@ -967,6 +967,7 @@ ready → applying → applied | cancelled | failed`.
 - **`credit_estimate`** (không trừ, không giữ credit): `translation` (đổi xuôi: mọi đơn vị dịch của Spine; đổi ngược: chỉ mục `keep` đã sửa; chia lô
   `BATCH_MAX_CHARS`, giá `translate_document`/lô) + `structural_moves` + `ai_resolve` (mỗi mục một lượt, giá `cr_propose` — số ước tính, chốt khi áp dụng).
 - **Dữ liệu đổi giữa chừng**: `ready` kiểm lại baseline + khoá bản nháp + mẫu / file nền của dự án không đổi so với `from` (`409 TEMPLATE_MIGRATION_STALE`);
+  CR đang mở có vị trí ở mục sắp bị xoá / chuyển ⇒ `409 TEMPLATE_MIGRATION_OPEN_CR` (FLF-527, xem "Kiểm lại");
   `warnings[]` báo phần mẫu đích đọc được một phần (vd không đối chiếu được bảng). Xoá bản / họ mẫu là đích của lần đổi mẫu chưa kết thúc ⇒
   `409 ORG_TEMPLATE_IN_USE_BY_MIGRATION`.
 
@@ -982,7 +983,9 @@ ready → applying → applied | cancelled | failed`.
   ⇒ migration về `ready`, bản nháp còn nguyên (file nền mới / bản riêng vừa đăng ký bị xoá); lỗi **sau** nó ⇒ chạy tiếp tới `applied`. Tiến trình
   chết giữa chừng ⇒ job `system/recover-template-migrations` (5 phút / lần, chỉ động tới lần áp dụng im lặng quá 10 phút) làm đúng như trên.
 - **Kiểm lại** (409 `TEMPLATE_MIGRATION_STALE`, migration quay về `decisions`): `spine_version` ≠ giá trị ghim lúc `ready`, file nền / mẫu của dự án
-  đổi, đổi ngược mà có Change mới, hoặc có CR đang mở chạm vào mục sắp bị xoá / chuyển. Bản nháp khoá ⇒ `409 DRAFT_LOCKED`. Đang áp dụng ⇒
+  đổi, hoặc đổi ngược mà có Change mới. CR đang mở (mọi trạng thái trừ `written | released | rejected | cancelled`) có vị trí ở mục sắp bị xoá /
+  chuyển ⇒ `409 TEMPLATE_MIGRATION_OPEN_CR` (FLF-527; kiểm cả ở `ready`), migration **giữ nguyên trạng thái**, `meta.open_crs[]` =
+  `{ cr_id, title, status, sections: { section_id, heading }[] }`. Bản nháp khoá ⇒ `409 DRAFT_LOCKED`. Đang áp dụng ⇒
   `409 TEMPLATE_MIGRATION_APPLYING`; sai trạng thái ⇒ `409 TEMPLATE_MIGRATION_INVALID_STATE`.
 - **Ghi Spine (FLF-466)**: không còn tạo CR giả (`source.kind = template_migration` chỉ còn ở bản ghi cũ); mọi lô ghi mang `changes[].by = system_change:<migrationId>`, `txn` bắt đầu `template-migration:<migrationId>` (`:revert` = lô đảo của đổi ngược, `:undo` = lô hoàn tác), và tạo `DocVersion` `kind: "system_change"` (`system_change: { type: "template_migration" | "template_revert", ref, summary }`, hiện trong `reviewPackageSchema.system_changes[]`). Op: xoá mục riêng (`custom:*`) ở bản ghi cũ chọn `delete`, thêm mục riêng trống cho heading riêng của mẫu chưa có cặp, chữ đã dịch. Dữ liệu có cấu trúc của mục khung (use case, bảng…) chỉ bị bỏ khỏi file nền, không xoá khỏi Spine. Op sai / phá bất biến ⇒ `409 TEMPLATE_MIGRATION_SPINE_REJECTED` (`meta.violations[]`), chưa lưu gì.
 - **Profile mới**: `source_file_ref` / `source_sha256` (file nền mới), `heading_map`, `table_map`, `layout`, `language`, `section_*` / `function_originals`
