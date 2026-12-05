@@ -152,6 +152,14 @@ describe("FLF-361 mục chức năng sau CR - chỉ sửa đúng phần tử đ�
     expect(texts(patchFunctionOriginal(naTagged, naBefore, naAfter)!)).toEqual(["# Function details", "Validation: Email must be valid."])
   })
 
+  it("FLF-530: trigger ghép hai dòng, CR thêm đoạn (đường dẫn có \"; \") ⇒ vẫn sửa tại chỗ: đoạn dư dồn vào dòng đầu, dòng cuối giữ đoạn cuối", () => {
+    const after = functionFieldValues(spine, fnOf({ trigger: "Login; Home > Attendance; A user enters their credentials and presses Enter." }))
+    const t = texts(patchFunctionOriginal(tagged, before, after)!)
+    expect(t).toContain("Navigation path: Login; Home > Attendance")
+    expect(t).toContain("Timing frequency: A user enters their credentials and presses Enter.")
+    expect(t.length).toBe(LOGIN.length)
+  })
+
   it("buildLayoutSections: chưa sửa ⇒ nguyên văn có 4 tiêu đề con (cấp theo mục); CR sửa ⇒ đủ dòng của file", () => {
     const fn = fnOf()
     const s: Spine = { ...createEmptySpine({ name: "FAP" }), features: [{ id: "F-01", name: "Authentication", order: 0 }] as never, functions: [fn] }

@@ -95,6 +95,9 @@ export interface TemplateLayoutEntry {
   template_guidance?: string[]
 }
 
+/** Id slot của heading file không gán được mục riêng (tiêu đề con của mục chức năng, heading trùng mục…) — `group:source:<block>`. */
+export const SOURCE_GROUP = "group:source:"
+
 /** Restore headings omitted by old aggregate bindings, using the source as the authority. */
 export const repairFixedTemplateLayout = (
   layout: readonly TemplateLayoutEntry[],
@@ -115,7 +118,7 @@ export const repairFixedTemplateLayout = (
     if (existing) remaining.delete(existing)
     const bound = bindFixedTemplateSlots([{ ...source, section_id: existing?.section_id ?? source.section_id }])[0]
     let id = bound.section_id
-    if (id === "unmapped" || /^(feature|function):@/.test(id) || used.has(id)) id = `group:source:${source.block_id}`
+    if (id === "unmapped" || /^(feature|function):@/.test(id) || used.has(id)) id = `${SOURCE_GROUP}${source.block_id}`
     used.add(id)
     result.push({ order: result.length, heading_text: source.heading_text, level: source.level, section_id: id })
     if (existing?.section_id.startsWith("custom:") && existing.section_id !== id) {
@@ -1412,10 +1415,20 @@ export const buildLayoutSections = (
   // cho nó (vào mục lục như FLF-413); heading con trong thân vẫn là heading dưới heading mục, không thành đoạn đậm.
   const templateRepeats = template.layout.some((e) => isRepeatingSection(e.section_id))
   const insertedByCr = (id: string) => templateRepeats && isRepeatingSection(id) && !layoutIds.has(id)
+  // FLF-530: mục chức năng / tính năng mà file có tiêu đề con (slot `group:source:*` cấp sâu hơn ngay sau nó) — heading con trong
+  // thân ứng với heading của chính file, không làm phẳng thành đoạn đậm (writer in theo style heading con của file)
+  const sourceSubHeaded = new Set<string>()
+  const orderedLayout = [...template.layout].sort((a, b) => a.order - b.order)
+  orderedLayout.forEach((e, i) => {
+    if (!isRepeatingSection(e.section_id)) return
+    for (let j = i + 1; j < orderedLayout.length && orderedLayout[j].level > e.level; j++) {
+      if (orderedLayout[j].section_id.startsWith(SOURCE_GROUP)) { sourceSubHeaded.add(e.section_id); break }
+    }
+  })
   const push = (section: RenderedSection, level: number) => {
     if (template.fixedTemplate) {
       // Only the template's own headings contribute to its outline.
-      const flatten = !insertedByCr(section.id)
+      const flatten = !insertedByCr(section.id) && !sourceSubHeaded.has(section.id)
       section.blocks = emitted.has(section.id) ? [] : section.blocks.map((b) => b.type === "heading" && flatten ? { type: "paragraph", runs: [{ text: b.text, bold: true }] } : b)
       emitted.add(section.id)
     }
