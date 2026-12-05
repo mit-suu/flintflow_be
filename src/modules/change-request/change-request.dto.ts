@@ -113,6 +113,8 @@ export const changeRequestDtoSchema = z.object({
   withdraw_suggested: z.boolean(),
   /** Phase 8: lệnh sửa gộp thêm (chat) theo thứ tự. */
   amendments: z.array(z.object({ text: z.string(), at: isoDateTime })),
+  /** FLF-529: câu hỏi giữa chừng + câu AI trả lời, theo thứ tự (không phải yêu cầu bổ sung). */
+  side_messages: z.array(z.object({ question: z.string(), reply: z.string(), at: isoDateTime })),
   created_at: isoDateTime,
   updated_at: isoDateTime
 })
