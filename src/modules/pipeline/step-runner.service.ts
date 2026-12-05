@@ -1846,7 +1846,13 @@ export const runStep = async (
       const answersJoined = answers.map((a) => `${questionOf(a.question_id)} → ${answerText(a.answer)}`).join("\n")
       // Một tin cho cả lượt thẻ, mỗi đáp án một dòng — câu hỏi đã nằm ở tin AI ngay trên (`askTranscript`), bong bóng
       // user chỉ chứa điều user chọn; lượt soạn vẫn thấy cặp câu hỏi → đáp án qua `answersText`
-      const picked = (options.transcript ?? answers).map((a) => answerText(a.answer)).filter((text) => text !== "")
+      // FLF-529: có câu bỏ qua ⇒ đánh số theo vị trí câu trong tin hỏi (`n. đáp án`) để khung chat ghép đúng câu hỏi - đáp án
+      const batch = currentBatch(asked).now
+      const texts = (options.transcript ?? answers)
+        .map((a) => ({ pos: batch.indexOf(asked[indexOfQuestion(asked, a.question_id)]), text: answerText(a.answer) }))
+        .filter((x) => x.text !== "")
+      const numbered = batch.length > 1 && texts.every((x) => x.pos >= 0) && (texts.length !== batch.length || texts.some((x, i) => x.pos !== i))
+      const picked = texts.map((x) => (numbered ? `${x.pos + 1}. ${x.text}` : x.text))
       if (picked.length > 0) await pushTranscript(projectId, sessionId, stepId, "user", picked.join("\n"))
       answersText = `${answersText}\n${answersJoined}`.trim()
 
