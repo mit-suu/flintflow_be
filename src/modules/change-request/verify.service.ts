@@ -431,6 +431,34 @@ export const scopeText = (spine: Spine, changed: readonly Pick<IChangeLocation, 
 }
 
 /** FLF-519: vi phạm "AI chưa sửa theo câu trả lời đã chọn" của mâu thuẫn đã quyết (C-5 không hỏi lại). */
+/** Trần chữ của danh sách thay đổi gửi AI kiểm cả CR — CR lớn vẫn phải đủ mọi chỗ, nếu không AI tưởng phần bị cắt "chưa làm". */
+export const CONSISTENCY_EDITS_LIMIT = 30_000
+
+/** Chỗ sửa chỉ vẽ lại hình (`custom_sections[…].blocks` mang `diagram`) — nội dung là JSON khối hình, AI không cần đọc. */
+const isFigureRedraw = (l: Pick<IChangeLocation, "proposal">): boolean =>
+  (l.proposal?.spine_ops ?? []).some((o) => opPath(o).endsWith(".blocks") && JSON.stringify((o as { value?: unknown }).value ?? null).includes('"diagram"'))
+
+/**
+ * Danh sách thay đổi cho AI kiểm cả CR (`cr_consistency`). Hình vẽ lại chỉ ghi một dòng và xếp sau cùng: trước đây mỗi hình là
+ * hai khối JSON ~1.500 chữ, cộng lại vượt trần 8.000 nên các chỗ sửa xếp sau (use case mới, UC01…) bị cắt mất và AI báo
+ * `request_not_met` dù CR đã làm đủ.
+ */
+export const consistencyEditsText = (
+  changed: readonly Pick<IChangeLocation, "location_id" | "path" | "section_id" | "conclusion" | "proposal">[],
+  sectionTitle: (sectionId: string) => string,
+  limit = CONSISTENCY_EDITS_LIMIT
+): string => {
+  const where = (l: Pick<IChangeLocation, "section_id">) => (l.section_id === "misc" ? "-" : `${l.section_id} ${sectionTitle(l.section_id)}`)
+  const figure = (l: (typeof changed)[number]) => l.conclusion === "edit" && isFigureRedraw(l)
+  const line = (l: (typeof changed)[number]): string => {
+    if (l.conclusion !== "edit") return `[${l.location_id}][${l.path}] (comment) ${l.proposal?.comment_text}`
+    if (isFigureRedraw(l)) return `[${l.location_id}][${l.path}] (${where(l)}) figure redrawn from the updated data (no text change)`
+    return `[${l.location_id}][${l.path}] (${where(l)})\n  before: ${truncate(l.proposal?.old_text ?? "", 1500)}\n  after: ${truncate(l.proposal?.new_text ?? "", 1500)}`
+  }
+  const ordered = [...changed.filter((l) => !figure(l)), ...changed.filter(figure)]
+  return truncate(ordered.map(line).join("\n"), limit)
+}
+
 export const DECIDED_CONTRADICTION_RULE = "contradiction_decided"
 
 export type ContradictionPlan = { kind: "ask"; question: NewContradiction } | { kind: "decided"; answer: string } | { kind: "flag" }
@@ -593,15 +621,7 @@ export const runVerify = async (cr: IChangeRequest, userId: string): Promise<voi
       ...crHeader(cr),
       answers: answersText(cr),
       previous_findings: previousFindingsText(previous),
-      edits: truncate(
-        changed
-          .map((l) =>
-            l.conclusion === "edit"
-              ? `[${l.location_id}][${l.path}] (${l.section_id === "misc" ? "-" : `${l.section_id} ${titleOfSection(spine, l.section_id)}`})\n  before: ${truncate(l.proposal?.old_text ?? "", 1500)}\n  after: ${truncate(l.proposal?.new_text ?? "", 1500)}`
-              : `[${l.location_id}][${l.path}] (comment) ${l.proposal?.comment_text}`
-          )
-          .join("\n")
-      ),
+      edits: consistencyEditsText(changed, (sectionId) => titleOfSection(spine, sectionId)),
       scope: scopeText(spine, changed, `${cr.title}\n${crHeader(cr).description}\n${answersText(cr)}`),
       glossary: glossaryText(spine)
     })
