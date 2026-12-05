@@ -9,6 +9,7 @@ import { matchProfile } from "./profile-match.service.js"
 import { makeSrsDocx } from "./testing/srs-fixture.js"
 import { matchTable } from "./table-header-dictionary.js"
 import {
+  AI_BATCH_BLOCKS,
   AI_BATCH_CHARS,
   AI_BLOCK_CHARS,
   attributesFromCell,
@@ -20,6 +21,7 @@ import {
   combineAiConfidence,
   contentMismatchOf,
   deterministicTableItems,
+  mergeTextSteps,
   dropMutualRelations,
   extractionPlan,
   headingOf,
@@ -459,6 +461,32 @@ describe("chunkBlocks - lô gửi AI", () => {
     expect(chunks[0][0].text).toHaveLength(AI_BLOCK_CHARS + " …(truncated)".length)
     expect(chunks[0][0].text.endsWith("…(truncated)")).toBe(true)
     expect(chunks.flat().map((x) => x.block_id)).toEqual(["B1", "B2"])
+  })
+
+  it("FLF-530: trần số block ⇒ sang lô mới dù còn ngân sách ký tự; mặc định không giới hạn (bước kiểm ngữ nghĩa)", () => {
+    const many = Array.from({ length: 70 }, (_, i) => b(`B${i}`, 100))
+    expect(chunkBlocks(many, AI_BATCH_CHARS, AI_BLOCK_CHARS, AI_BATCH_BLOCKS).map((c) => c.length)).toEqual([30, 30, 10])
+    expect(chunkBlocks(many).map((c) => c.length)).toEqual([70])
+  })
+
+  it("FLF-530: gộp output các phần lô theo thứ tự; content_mismatch lấy phần đầu có", () => {
+    const part = (ids: string[], extra: Record<string, unknown> = {}) => ({
+      kind: "text" as const,
+      usage_id: `u-${ids[0]}`,
+      data: {
+        section_id: "fixed:5.1",
+        items: ids.map((id) => ({ entity: "business_rules" as const, key: id, value: { statement: id }, confidence: 0.9, field_confidence: {}, source_block_ids: [id] })),
+        unmapped_block_ids: [`U-${ids[0]}`],
+        ...extra
+      }
+    })
+    const merged = mergeTextSteps([part(["B1", "B2"]), part(["B3"], { content_mismatch: { content: "test cases" }, content_types: [{ block_id: "B3", iso29148: "rule", in_scope: true, confidence: 0.8 }] })])
+    expect(merged.data.items.map((it) => it.key)).toEqual(["B1", "B2", "B3"])
+    expect(merged.data.unmapped_block_ids).toEqual(["U-B1", "U-B3"])
+    expect(merged.data.content_mismatch).toEqual({ content: "test cases" })
+    expect(merged.data.content_types).toHaveLength(1)
+    expect(merged.data.guidance_blocks).toBeUndefined()
+    expect(merged.usage_id).toBe("u-B3")
   })
 
   it("mặc định ngân sách 24k ký tự; không có block ⇒ không có lô", () => {
