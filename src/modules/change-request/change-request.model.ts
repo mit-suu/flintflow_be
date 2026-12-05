@@ -49,6 +49,16 @@ export interface CrMaterial {
   added_at: Date
 }
 
+/**
+ * Câu người dùng hỏi giữa chừng khi CR đang mở + câu AI trả lời (BF nguyên tắc 9: không thành yêu cầu bổ sung). Lưu theo CR để
+ * tải lại trang hay mở lại CR vẫn thấy cặp hỏi-đáp; không đưa vào prompt của các bước CR.
+ */
+export interface CrSideMessage {
+  question: string
+  reply: string
+  at: Date
+}
+
 /** Lệnh sửa gộp thêm vào CR chưa nộp (mode 1 v3 phase 8 — chat). `after_round`: số vòng làm rõ đã có lúc gộp. */
 export interface CrAmendment {
   text: string
@@ -102,6 +112,7 @@ export interface IChangeRequest extends Document {
   /** C-2 đọc câu trả lời vòng vừa rồi là lời rút lại yêu cầu ⇒ FE hỏi có huỷ CR không. Tính lại mỗi lượt C-2. */
   withdraw_suggested: boolean
   amendments: CrAmendment[]
+  side_messages: CrSideMessage[]
   /** Version tài liệu lúc tạo CR; ghi Track Changes lên version mới nhất lúc write. */
   base_doc_version: string
   result_doc_version: string | null
@@ -216,6 +227,10 @@ const changeRequestSchema = new Schema<IChangeRequest>(
     missing_info: { type: [String], default: [] },
     amendments: {
       type: [new Schema({ text: { type: String, required: true, maxlength: 4000 }, at: { type: Date, required: true }, after_round: { type: Number, required: true, min: 0 } }, opts)],
+      default: []
+    },
+    side_messages: {
+      type: [new Schema({ question: { type: String, required: true, maxlength: 5000 }, reply: { type: String, required: true, maxlength: 20000 }, at: { type: Date, required: true } }, opts)],
       default: []
     },
     base_doc_version: { type: String, required: true },
