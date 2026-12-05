@@ -65,6 +65,18 @@ const textOf = (b: FunctionOriginalBlock): string | null => (b.kind === "paragra
 /** Dấu ghép các đoạn của một giá trị (mergeFieldValue của import). */
 const PART_SEPARATOR = "; "
 const partsOf = (v: string): string[] => v.split(PART_SEPARATOR)
+/**
+ * Đoạn mới cho khối mang đoạn `part` của giá trị ghép. Cùng số đoạn ⇒ đoạn cùng vị trí. FLF-530: giá trị mới nhiều đoạn hơn (CR
+ * thêm một đường dẫn vào trigger "đường dẫn; thời điểm") ⇒ các đoạn cuối giữ đúng dòng của chúng ("Timing frequency"), phần dư
+ * gộp vào dòng của đoạn đầu ("Navigation path: A; B"). Ít đoạn hơn ⇒ `null` (không biết đoạn nào bị bỏ).
+ */
+const newPartFor = (old: string, to: string, part: number): string | null => {
+  const before = partsOf(old)
+  const next = partsOf(to)
+  if (next.length < before.length) return null
+  const extra = next.length - before.length
+  return part === 0 ? next.slice(0, extra + 1).join(PART_SEPARATOR) : next[part + extra]
+}
 
 /** Khối chứa chữ `v`: bằng cả khối, bằng phần sau nhãn đầu dòng ("Validation: N/A"), hoặc nằm trong khối (chữ đủ dài). */
 const holds = (blockText: string, value: string): boolean => {
@@ -184,9 +196,9 @@ export const patchFunctionOriginal = (blocks: readonly FunctionOriginalBlock[], 
     // phần tử sửa / xoá mà không khối nào chứa chữ của nó ⇒ không sửa tại chỗ được (giữ là in chữ cũ)
     for (const [index, to] of diffs.get(f)!.replaced) {
       if (!tagged(f, index)) return null
-      // giá trị ghép từ nhiều dòng: chỉ sửa tại chỗ khi giá trị mới cùng số đoạn
+      // giá trị ghép từ nhiều dòng: chỉ sửa tại chỗ khi giá trị mới không ít đoạn hơn (nhiều hơn ⇒ `newPartFor`)
       const split = blocks.some((b) => b.tags?.some((t) => t.field === f && t.index === index && t.part !== undefined))
-      if (split && (to === null || partsOf(to).length !== partsOf(before[f][index]).length)) return null
+      if (split && (to === null || partsOf(to).length < partsOf(before[f][index]).length)) return null
     }
   }
 
@@ -228,7 +240,7 @@ export const patchFunctionOriginal = (blocks: readonly FunctionOriginalBlock[], 
         const toWhole = diffs.get(t.field)?.replaced.get(t.index)
         if (toWhole === undefined || !whole) continue
         const old = t.part === undefined ? whole : partsOf(whole)[t.part]
-        const to = toWhole === null ? null : t.part === undefined ? toWhole : partsOf(toWhole)[t.part]
+        const to = toWhole === null ? null : t.part === undefined ? toWhole : newPartFor(whole, toWhole, t.part)
         next = replaceIn(next, old, to ?? "")
       }
       // khối chỉ còn nhãn ⇒ phần tử đã xoá: bỏ khối (nhãn riêng dòng của file — "Abnormal case:" — là khối khác, vẫn giữ)
