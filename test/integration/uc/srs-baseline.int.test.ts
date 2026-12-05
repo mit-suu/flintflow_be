@@ -21,6 +21,7 @@ import { stepsOf } from "../../../src/modules/spine/section-registry.js"
 import type { Spine } from "../../../src/modules/spine/spine.types.js"
 import { PREVIEW_EXPIRED } from "../../../src/modules/spine/change.service.js"
 import { orderedSteps } from "../../../src/modules/pipeline/step-registry.js"
+import { recordContentTxn } from "../../helpers/comment-fix.js"
 
 type Body = Record<string, any>
 
@@ -629,7 +630,7 @@ describe("UC-47 - Analyst sửa SRS theo comment từ chối baseline", () => {
     const ids = await rejectWithComments(lead, analyst, section.id, 2)
 
     for (const id of ids) {
-      const resolved = await analyst.post(`/comments/${id}/resolve`, { kind: "fixed" })
+      const resolved = await analyst.post(`/comments/${id}/resolve`, { kind: "fixed", txn: await recordContentTxn(seeded.projectId, seeded.userId) })
       expect(resolved.status, JSON.stringify(resolved.body.error)).toBe(200)
     }
 
@@ -656,7 +657,7 @@ describe("UC-47 - Analyst sửa SRS theo comment từ chối baseline", () => {
 
     const ids = await rejectWithComments(lead, analyst, free!.id, 2)
     for (const id of ids) {
-      expect((await analyst.post(`/comments/${id}/resolve`, { kind: "fixed" })).status).toBe(200)
+      expect((await analyst.post(`/comments/${id}/resolve`, { kind: "fixed", txn: await recordContentTxn(seeded.projectId, seeded.userId) })).status).toBe(200)
     }
 
     const res = await analyst.post("/baseline/submit", { base_version: await analyst.version() })
@@ -685,7 +686,7 @@ describe("UC-47 - Analyst sửa SRS theo comment từ chối baseline", () => {
       text: "Mục này cần viết lại."
     })
     expect(created.status, JSON.stringify(created.body.error)).toBe(201)
-    const resolved = await lead.post(`/comments/${created.body.data.comment_id}/resolve`, { kind: "fixed" })
+    const resolved = await lead.post(`/comments/${created.body.data.comment_id}/resolve`, { kind: "fixed", txn: await recordContentTxn(seeded.projectId, seeded.userId) })
     expect(resolved.status, JSON.stringify(resolved.body.error)).toBe(200)
 
     const after = ((await lead.spine()) as unknown as Spine).steps
