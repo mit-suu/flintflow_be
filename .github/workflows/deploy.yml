@@ -6,9 +6,9 @@ on:
       - main
 
 env:
-  ACR_NAME: flintflowacr
+  ACR_NAME: flintflowacrepd3s
   IMAGE_NAME: flintflow-be
-  WEBAPP_NAME: flintflow-be
+  WEBAPP_NAME: flintflow-be-epd3s
 
 jobs:
   deploy:
