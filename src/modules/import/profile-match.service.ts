@@ -18,7 +18,7 @@ import { MAPPING_CONFIDENCE_THRESHOLD, UNMAPPED_SECTION, type HeadingDetector, t
 import type { ParsedBlock } from "./parse.service.js"
 import { PROVISIONAL_SECTION, isContentSection, isKnownSectionId, provisionalFeatureId, provisionalFunctionId } from "./section-catalog.js"
 import { TABLE_ENTITIES, matchTable } from "./table-header-dictionary.js"
-import { OWN_DATA_SLOTS, SLOT_SUGGESTION_CONFIDENCE, bindFixedTemplateHeadings, isContentSlot, slotParents, suggestSlot } from "./content-slots.js"
+import { OWN_DATA_SLOTS, SLOT_SUGGESTION_CONFIDENCE, bindFixedTemplateHeadings, isContentSlot, slotOverlaps, slotParents, suggestSlot } from "./content-slots.js"
 import {
   guidanceVerdict,
   isCertainGuidance,
@@ -456,9 +456,26 @@ const familyOf = (hits: Map<number, Hit>): TemplateFamily => {
  * FLF-371: mẫu bắt buộc — phần nhỏ + cha/con cùng mục (cần cấp heading); cấp chỉ dùng để tính, không lưu vào heading_map.
  */
 const bindFixed = (entries: HeadingMapEntry[], blocks: readonly ProfileBlock[], fixedTemplate: boolean | undefined): HeadingMapEntry[] => {
-  if (!fixedTemplate) return entries
+  if (!fixedTemplate) return withoutSlotOverlaps(entries)
   const levelOf = new Map(blocks.filter((b) => b.kind === "heading").map((b) => [b.block_id, b.level]))
-  return bindFixedTemplateHeadings(entries.map((e) => ({ ...e, level: levelOf.get(e.block_id) ?? null }))).map(({ level: _level, ...e }) => e)
+  return withoutSlotOverlaps(bindFixedTemplateHeadings(entries.map((e) => ({ ...e, level: levelOf.get(e.block_id) ?? null }))).map(({ level: _level, ...e }) => e))
+}
+
+/**
+ * Một phần dữ liệu chỉ in một lần (`slotOverlaps`): heading nhận phần nhỏ (`slot:goals`) mà heading khác — không phải heading cha của
+ * nó, vd hai heading ngang cấp — đã nhận cả mục chứa phần đó (`fixed:1`) ⇒ heading phần nhỏ về "không khớp" (giữ nguyên văn), phần
+ * nhỏ thành gợi ý để người dùng tự chọn. Không gỡ thì cặp trùng nằm sẵn trong mapping và lần lưu mapping sau bị từ chối.
+ */
+export const withoutSlotOverlaps = (entries: HeadingMapEntry[]): HeadingMapEntry[] => {
+  const clashing = new Set(slotOverlaps(entries.map((e) => e.section_id)).map(([, slot]) => slot))
+  if (!clashing.size) return entries
+  return entries.map((e) => {
+    if (!clashing.has(e.section_id)) return e
+    const suggestion: HeadingAlternative = { section_id: e.section_id, score: round(Math.min(e.confidence, SLOT_SUGGESTION_CONFIDENCE)), matched_title: e.heading_text }
+    const alternatives = [suggestion, ...(e.alternatives ?? []).filter((a) => a.section_id !== e.section_id)].sort((a, b) => b.score - a.score).slice(0, 3)
+    // Độ tin dưới ngưỡng (như nhánh không khớp) + chưa xác nhận ⇒ `autoConfirmMapping` tự nhận là mục "được đề xuất" và giữ gợi ý
+    return { ...e, section_id: UNMAPPED_SECTION, template_section: null, confidence: round(Math.min(e.confidence, 0.5)), confirmed: false, auto_confirmed: undefined, alternatives }
+  })
 }
 
 /** Khớp heading theo ngân hàng phần (FLF-363). */
