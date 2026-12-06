@@ -11,6 +11,7 @@ import request from "supertest"
 import app from "../../src/app.js"
 import { seedFixture, type SeededFixture } from "../setup.js"
 import { resetMockLlm } from "../helpers/mock-llm.js"
+import { recordContentTxn } from "../helpers/comment-fix.js"
 import { Spine } from "../../src/modules/spine/spine.model.js"
 import * as spineRepository from "../../src/modules/spine/spine.repository.js"
 
@@ -107,7 +108,7 @@ describe("khoá nội dung khi chờ Lead duyệt", () => {
     await setPending(seeded, false)
     const fixed = await commentOn(c, "Cần sửa lại vai trò")
     await setPending(seeded, true)
-    const locked = await c.post(`/comments/${fixed.commentId}/resolve`, { kind: "fixed" })
+    const locked = await c.post(`/comments/${fixed.commentId}/resolve`, { kind: "fixed", txn: await recordContentTxn(seeded.projectId, seeded.userId) })
     expect(locked.status).toBe(409)
     expect(locked.body.error.code).toBe("DRAFT_LOCKED")
     // Bị từ chối thì comment vẫn mở
@@ -115,7 +116,7 @@ describe("khoá nội dung khi chờ Lead duyệt", () => {
     expect(stillOpen.status).toBe("open")
 
     await setPending(seeded, false)
-    const ok = await c.post(`/comments/${fixed.commentId}/resolve`, { kind: "fixed" })
+    const ok = await c.post(`/comments/${fixed.commentId}/resolve`, { kind: "fixed", txn: await recordContentTxn(seeded.projectId, seeded.userId) })
     expect(ok.status, JSON.stringify(ok.body.error)).toBe(200)
     if (fixed.stepIds[0]) expect(await stepStatus(seeded, fixed.stepIds[0])).toBe("revision_requested")
   })

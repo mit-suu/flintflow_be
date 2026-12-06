@@ -51,7 +51,16 @@ export const reviewPackageCrSchema = z.object({
   created_by_email: z.string().nullable(),
   source: z.object({ kind: z.string(), ref: z.string().nullable() }),
   result_doc_version: docVersionString.nullable(),
-  written_at: isoDateTime
+  written_at: isoDateTime,
+  /** Comment là nguồn của CR (CR ghi lượt sửa comment, hoặc chuyển từ comment): Lead thấy "Nguồn: CM-012 của <tên>". */
+  source_comment: z
+    .object({
+      comment_id: z.string(),
+      author: z.object({ _id: z.string().min(1), name: z.string().nullable(), email: z.string().nullable() }),
+      excerpt: z.string()
+    })
+    .nullable()
+    .default(null)
 })
 export type ReviewPackageCrDto = z.infer<typeof reviewPackageCrSchema>
 
