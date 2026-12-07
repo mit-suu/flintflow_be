@@ -164,3 +164,33 @@ describe("preflightDocx", () => {
     expect(res).toMatchObject({ status: "accepted", issues: [], stamp: null, document_kind: { kind: "unknown" } })
   })
 })
+
+describe("preflightDocx - requireSrsSignal (chỉ ô SRS của I-1)", () => {
+  const notes = () =>
+    makeDocx({
+      body: [
+        styled("u1", "Mẫu báo cáo tuần"),
+        p("Mỗi thành viên ghi lại công việc đã làm trong tuần, khó khăn gặp phải và kế hoạch cho tuần tiếp theo của mình."),
+        styled("u1", "Hướng dẫn nộp"),
+        p("Gửi file trước tối chủ nhật qua nhóm chung, đặt tên theo họ tên và số tuần để tiện tổng hợp cho trưởng nhóm."),
+        styled("u1", "Ghi chú khác"),
+        p("Ai nghỉ phép thì báo trước hai ngày, trưởng nhóm sẽ sắp xếp người làm thay trong thời gian nghỉ nếu cần thiết.")
+      ].join("")
+    })
+
+  it("bật cờ ⇒ NOT_SRS, chưa tới bước đọc file; không bật cờ (upload mẫu tổ chức, upload lại) ⇒ vẫn qua như cũ", async () => {
+    const buf = await notes()
+    const strict = await preflightDocx(buf, { requireSrsSignal: true })
+    expect(strict.status).toBe("rejected")
+    expect(strict.issues[0]).toMatchObject({ code: "NOT_SRS", location: null })
+    const loose = await preflightDocx(buf)
+    expect(loose.status).toBe("accepted")
+  })
+
+  it("bật cờ: SRS thật vẫn qua; file mang dấu version FlintFlow không bị phân loại lại", async () => {
+    expect((await preflightDocx(await makeSrsDocx(), { requireSrsSignal: true })).status).toBe("accepted")
+    const pkg = await DocxPackage.load(await notes())
+    await writeStamp(pkg, { project_id: "p1", version: "1.0", source: "release" })
+    expect((await preflightDocx(await pkg.toBuffer(), { requireSrsSignal: true })).status).toBe("accepted")
+  })
+})

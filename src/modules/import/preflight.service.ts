@@ -77,7 +77,7 @@ const revisionText = (el: Element): string =>
     .map((n) => n.textContent ?? "")
     .join("")
 
-export const preflightDocx = async (data: Buffer, opts: { maxBytes?: number; allowForeignMarkup?: boolean } = {}): Promise<PreflightResult> => {
+export const preflightDocx = async (data: Buffer, opts: { maxBytes?: number; allowForeignMarkup?: boolean; requireSrsSignal?: boolean } = {}): Promise<PreflightResult> => {
   const maxBytes = opts.maxBytes ?? IMPORT_MAX_FILE_BYTES
   if (data.length > maxBytes) return reject("FILE_TOO_LARGE", fileTooLargeMessage(data.length))
   const magic = data.subarray(0, 4).toString("hex")
@@ -114,7 +114,7 @@ export const preflightDocx = async (data: Buffer, opts: { maxBytes?: number; all
   // FLF-331 (I-1): có phải SRS / mẫu SRS không — bằng Code, trước mọi lượt gọi model. File mang dấu version FlintFlow
   // là bản chính hệ thống xuất ra (kể cả bản tải lại) ⇒ không phân loại lại.
   const stamp = await readStamp(pkg)
-  const documentKind = stamp ? null : classifyDocument(blocks)
+  const documentKind = stamp ? null : classifyDocument(blocks, { requireSrsSignal: opts.requireSrsSignal })
   if (documentKind?.kind === "not_srs") {
     return reject("NOT_SRS", documentKind.reasons[0] ?? "Không thấy dấu hiệu đây là tài liệu yêu cầu (SRS) hay mẫu SRS", { stamp, document_kind: documentKind })
   }

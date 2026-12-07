@@ -243,3 +243,35 @@ describe("mục Security của mẫu có dữ liệu khi bảo mật chỉ ở n
     expect(without.sections.find((s) => s.section_id === "slot:security")?.status).toBe("missing")
   })
 })
+
+describe("danh mục hình / bảng Word tự sinh (Table of Figures, Table of Tables…)", () => {
+  const listHeadings = [entry(90, "custom:TOF", "Table of Figures", 1), entry(91, "custom:TOT", "Table of Tables", 1)]
+
+  it("không tick (fixed): file đủ nội dung, danh mục hình / bảng trống ⇒ chế độ 1, danh mục không thành mục cần soạn", () => {
+    const layout = [...listHeadings, ...REQUIRED_FIXED_SECTION_IDS.map((id, i) => entry(i, id, id))]
+    const result = compareTargetStructure(layout, new Set(REQUIRED_FIXED_SECTION_IDS), spineWith(), "fixed")
+    expect(result.resolved_mode).toBe(1)
+    expect(result.sections.map((s) => s.section_id)).not.toContain("custom:TOF")
+    expect(result.sections.map((s) => s.section_id)).not.toContain("custom:TOT")
+  })
+
+  it("tick (free): thiếu 5.2 / 5.4 / 5.5 ⇒ chế độ 4, missing đúng ba mục đó", () => {
+    const gaps = ["fixed:5.2", "fixed:5.4", "fixed:5.5"]
+    const have = REQUIRED_FIXED_SECTION_IDS.filter((id) => !gaps.includes(id))
+    const layout = [...listHeadings, ...have.map((id, i) => entry(i, id, id))]
+    const result = compareTargetStructure(layout, new Set(have), spineWith(), "free")
+    expect(result.resolved_mode).toBe(4)
+    expect([...result.missing].sort()).toEqual(gaps)
+  })
+
+  it("các cách gọi khác (EN / VI) cũng là mục tự sinh; 'Danh mục bảng' có chữ thật vẫn là mục có, và AI rà soát vẫn rà nó", async () => {
+    const { isNonDraftHeading, isDerivedHeading } = await import("./target-structure.js")
+    for (const t of ["List of Figures", "List of Tables", "List of Illustrations", "Danh mục hình", "Danh mục hình ảnh", "Danh mục bảng", "Danh mục bảng biểu", "Danh sách hình", "Danh sách bảng", "Danh mục hình".normalize("NFD")]) {
+      expect(isNonDraftHeading("custom:X", t)).toBe(true)
+    }
+    expect(isDerivedHeading("custom:X", "Danh mục bảng")).toBe(false)
+    const layout = [entry(0, "custom:DMB", "Danh mục bảng", 1), entry(1, "fixed:1", "Introduction", 1)]
+    const result = compareTargetStructure(layout, new Set(["custom:DMB", "fixed:1"]), spineWith(), "fixed")
+    expect(result.sections.find((s) => s.section_id === "custom:DMB")?.status).toBe("present")
+  })
+})
