@@ -213,7 +213,7 @@ exports[`DoD1 - snapshot RenderedDocument từ fixture 19 màn > snapshot ổn �
           "type": "bullet_list",
         },
         {
-          "caption": "Figure - System Context Diagram",
+          "caption": "Context Diagram",
           "png": 96,
           "type": "image",
         },
@@ -1358,7 +1358,7 @@ exports[`DoD1 - snapshot RenderedDocument từ fixture 19 màn > snapshot ổn �
       "awaiting_reaccept": false,
       "blocks": [
         {
-          "caption": "Screens Flow Diagram",
+          "caption": "Screen Flow Diagram",
           "png": 96,
           "type": "image",
         },
@@ -7632,7 +7632,7 @@ exports[`DoD1 - snapshot RenderedDocument từ fixture 19 màn > snapshot ổn �
           "type": "heading",
         },
         {
-          "caption": "Screen Layout - Project Workspace",
+          "caption": "Project Workspace screen layout",
           "png": 96,
           "type": "image",
         },

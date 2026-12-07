@@ -73,7 +73,7 @@ export const writeProjectDocx = async (
     if (!fidelity) return writeDocx(doc, options)
     try {
       const context = await loadFixedTemplateContext(doc.projectId, undefined, { rebind: false })
-      const filled = await writeTemplateDocx(doc, context.template, context.headingMap, context.binding.table_map, sourceWriteOptions(fidelity, context.binding))
+      const filled = await writeTemplateDocx(doc, context.template, context.headingMap, context.binding.table_map, { ...sourceWriteOptions(fidelity, context.binding), language: options.language })
       return await withDraftWatermark(doc, filled)
     } catch (err) {
       if ((err as { code?: string }).code !== "TEMPLATE_LAYOUT_UNAVAILABLE") throw err
@@ -88,6 +88,7 @@ export const writeProjectDocx = async (
   const strip = context.binding.strip_template_text ?? (await stripTemplateTextLegacy(doc.projectId))
   const filled = await writeTemplateDocx(doc, context.template, context.headingMap, context.binding.table_map, {
     ...(fidelity ? sourceWriteOptions(fidelity, context.binding) : {}),
+    language: options.language,
     stripTemplateText: strip
   })
   return withDraftWatermark(doc, filled)

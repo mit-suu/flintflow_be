@@ -167,3 +167,40 @@ describe("classifyDocument (FLF-331, I-1 nhận diện SRS - 0 credit)", () => {
     expect(res.kind).not.toBe("not_srs")
   })
 })
+
+describe("ô SRS của I-1 (requireSrsSignal): file đủ chữ không một tín hiệu SRS nào ⇒ not_srs dù có heading", () => {
+  const notes = () =>
+    makeDocx({
+      body: [
+        h1("Kế hoạch đi dã ngoại"),
+        p("Cả nhóm thống nhất đi bán đảo Sơn Trà vào cuối tuần, xuất phát lúc bảy giờ sáng từ cổng trường."),
+        p("Mỗi người tự chuẩn bị nước uống, mũ và áo mưa vì dự báo chiều có thể có mưa rào."),
+        h1("Chi phí dự kiến"),
+        p("Tiền xe chia đều cho mười hai người, đồ nướng do bạn Lan và bạn Minh đi chợ mua từ tối hôm trước."),
+        p("Nếu còn dư sẽ dùng cho buổi liên hoan cuối kỳ, ai chưa đóng thì gửi trước thứ sáu."),
+        h1("Phân công"),
+        p("Hai bạn phụ trách lều trại, ba bạn lo bếp, số còn lại dọn dẹp và chụp ảnh cho cả nhóm trong suốt chuyến đi.")
+      ].join("")
+    })
+
+  it("ghi chú có 3 heading thường, không từ khoá ⇒ not_srs kèm lý do; không bật cờ ⇒ hành vi cũ (unknown)", async () => {
+    const blocks = await blocksOf(await notes())
+    const res = classifyDocument(blocks, { requireSrsSignal: true })
+    expect(res.kind).toBe("not_srs")
+    expect(res.reasons[0]).toContain("Không thấy dấu hiệu tài liệu yêu cầu")
+    expect(res.reasons[0]).not.toContain("—")
+    expect(classifyDocument(blocks).kind).toBe("unknown")
+  })
+
+  it("có một từ khoá 'use case' ⇒ unknown (không chặn); mẫu FPT trống ⇒ srs_template; SRS thật ⇒ srs", async () => {
+    const one = await blocksOf(await makeDocx({ body: [h1("Ghi chú"), p("Cần bổ sung một use case cho kế toán xem báo cáo cuối tháng, hỏi lại khách về quy trình duyệt."), p("Cả nhóm hẹn họp thứ năm để chốt danh sách việc, mỗi người chuẩn bị phần mình phụ trách trước buổi họp."), p("Ghi chú thêm: chuẩn bị máy chiếu và in tài liệu cho khách xem trong buổi gặp tới vào sáng thứ sáu.")].join("") }))
+    expect(classifyDocument(one, { requireSrsSignal: true }).kind).toBe("unknown")
+    expect(classifyDocument(await blocksOf(await emptyFptTemplate()), { requireSrsSignal: true }).kind).toBe("srs_template")
+    expect(classifyDocument(await blocksOf(await makeSrsDocx()), { requireSrsSignal: true }).kind).toBe("srs")
+  })
+
+  it("file gần như không có chữ (SRS toàn ảnh / scan) ⇒ unknown, không chặn", async () => {
+    const res = classifyDocument(await blocksOf(await makeDocx({ body: [h1("Tài liệu"), p("Xem ảnh đính kèm.")].join("") })), { requireSrsSignal: true })
+    expect(res.kind).toBe("unknown")
+  })
+})

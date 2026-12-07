@@ -366,10 +366,10 @@ describe("assemble()", () => {
       const pending = imagesOf(await getDocument(PROJECT, "Demo", { source: "draft" }, { loadDiagramPng: async () => null }))
       expect(pending).toHaveLength(1)
       expect(pending[0].png).toBe(DIAGRAM_PLACEHOLDER_PNG)
-      expect(pending[0].caption).toBe("Figure - System Context Diagram - image pending: diagram D01 has not been rendered yet")
+      expect(pending[0].caption).toBe("Context Diagram - image pending: diagram D01 has not been rendered yet")
 
       const rendered = imagesOf(await getDocument(PROJECT, "Demo", { source: "draft" }, { loadDiagramPng: async () => "BASE64PNG" }))
-      expect(rendered).toEqual([{ type: "image", png: "BASE64PNG", caption: "Figure - System Context Diagram" }])
+      expect(rendered).toEqual([{ type: "image", png: "BASE64PNG", caption: "Context Diagram" }])
       expect(cacheDb.docs).toHaveLength(1)
     })
 
@@ -739,13 +739,13 @@ describe("getDocument() - source=baseline", () => {
     const images = (doc: { sections: { blocks: { type: string; png?: unknown; caption?: string }[] }[] }) => doc.sections.flatMap((s) => s.blocks.filter((b) => b.type === "image"))
 
     const first = images(await getDocument(PROJECT, "Demo", { source: "baseline", baseline_id: BASELINE_ID }, { loadDiagramPng: async () => null }))
-    expect(first).toEqual([{ type: "image", png: DIAGRAM_PLACEHOLDER_PNG, caption: "Figure - System Context Diagram - image pending: diagram D01 has not been rendered yet" }])
+    expect(first).toEqual([{ type: "image", png: DIAGRAM_PLACEHOLDER_PNG, caption: "Context Diagram - image pending: diagram D01 has not been rendered yet" }])
     const cached = cacheDb.docs.filter((d) => d.baseline_id === BASELINE_ID)
     expect(cached).toHaveLength(1)
     expect(cached[0].missing_diagram_ids).toEqual(["D01"])
 
     const second = images(await getDocument(PROJECT, "Demo", { source: "baseline", baseline_id: BASELINE_ID }, { loadDiagramPng: async () => "BASE64PNG" }))
-    expect(second).toEqual([{ type: "image", png: "BASE64PNG", caption: "Figure - System Context Diagram" }])
+    expect(second).toEqual([{ type: "image", png: "BASE64PNG", caption: "Context Diagram" }])
     // Lần hai trúng cache theo `_id` đã biết ⇒ không tải snapshot Baseline (FLF-381), không dựng lại (cache 1 bản)
     expect(baselineDb.findOne).toHaveBeenCalledTimes(1)
     expect(cacheDb.docs.filter((d) => d.baseline_id === BASELINE_ID)).toHaveLength(1)
@@ -1181,7 +1181,7 @@ describe("FLF-265 - tài liệu theo ngôn ngữ dự án (bản xem đã dịch
 
   it("ảnh chưa có PNG ⇒ placeholder, chú thích tiếng Việt (draft + baseline)", async () => {
     const resolveTranslations = overlay()
-    const pending = "Hình - Sơ đồ ngữ cảnh hệ thống - ảnh đang chờ: sơ đồ D01 chưa được render"
+    const pending = "Sơ đồ ngữ cảnh - ảnh đang chờ: sơ đồ D01 chưa được render"
     vi.mocked(spineRepository.get).mockResolvedValue(spineRecord({ spine_version: 81, diagrams: [contextDiagram] }))
     const draft = await getDocument(PROJECT, "Demo", { source: "draft", languages: LANG_VI }, { resolveTranslations, loadDiagramPng: async () => null })
     expect(imagesOf(draft)).toEqual([{ type: "image", png: DIAGRAM_PLACEHOLDER_PNG, caption: pending }])
