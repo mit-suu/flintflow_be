@@ -11,6 +11,7 @@ import app from "../../src/app.js"
 import { seedFixture, type SeededFixture } from "../setup.js"
 import { acquireRun, finishRun, LOCK_TTL_MS, touchRun } from "../../src/modules/pipeline/run-state.service.js"
 import { StepRun } from "../../src/modules/pipeline/run-state.model.js"
+import { CreditWallet } from "../../src/modules/credits/credit-wallet.model.js"
 
 const api = (seeded: SeededFixture) => {
   const auth = { Authorization: `Bearer ${seeded.token}` }
@@ -111,6 +112,34 @@ describe("run-state qua HTTP (BUG-05, BUG-07)", () => {
     await finishRun(seeded.projectId, "S-3.1", other.run_id, "interrupted", { error: { code: "SPINE_VERSION_CONFLICT", message: "Tài liệu vừa đổi." } })
     expect((await client.get("/steps/S-3.1/run-state")).body.data.paused_reason).toBeNull()
     expect((await client.get("/run-state/active")).body.data).toBeNull()
+  })
+
+  it("FLF-537: lượt gãy vì hết credit ⇒ paused_reason credits, vẫn là lượt active; mở lại trang (POST /resume) không đưa bước về pending", async () => {
+    const inProgress = (spine: Record<string, unknown>) => {
+      spine.steps = [{ id: "S-3.1", status: "in_progress", first_seq: null, last_seq: null, accepted_at: null }]
+      ;(spine.progress as Record<string, unknown>).current_step = "S-3.1"
+    }
+    const seeded = await seedFixture("minimal", { mutate: inProgress })
+    const client = api(seeded)
+    await CreditWallet.updateOne({ organizationId: seeded.orgId }, { $set: { balance: 3, reserved: 0 } })
+    const run = await acquireRun(seeded.projectId, "S-3.1", { sessionId: seeded.sessionId, by: seeded.userId })
+    await finishRun(seeded.projectId, "S-3.1", run.run_id, "interrupted", { error: { code: "INSUFFICIENT_CREDIT", message: "Không đủ credit.", meta: { cost: 10, available: 3 } } })
+
+    expect((await client.get("/steps/S-3.1/run-state")).body.data).toMatchObject({ status: "interrupted", paused_reason: "credits" })
+    expect((await client.get("/run-state/active")).body.data).toMatchObject({ step_id: "S-3.1", paused_reason: "credits", error: { meta: { cost: 10 } } })
+    // Bước đang dừng không phải "đang chạy" trong danh sách bước
+    expect((await client.get("/steps")).body.data.steps.find((s: { id: string }) => s.id === "S-3.1").running).toBe(false)
+    // Nạp đủ credit ⇒ thôi coi là lượt dừng (mở lại trang không bật lại hộp hết credit), resume vẫn không revert
+    await CreditWallet.updateOne({ organizationId: seeded.orgId }, { $set: { balance: 50 } })
+    expect((await client.get("/run-state/active")).body.data).toBeNull()
+    const resumed = await client.post("/resume")
+    expect(resumed.status).toBe(200)
+    expect(resumed.body.data.reverted_step).toBeNull()
+
+    // Gãy vì lý do khác ⇒ mở lại vẫn đưa bước bỏ dở về pending như cũ
+    const other = await acquireRun(seeded.projectId, "S-3.1", { sessionId: seeded.sessionId, by: seeded.userId })
+    await finishRun(seeded.projectId, "S-3.1", other.run_id, "interrupted", { error: { code: "SPINE_VERSION_CONFLICT", message: "Tài liệu vừa đổi." } })
+    expect((await client.post("/resume")).body.data.reverted_step).toBe("S-3.1")
   })
 
   it("FLF-332: GET /run-estimate ước tính credit lượt chạy liền kèm credit khả dụng; `from` lạ ⇒ 404", async () => {
