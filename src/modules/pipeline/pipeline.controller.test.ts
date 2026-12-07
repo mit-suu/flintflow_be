@@ -529,3 +529,15 @@ describe("POST /projects/:projectId/resume (contract endpoint 24)", () => {
     expect(resumeProject).not.toHaveBeenCalled()
   })
 })
+
+describe("creditMetaOf (FLF-537)", () => {
+  it("hết credit ⇒ { cost, available } từ chi tiết lỗi; lỗi khác hoặc thiếu số ⇒ không có meta", async () => {
+    const { creditMetaOf } = await import("./pipeline.controller.js")
+    const { AiActionError } = await import("../../shared/ai/ai-action.types.js")
+    expect(creditMetaOf(new AiActionError(402, "Không đủ credit", "INSUFFICIENT_CREDIT", { cost: 12, available: 3, balance: 5, reserved: 2 }))).toEqual({
+      meta: { cost: 12, available: 3 }
+    })
+    expect(creditMetaOf(new AiActionError(402, "Không đủ credit", "INSUFFICIENT_CREDIT"))).toEqual({})
+    expect(creditMetaOf(new AiActionError(503, "AI lỗi", "AI_PROVIDER_ERROR", { cost: 1, available: 1 }))).toEqual({})
+  })
+})

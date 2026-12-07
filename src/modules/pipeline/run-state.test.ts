@@ -119,14 +119,14 @@ describe("FLF-332: lượt gãy vì AI lỗi = bước tạm dừng (Thử lại
     expect(again.paused_reason).toBeNull()
   })
 
-  it("interrupted vì lý do khác (mất kết nối, lệch version, hết credit) ⇒ không tạm dừng, active bỏ qua như cũ", async () => {
+  it("interrupted vì lý do khác (mất kết nối, lệch version) ⇒ không tạm dừng; hết credit ⇒ tạm dừng credits (FLF-537)", async () => {
     const run = await acquireRun(PROJECT, "S-3.1")
     await finishRun(PROJECT, "S-3.1", run.run_id, "interrupted", { error: { code: "SPINE_VERSION_CONFLICT", message: "Tài liệu vừa đổi." } })
     expect((await getRunState(PROJECT, "S-3.1"))?.paused_reason).toBeNull()
     expect(await getActiveRun(PROJECT)).toBeNull()
     const credit = await acquireRun(PROJECT, "S-3.2")
     await finishRun(PROJECT, "S-3.2", credit.run_id, "interrupted", { error: { code: "INSUFFICIENT_CREDIT", message: "Hết credit." } })
-    expect(await getActiveRun(PROJECT)).toBeNull()
+    expect(await getActiveRun(PROJECT)).toMatchObject({ step_id: "S-3.2", paused_reason: "credits" })
   })
 
   it("lượt đang chạy thật được ưu tiên hơn lượt tạm dừng cũ", async () => {

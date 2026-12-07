@@ -21,6 +21,9 @@ import { StepRun } from "../pipeline/run-state.model.js"
 import { Spine } from "../spine/spine.model.js"
 import { getStep, isPhaseUnit, isRegisteredStep, NONSCREEN_LOOP, orderedSteps, parseStepId } from "../pipeline/step-registry.js"
 import { CreditTopupRequest, type ICreditTopupRequest } from "./credit-topup-request.model.js"
+import * as spineRepository from "../spine/spine.repository.js"
+import { buildChangeTurns } from "../spine/change-turns.js"
+import { billingLinkFor } from "../import/credit-flow.service.js"
 
 export interface TopupRequestInput {
   projectId?: string | null
@@ -62,8 +65,27 @@ const availableOf = async (orgId: string): Promise<number> => {
   return wallet ? wallet.balance - wallet.reserved : 0
 }
 
+/**
+ * Tóm tắt cho Lead (FLF-537): trước baseline đầu là số lượt thay đổi + số mục đã đổi, sau đó là số change request đã ghi từ
+ * baseline gần nhất. Lỗi ⇒ không có tóm tắt (thông báo vẫn đi).
+ */
+const progressSummaryOf = async (projectId: string): Promise<Record<string, number> | null> => {
+  try {
+    const record = await spineRepository.get(projectId)
+    if (!record) return null
+    const { projectId: _projectId, ...spine } = record
+    if (spine.baselines.length > 0) return { written_crs: await ChangeRequest.countDocuments({ projectId, status: "written" }) }
+    const turns = buildChangeTurns(await spineRepository.listChanges(projectId), spine).turns.filter((t) => !t.undone && t.kind !== "undo")
+    return { turns: turns.length, sections: new Set(turns.flatMap((t) => t.sections)).size }
+  } catch {
+    return null
+  }
+}
+
 export const requestTopup = async (orgId: string, userId: string, input: TopupRequestInput = {}): Promise<TopupRequestDto> => {
-  const projectId = input.projectId && mongoose.isValidObjectId(input.projectId) ? input.projectId : null
+  // Dự án phải thuộc org đang mở: id của org khác bị bỏ (không lộ tên, không gắn link tới nó)
+  const candidate = input.projectId && mongoose.isValidObjectId(input.projectId) ? input.projectId : null
+  const projectId = candidate && (await Project.exists({ _id: candidate, organizationId: orgId })) ? candidate : null
   // Một yêu cầu mở mỗi người mỗi org: bấm lại chỉ cập nhật step / số cần, Lead không bị dội thông báo trùng
   const existing = await CreditTopupRequest.findOne({ organizationId: orgId, userId, status: "open" })
   const doc =
@@ -79,7 +101,7 @@ export const requestTopup = async (orgId: string, userId: string, input: TopupRe
   const [requester, org, project, leads, available] = await Promise.all([
     User.findById(userId).select("name email").lean(),
     Organization.findById(orgId).select("name").lean(),
-    projectId ? Project.findById(projectId).select("name").lean() : null,
+    projectId ? Project.findOne({ _id: projectId, organizationId: orgId }).select("name").lean() : null,
     Membership.find({ organizationId: orgId, role: "lead", userId: { $ne: userId } }).select("userId").lean(),
     availableOf(orgId)
   ])
@@ -89,15 +111,25 @@ export const requestTopup = async (orgId: string, userId: string, input: TopupRe
   const needed = input.needed ? `, cần thêm khoảng ${input.needed} credit` : ""
 
   if (!existing) {
+    const summary = projectId ? await progressSummaryOf(projectId) : null
     await Promise.all(
       leads.map((m) =>
         notify(String(m.userId), {
           type: "credit_topup_requested",
           title: `${who} cần nạp credit cho ${org?.name ?? "tổ chức"}`,
           body: `Ví tổ chức còn ${available} credit khả dụng${where}${step}${needed}. Nạp thêm để bước AI chạy tiếp.`,
-          link: "/home/billing",
+          link: billingLinkFor(projectId, input.needed),
           organizationId: orgId,
-          meta: { organizationId: orgId, requestedBy: userId, projectId, step: input.step ?? null, needed: input.needed ?? null, available }
+          meta: {
+            organizationId: orgId,
+            requestedBy: userId,
+            projectId,
+            ...(project ? { project_name: project.name } : {}),
+            step: input.step ?? null,
+            needed: input.needed ?? null,
+            available,
+            ...(summary ? { summary } : {})
+          }
         })
       )
     )

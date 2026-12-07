@@ -18,7 +18,7 @@ import mongoose, { Schema } from "mongoose"
 export const RUN_STATUSES = ["running", "waiting_answer", "gate", "done", "interrupted", "cancelled"] as const
 export type RunStatus = (typeof RUN_STATUSES)[number]
 
-export const RUN_PAUSE_REASONS = ["ai_error"] as const
+export const RUN_PAUSE_REASONS = ["ai_error", "credits"] as const
 export type RunPauseReason = (typeof RUN_PAUSE_REASONS)[number]
 
 export const RUN_STAGES = ["intake", "ask", "draft", "check", "render", "gate"] as const

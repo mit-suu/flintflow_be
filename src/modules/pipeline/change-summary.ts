@@ -21,7 +21,7 @@ import type { ChangeSummary } from "./pipeline.dto.js"
 type ChangeLike = Pick<Change, "op" | "path" | "before" | "value"> & { reason?: string | null }
 
 /** Gốc do runner/hệ thống quản lý — không phải nội dung user cần duyệt. */
-const BOOKKEEPING_ROOTS: ReadonlySet<string> = new Set(["steps", "progress", "flags", "sections", "baselines", "usage"])
+export const BOOKKEEPING_ROOTS: ReadonlySet<string> = new Set(["steps", "progress", "flags", "sections", "baselines", "usage"])
 
 /** Nhãn tiếng Việt của collection, dùng ở dòng tóm tắt và ở tiêu đề nhóm. */
 export const COLLECTION_LABELS: Readonly<Record<string, string>> = Object.freeze({

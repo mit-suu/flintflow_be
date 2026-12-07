@@ -44,7 +44,9 @@ describe("POST /billing/topup-request", () => {
     const [n] = await notificationsOf(seeded.userId, "credit_topup_requested", 1)
     expect(n.title).toContain("BA Linh cần nạp credit")
     expect(n.body).toContain("S-5.4@S03")
-    expect(n.meta).toMatchObject({ requestedBy: analyst.id, needed: 40 })
+    expect(n.meta).toMatchObject({ requestedBy: analyst.id, needed: 40, summary: { turns: 0, sections: 0 } })
+    // FLF-537: link do server dựng ⇒ trang nạp có số cần + đường quay lại dự án
+    expect(n.link).toBe(`/home/billing?need=40&returnTo=${encodeURIComponent(`/projects/${seeded.projectId}`)}`)
     await notificationsOf(lead2.id, "credit_topup_requested", 1)
     expect(await Notification.countDocuments({ userId: analyst.id, type: "credit_topup_requested" })).toBe(0)
 
@@ -179,6 +181,30 @@ describe("POST /billing/topup-request", () => {
     expect(await fulfillTopupRequests(seeded.orgId, 80, { kind: "payment", userId: seeded.userId })).toBe(1)
     await notificationsOf(activeAnalyst.id, "credit_topped_up", 1)
     expect(await Notification.countDocuments({ userId: deletedAnalyst.id, type: "credit_topped_up" })).toBe(0)
+  })
+
+  it("FLF-537: projectId của org khác ⇒ bị bỏ (không gắn dự án, không lộ tên, link không trỏ tới nó)", async () => {
+    const seeded = await seedFixture("minimal")
+    const stranger = await seedFixture("minimal")
+    const analyst = await joinOrg(seeded.orgId, "analyst")
+    const res = await request(app).post("/api/v1/billing/topup-request").set(bearer(analyst.token)).send({ projectId: stranger.projectId, needed: 10 })
+    expect(res.status).toBe(201)
+    expect(res.body.data.project_id).toBeNull()
+    const [n] = await notificationsOf(seeded.userId, "credit_topup_requested", 1)
+    expect(n.link).toBe("/home/billing?need=10")
+    expect(n.meta).not.toHaveProperty("project_name")
+    expect(n.meta).not.toHaveProperty("summary")
+  })
+
+  it("FLF-537: thông báo hết credit tự động không lặp cho cùng dự án + bước trong 30 phút; bước khác vẫn báo", async () => {
+    const seeded = await seedFixture("minimal")
+    const { notifyTopUpNeeded } = await import("../../src/modules/import/credit-flow.service.js")
+    await notifyTopUpNeeded(seeded.projectId, "S-3.1")
+    await notifyTopUpNeeded(seeded.projectId, "S-3.1")
+    await notifyTopUpNeeded(seeded.projectId, "S-3.2")
+    const notes = await Notification.find({ userId: seeded.userId, type: "credit_topup_needed" }).lean()
+    expect(notes.map((x) => (x.meta as { step_id: string }).step_id).sort()).toEqual(["S-3.1", "S-3.2"])
+    expect(notes[0].link).toBe(`/home/billing?returnTo=${encodeURIComponent(`/projects/${seeded.projectId}`)}`)
   })
 
   it("Viewer không báo được (403); không có org ⇒ 400/403", async () => {
