@@ -18,7 +18,11 @@ vi.mock("./reconcile.service.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./reconcile.service.js")>()
   return { ...actual, reconcile: vi.fn() }
 })
-vi.mock("./undo.service.js", () => ({ undoLast: vi.fn(), NOTHING_TO_UNDO: "NOTHING_TO_UNDO" }))
+vi.mock("./undo.service.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./undo.service.js")>()),
+  undoLast: vi.fn(),
+  NOTHING_TO_UNDO: "NOTHING_TO_UNDO"
+}))
 // Nguồn comment của từng op: unit test không có DB ⇒ không comment nào là nguồn
 vi.mock("../comment/comment.service.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../comment/comment.service.js")>()),

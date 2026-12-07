@@ -31,7 +31,7 @@ export const NOTHING_TO_UNDO = "NOTHING_TO_UNDO"
  * Gốc path do hệ thống ghi. Lô chỉ chạm các gốc này là việc của máy (render, recompute cờ, chốt
  * baseline, đánh dấu step), không phải "thao tác của người dùng" để undo.
  */
-const SYSTEM_ONLY_ROOTS: ReadonlySet<string> = new Set(["diagrams", "baselines", "flags", "sections", "steps", "progress"])
+export const SYSTEM_ONLY_ROOTS: ReadonlySet<string> = new Set(["diagrams", "baselines", "flags", "sections", "steps", "progress"])
 
 /** `Revert seq 42` — reason mà `op-engine.invertChange` ghi cho mỗi change nghịch đảo. */
 const REVERT_REASON_RE = /^Revert seq (\d+)$/

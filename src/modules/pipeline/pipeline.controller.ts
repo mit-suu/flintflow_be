@@ -47,7 +47,7 @@ import { requireOrgId } from "../../shared/auth/org-request.js"
 import { runStepRequestSchema, runPhaseRequestSchema, stepAnswerRequestSchema, gateRequestSchema, cancelRunRequestSchema, runEstimateQuerySchema, reviewModeRequestSchema, skipConfirmSectionsRequestSchema, autoPassedSeenRequestSchema } from "./pipeline.dto.js"
 import { runPhase, resumePhaseInterview, standaloneGate } from "./phase-runner.service.js"
 import { cancelRun, getActiveRun, getRunState, type RunStateDoc } from "./run-state.service.js"
-import { toPipelineErrorCode } from "./pipeline-error-code.js"
+import { creditMetaOf, toPipelineErrorCode } from "./pipeline-error-code.js"
 import { runEstimate } from "./run-estimate.js"
 import { acknowledgeCredit } from "./credit-ack.service.js"
 import { listAutoPassed, markAutoPassedSeen } from "./auto-pass.service.js"
@@ -132,7 +132,8 @@ export const getSteps = catchAsync(async (req: Request, res: Response) => {
       regenerate_used: stepCounts.regenerate_used,
       regenerate_limit: REGENERATE_LIMIT_COUNT,
       accepted_at: state?.accepted_at ?? null,
-      running: activeRun?.step_id === def.id,
+      // Lượt tạm dừng (AI lỗi / hết credit) không phải đang chạy: bước đó không được hiện "AI đang làm"
+      running: activeRun?.step_id === def.id && activeRun.status !== "interrupted",
       ...(headingsByStep ? { template_sections: headingsOfStep(headingsByStep, def.id) } : {})
     }
   })
@@ -259,12 +260,14 @@ export const runStepController = catchAsync(async (req: Request, res: Response) 
     if (!stream.headersSent()) throw err
     if (!stream.closed()) {
       const code = toPipelineErrorCode(err)
-      emit({ type: "error", step_id: stepId, code, message: errorMessageOf(err), retryable: code === "SPINE_VERSION_CONFLICT" || code === "INSUFFICIENT_CREDIT" })
+      emit({ type: "error", step_id: stepId, code, message: errorMessageOf(err), retryable: code === "SPINE_VERSION_CONFLICT" || code === "INSUFFICIENT_CREDIT", ...creditMetaOf(err) })
     }
     console.error(`[pipeline] /run lỗi giữa chừng cho step ${stepId}:`, err)
     stream.end()
   }
 })
+
+export { creditMetaOf }
 
 // ─── POST /phases/:phase/run (SSE) ─────────────────────────────────
 
@@ -300,7 +303,7 @@ export const runPhaseController = catchAsync(async (req: Request, res: Response)
     if (!stream.headersSent()) throw err
     if (!stream.closed()) {
       const code = toPipelineErrorCode(err)
-      stream.emit({ type: "error", step_id: phase, code, message: errorMessageOf(err), retryable: code === "SPINE_VERSION_CONFLICT" || code === "INSUFFICIENT_CREDIT" })
+      stream.emit({ type: "error", step_id: phase, code, message: errorMessageOf(err), retryable: code === "SPINE_VERSION_CONFLICT" || code === "INSUFFICIENT_CREDIT", ...creditMetaOf(err) })
     }
     console.error(`[pipeline] /phases/${phase}/run lỗi giữa chừng:`, err)
     stream.end()
