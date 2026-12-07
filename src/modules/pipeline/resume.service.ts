@@ -13,7 +13,7 @@ import type { Change, Spine, SpineRecord } from "../spine/spine.types.js"
 import { ApiError } from "../../shared/utils/api-error.js"
 import { buildPipelineProgressReport, type PipelineProgressReport } from "./pipeline-progress.js"
 import { STEP_NOT_RUNNABLE } from "./step-runner.errors.js"
-import { isStepRunning, isAwaitingUser } from "./run-state.service.js"
+import { isStepRunning, isAwaitingUser, isCreditPaused } from "./run-state.service.js"
 import { isRegisteredStep } from "./step-registry.js"
 
 const stripRecord = ({ projectId: _projectId, ...spine }: SpineRecord): Spine => spine
@@ -74,7 +74,8 @@ export const resumeProject = async (projectId: string, userId: string): Promise<
 
   // Step đang chờ user (chờ trả lời — FLF-222, hoặc chờ duyệt ở cổng chốt) không phải "bỏ dở": mở workspace (reload)
   // mà revert nó thì chính reload xoá mất câu hỏi / nội dung user sắp duyệt.
-  if (inProgress && !(await isAwaitingUser(projectId, inProgress.id))) {
+  // FLF-537: dừng vì hết credit cũng không phải "bỏ dở" — phần đã viết giữ lại, nạp xong bấm Chạy tiếp
+  if (inProgress && !(await isAwaitingUser(projectId, inProgress.id)) && !(await isCreditPaused(projectId, inProgress.id))) {
     // F2/F4: step đang thật sự chạy dở ở một request khác (khoá `step_runs` còn hiệu lực) — không phải
     // "đóng tab bỏ dở", KHÔNG được revert nội dung đang được ghi.
     if (await isStepRunning(projectId, inProgress.id)) {

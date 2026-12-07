@@ -36,7 +36,7 @@ describe("Flow 4 - mode 1", () => {
     const d = detail(await c.post(`${cr}/propose`))
     expect(d.change_request.paused?.reason).toBe("credits")
     const [notice] = await topUpNotices(seeded.userId)
-    expect(notice).toMatchObject({ title: "Hết credit - bước AI đang dừng", link: "/home/billing", meta: { project_id: projectId } })
+    expect(notice).toMatchObject({ title: "Hết credit - bước AI đang dừng", link: `/home/billing?returnTo=${encodeURIComponent(`/projects/${projectId}`)}`, meta: { project_id: projectId } })
     expect(notice.body).not.toContain("tự chạy lại")
     expect(notice.body).toContain("mở lại dự án và bấm tiếp tục")
     expect(String((notice.meta as { step_id: string }).step_id)).toMatch(/^C-4:CR-/)

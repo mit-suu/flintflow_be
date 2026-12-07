@@ -28,6 +28,7 @@ import { isViewer } from "../../shared/auth/viewer-read-scope.middleware.js"
 import { viewerSpine } from "../../shared/auth/viewer-spine.js"
 import * as spineRepository from "./spine.repository.js"
 import { trace, type TraceEntity } from "./traceability.service.js"
+import { buildChangeTurns, changesOfTurn } from "./change-turns.js"
 import { TransactionRejectedError } from "./op-engine.js"
 import {
   assumptionEditRequestSchema,
@@ -343,6 +344,36 @@ export const listChanges = catchAsync(async (req: Request, res: Response) => {
   // Truy nguồn: op thuộc lượt đã sửa một comment ⇒ kèm comment đó (Lead đọc lịch sử thấy "Nguồn: CM-xxx")
   const sources = await commentService.sourceCommentsByTxn(auth.projectId, changes.map((c) => c.txn))
   return sendSuccess(res, 200, changes.map((c) => ({ ...c, source_comment: sources.get(c.txn) ?? null })))
+})
+
+const spineOf = async (projectId: string) => {
+  const record = await spineRepository.get(projectId)
+  if (!record) throw new ApiError(404, "Không tìm thấy dữ liệu tài liệu của dự án.", spineRepository.SPINE_NOT_FOUND)
+  const { projectId: _projectId, ...spine } = record
+  return spine
+}
+
+/**
+ * UC-93: lượt thay đổi trước baseline đầu tiên (gom theo step / sửa trực tiếp / hoàn tác, hiệu lực ròng), kèm tên người
+ * và các mục đã đổi so với file tải lên (chế độ 3, 4). Tính lúc đọc từ log `changes` (cache tăng dần).
+ */
+export const listChangeTurns = catchAsync(async (req: Request, res: Response) => {
+  const auth = await authorize(req)
+  const [spine, changes] = await Promise.all([spineOf(auth.projectId), spineRepository.listChanges(auth.projectId)])
+  const result = buildChangeTurns(changes, spine)
+  const ids = [...new Set(result.turns.map((t) => t.by).filter((id): id is string => !!id && mongoose.isValidObjectId(id)))]
+  const users = ids.length ? await User.find({ _id: { $in: ids } }).select("name email").lean() : []
+  const nameOf = new Map(users.map((u) => [String(u._id), u.name || u.email || null]))
+  return sendSuccess(res, 200, { ...result, turns: result.turns.map((t) => ({ ...t, by_name: t.by ? (nameOf.get(t.by) ?? null) : null })) })
+})
+
+/** Change ròng (before → value) của một lượt — một request thay cho N lần `GET /changes?txn=`. */
+export const listChangeTurnChanges = catchAsync(async (req: Request, res: Response) => {
+  const auth = await authorize(req)
+  const [spine, changes] = await Promise.all([spineOf(auth.projectId), spineRepository.listChanges(auth.projectId)])
+  const rows = changesOfTurn(changes, spine, String(req.params.turnId))
+  if (!rows) throw new ApiError(404, "Không tìm thấy lượt thay đổi này.", "CHANGE_TURN_NOT_FOUND")
+  return sendSuccess(res, 200, rows)
 })
 
 /**
