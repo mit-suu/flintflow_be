@@ -64,6 +64,18 @@ describe("previewStructure - màn đọc khung lúc upload", () => {
     ])
   })
 
+  it("danh mục hình / bảng Word tự sinh còn trống không phải mục cần soạn ⇒ file đủ nội dung là chế độ 1", () => {
+    const blocks = [
+      heading("h0", "Table of Figures", "custom:CS90"),
+      heading("h9", "Table of Tables", "custom:CS91"),
+      heading("h1", "1 Overview", "fixed:1"),
+      para("p1", "Lumen is a course management SaaS for small training centres.", "fixed:1")
+    ]
+    const preview = previewStructure(blocks, new Map([["h0", "custom:CS90"], ["h9", "custom:CS91"], ["h1", "fixed:1"]]), spine, "fixed", AT)
+    expect(preview.resolved_mode).toBe(1)
+    expect(preview.sections.map((s) => [s.section_id, s.status])).toEqual([["fixed:1", "present"]])
+  })
+
   it("P09 (#15): mỗi mục có chữ khách viết mang trích đoạn; mục chỉ có heading / hướng dẫn không có", () => {
     const blocks = [
       heading("h1", "1 Overview", "fixed:1"),
