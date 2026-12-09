@@ -5,7 +5,8 @@
  * Mỗi lượt dựng lại từ trạng thái sạch (dự án mới, fixture 19 màn + lỗi cài sẵn + câu đối chứng ở
  * `fixtures/ai-review-bench/fixture-19-seeded.json`), chạy một lượt S-9.2 thật, chấm bằng `scoreBenchRun`.
  * Ghi `test/e2e-ai/results/ai-review-bench-<ISO>.{md,json}`: recall đỏ, recall khác lô, precision, đối chứng, số cờ nghi sai,
- * thời gian, credit. Ngưỡng T1-T3, T6 của plan chỉ ghi lại (không làm đỏ test) để người đọc quyết.
+ * thời gian, credit. Cuối cùng so với `DEFAULT_BENCH_THRESHOLDS` (recall, precision, câu đối chứng, thời gian): vượt ngưỡng thì test đỏ.
+ * Đổi ngưỡng tạm bằng env `BENCH_MIN_RECALL`, `BENCH_MIN_RECALL_CROSS`, `BENCH_MIN_PRECISION`, `BENCH_MAX_DECOY`, `BENCH_MAX_MS`.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -21,7 +22,7 @@ const OUT_DIR = path.resolve(__dirname, "results")
 describe.skipIf(!enabled)("bộ đo cài lỗi S-9.2 - provider thật (E2E_AI=1)", () => {
   it(`${RUNS} lượt từ trạng thái sạch`, { timeout: RUNS * 20 * 60_000 }, async () => {
     const { runAiReview } = await import("../../src/modules/pipeline/s9/ai-review.js")
-    const { buildBenchSpine, scoreBenchRun } = await import("../../src/modules/pipeline/s9/ai-review-bench.js")
+    const { buildBenchSpine, scoreBenchRun, checkBenchThresholds, DEFAULT_BENCH_THRESHOLDS } = await import("../../src/modules/pipeline/s9/ai-review-bench.js")
     const repo = await import("../../src/modules/spine/spine.repository.js")
     const { CreditWallet } = await import("../../src/modules/credits/credit-wallet.model.js")
     type BenchFile = import("../../src/modules/pipeline/s9/ai-review-bench.js").BenchFile
@@ -72,5 +73,15 @@ describe.skipIf(!enabled)("bộ đo cài lỗi S-9.2 - provider thật (E2E_AI=1
     ]
     fs.writeFileSync(path.join(OUT_DIR, `ai-review-bench-${stamp}.md`), lines.join("\n"))
     expect(runs).toHaveLength(RUNS)
+    const num = (name: string, fallback: number): number => (process.env[name] === undefined ? fallback : Number(process.env[name]))
+    const t = DEFAULT_BENCH_THRESHOLDS
+    const failed = checkBenchThresholds(summary, {
+      recall_red_min_avg: num("BENCH_MIN_RECALL", t.recall_red_min_avg),
+      recall_red_cross_batch_min_avg: num("BENCH_MIN_RECALL_CROSS", t.recall_red_cross_batch_min_avg),
+      precision_red_min_avg: num("BENCH_MIN_PRECISION", t.precision_red_min_avg),
+      decoy_red_max: num("BENCH_MAX_DECOY", t.decoy_red_max),
+      ms_max_avg: num("BENCH_MAX_MS", t.ms_max_avg)
+    })
+    expect(failed, `vượt ngưỡng: ${failed.join("; ")}`).toEqual([])
   })
 })

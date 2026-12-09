@@ -2,8 +2,10 @@
  * Bộ đo cài lỗi cho S-9.2 (FLF-528, plan phase 9): áp lỗi mâu thuẫn cài sẵn và câu đối chứng vào một Spine mẫu, rồi chấm cờ
  * mà lượt kiểm AI trả về. Hàm thuần (không DB, không model): harness `test/e2e-ai/ai-review-bench.e2e.test.ts` gọi provider thật.
  *
- * Bắt được = có cờ `ai_review` mở, `target_id` thuộc `expect_ids` (hoặc `section_id` kết thúc bằng `:<id>`). Cờ đỏ đúng
- * (precision) = cờ đỏ trúng một lỗi cài sẵn / mọi cờ đỏ lượt đó. Cờ đỏ trúng câu đối chứng = báo nhầm.
+ * Bắt được = có cờ `ai_review` mở, `target_id` thuộc `expect_ids` (hoặc `section_id` kết thúc bằng `:<id>`), hoặc một câu trích
+ * của cờ chứa `expect_quotes` của lỗi: mâu thuẫn với quyết định / giả định / câu hỏi mở không có `target_id` ổn định (model đặt cờ
+ * ở phía nào cũng đúng), nên chấm theo câu chữ cài sẵn. Cờ đỏ đúng (precision) = cờ đỏ trúng một lỗi cài sẵn / mọi cờ đỏ lượt đó.
+ * Cờ đỏ trúng câu đối chứng mà không trúng lỗi cài sẵn nào = báo nhầm (một phần tử có thể vừa là đích của lỗi vừa nằm trong câu đối chứng).
  */
 
 import type { Flag } from "../../spine/spine.types.js"
@@ -20,6 +22,8 @@ export interface BenchSeed {
   cross_batch: boolean
   edits: BenchEdit[]
   expect_ids: string[]
+  /** Đoạn chữ cài sẵn: một câu trích của cờ chứa đoạn này (không phân biệt hoa thường) cũng tính là bắt được. */
+  expect_quotes?: string[]
 }
 
 export interface BenchCodeSeed {
@@ -83,8 +87,16 @@ export const buildBenchSpine = (base: Raw, bench: BenchFile): Raw => {
   return raw
 }
 
-const hits = (flag: Pick<Flag, "target_id" | "section_id">, ids: readonly string[]): boolean =>
+type Hittable = Pick<Flag, "target_id" | "section_id" | "quotes">
+
+const hits = (flag: Hittable, ids: readonly string[]): boolean =>
   ids.some((id) => flag.target_id === id || flag.section_id.endsWith(`:${id}`))
+
+const hitsSeed = (flag: Hittable, seed: Pick<BenchSeed, "expect_ids" | "expect_quotes">): boolean => {
+  if (hits(flag, seed.expect_ids)) return true
+  const quotes = (flag.quotes ?? []).map((q) => q.toLowerCase())
+  return (seed.expect_quotes ?? []).some((text) => quotes.some((q) => q.includes(text.toLowerCase())))
+}
 
 export interface BenchRunScore {
   /** Lỗi cài sẵn bắt được bằng cờ đỏ. */
@@ -109,10 +121,10 @@ export const scoreBenchRun = (flags: readonly Flag[], bench: BenchFile): BenchRu
   const open = flags.filter((f) => f.rule_id === "ai_review" && f.resolved_at === null)
   const red = open.filter((f) => f.level === "red")
   const yellow = open.filter((f) => f.level === "yellow")
-  const caughtRed = bench.seeds.filter((s) => red.some((f) => hits(f, s.expect_ids))).map((s) => s.id)
-  const caughtYellowOnly = bench.seeds.filter((s) => !caughtRed.includes(s.id) && yellow.some((f) => hits(f, s.expect_ids))).map((s) => s.id)
+  const caughtRed = bench.seeds.filter((s) => red.some((f) => hitsSeed(f, s))).map((s) => s.id)
+  const caughtYellowOnly = bench.seeds.filter((s) => !caughtRed.includes(s.id) && yellow.some((f) => hitsSeed(f, s))).map((s) => s.id)
   const cross = bench.seeds.filter((s) => s.cross_batch)
-  const redCorrect = red.filter((f) => bench.seeds.some((s) => hits(f, s.expect_ids))).length
+  const redCorrect = red.filter((f) => bench.seeds.some((s) => hitsSeed(f, s))).length
   return {
     caught_red: caughtRed,
     caught_yellow_only: caughtYellowOnly,
@@ -122,7 +134,48 @@ export const scoreBenchRun = (flags: readonly Flag[], bench: BenchFile): BenchRu
     red_total: red.length,
     red_correct: redCorrect,
     precision_red: ratio(redCorrect, red.length),
-    decoy_red: bench.decoys.filter((d) => red.some((f) => hits(f, d.ids))).map((d) => d.id),
+    decoy_red: bench.decoys.filter((d) => red.some((f) => hits(f, d.ids) && !bench.seeds.some((s) => hitsSeed(f, s)))).map((d) => d.id),
     suspected_total: yellow.filter((f) => f.lens && ["decision_conflict", "assumption_conflict", "requirement_conflict", "fr_nfr_conflict", "source_conflict", "security_risk"].includes(f.lens)).length
   }
+}
+
+/** Ngưỡng của bộ đo. Mặc định dựa trên số đo thật 2026-12-09 (recall 0,98, precision 0,92, 29 giây) cộng biên cho dao động giữa các lượt. */
+export interface BenchThresholds {
+  /** Recall đỏ trung bình tối thiểu (lỗi cài sẵn bị cờ đỏ bắt / tổng lỗi). */
+  recall_red_min_avg: number
+  /** Recall đỏ tối thiểu của lỗi khác lô (hai phía ở hai lô). */
+  recall_red_cross_batch_min_avg: number
+  /** Precision cờ đỏ trung bình tối thiểu. */
+  precision_red_min_avg: number
+  /** Số câu đối chứng bị báo đỏ tối đa trong một lượt bất kỳ. */
+  decoy_red_max: number
+  /** Thời gian trung bình tối đa của một lượt S-9.2 (ms). */
+  ms_max_avg: number
+}
+
+export const DEFAULT_BENCH_THRESHOLDS: BenchThresholds = {
+  recall_red_min_avg: 0.8,
+  recall_red_cross_batch_min_avg: 0.8,
+  precision_red_min_avg: 0.8,
+  decoy_red_max: 1,
+  ms_max_avg: 90_000
+}
+
+export interface BenchSummaryForCheck {
+  recall_red_avg: number
+  recall_red_cross_batch_avg: number
+  precision_red_avg: number
+  decoy_red_max: number
+  ms_avg: number
+}
+
+/** Trả danh sách ngưỡng bị vi phạm (rỗng = đạt). Hàm thuần để test không cần provider. */
+export const checkBenchThresholds = (summary: BenchSummaryForCheck, t: BenchThresholds = DEFAULT_BENCH_THRESHOLDS): string[] => {
+  const failed: string[] = []
+  if (summary.recall_red_avg < t.recall_red_min_avg) failed.push(`recall đỏ ${summary.recall_red_avg} < ${t.recall_red_min_avg}`)
+  if (summary.recall_red_cross_batch_avg < t.recall_red_cross_batch_min_avg) failed.push(`recall khác lô ${summary.recall_red_cross_batch_avg} < ${t.recall_red_cross_batch_min_avg}`)
+  if (summary.precision_red_avg < t.precision_red_min_avg) failed.push(`precision đỏ ${summary.precision_red_avg} < ${t.precision_red_min_avg}`)
+  if (summary.decoy_red_max > t.decoy_red_max) failed.push(`báo đỏ nhầm câu đối chứng ${summary.decoy_red_max} > ${t.decoy_red_max}`)
+  if (summary.ms_avg > t.ms_max_avg) failed.push(`thời gian ${summary.ms_avg}ms > ${t.ms_max_avg}ms`)
+  return failed
 }
