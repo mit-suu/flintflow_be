@@ -15,9 +15,11 @@ import type { ProjectLanguages } from "../translation/translation.service.js"
 
 /**
  * Tăng khi cách dựng bản in version đổi (bỏ cache cũ): v3 = mốc nguyên vẹn + ngôn ngữ nhãn lấy từ binding của version; v4 = đoạn
- * nguyên văn (`section_segments`) đi qua binding + bảng NFR có cột ID / mức ưu tiên theo ngôn ngữ (bug #1 FLF-447).
+ * nguyên văn (`section_segments`) đi qua binding + bảng NFR có cột ID / mức ưu tiên theo ngôn ngữ (bug #1 FLF-447); v7 = danh mục
+ * hình / bảng dựng lại từ tên hình / tên bảng của bản in (`figure-table-list-docx.ts`), số trang ghi sẵn (`figure-table-list-pages.ts`),
+ * không nhờ Word cập nhật trường lúc mở.
  */
-export const FIXED_TEMPLATE_RENDERER_REVISION = "fixed-template-v4"
+export const FIXED_TEMPLATE_RENDERER_REVISION = "fixed-template-v7"
 
 /** Immutable source and mapping captured together when a version is written. */
 export type TemplateSourceBinding = Pick<ITemplateProfile,

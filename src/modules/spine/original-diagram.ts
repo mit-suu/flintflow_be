@@ -262,3 +262,18 @@ export const inferDiagramKind = (sectionId: string | null, caption: string): Ori
 
 /** Chủ (function) của sơ đồ gốc loại gắn function nằm trong mục `sectionId` (`function:<id>`), không có ⇒ null. */
 export const ownerOfSection = (sectionId: string | null | undefined): string | null => (sectionId?.startsWith("function:") ? sectionId.slice("function:".length) : null)
+
+/** Chú thích ảnh gốc loại ERD là class diagram — import xếp "class diagram / class model" chung loại `erd` (`KIND_CAPTION`). */
+const CLASS_CAPTION = /class\s*(diagram|model)|sơ đồ lớp|biểu đồ lớp|lược đồ lớp/i
+
+/**
+ * FLF-511: loại sơ đồ mỗi chủ một hình mà file upload đã có, theo nhận diện ảnh gốc lúc import: ảnh gốc `sequence` / `activity`;
+ * `class` khi ảnh gốc loại ERD có chú thích là class diagram. Loại có ⇒ FlintFlow vẽ, sửa như thường; không có ⇒ không tự thêm
+ * hình cho phần tử của file (`RenderContext.fileDiagramKinds`).
+ */
+export const fileDiagramKinds = (spine: Pick<Spine, "custom_sections">): string[] => {
+  const kinds = new Set<string>()
+  for (const kind of ["sequence", "activity"] as const) if (originalSlots(spine, kind).length > 0) kinds.add(kind)
+  if (originalSlots(spine, "erd").some((s) => CLASS_CAPTION.test(s.caption))) kinds.add("class")
+  return [...kinds].sort()
+}

@@ -24,11 +24,12 @@ import { actorParents, ancestorsOf, generalizationProblems, type GeneralizationP
 import { UNHASHED_SOURCE_HASHES, renderedDiagramHash } from "./source-hash.js"
 import type { ErdNotation, RenderContext } from "../../shared/diagram/erd-notation.js"
 import { hasComponentSequence, needsSequence } from "../diagram/renderers/sequence.renderer.js"
-import { ORIGINAL_DIAGRAM_LABELS, diagramKey, isOriginalStale, keptOriginalDiagrams, keptOriginalKinds, originalKey, originalSectionOf } from "./original-diagram.js"
+import { ORIGINAL_DIAGRAM_LABELS, ORIGINAL_DIAGRAM_SECTION, diagramKey, isOriginalStale, keptOriginalDiagrams, keptOriginalKinds, originalKey, originalSectionOf, originalSlots } from "./original-diagram.js"
 import { isVerbatim, segmentItemKey, type SectionSegments } from "./segment-hash.js"
 import { NFR_CATEGORY_LABELS, capitalize, diagramLabel, pathLabel, quotedSectionLabel, shortQuote } from "./human-labels.js"
 import { ACTOR_CHARACTERISTIC_FIELDS, CONSTRAINT_TEXT_FIELDS, PROJECT_TEXT_FIELDS, RATIONALE_TEXT_FIELDS, SRS_TEXT_FIELDS, STATEMENT_TEXT_FIELDS, VALIDATION_TEXT_FIELDS, pickTextFields } from "./srs-text-fields.js"
 import { isRealText, tableBodyHasRealText } from "../../shared/utils/instruction-text.js"
+import { isFigureTableListHeading } from "../../shared/utils/figure-table-lists.js"
 
 export interface RuleDef {
   rule_id: string
@@ -608,6 +609,32 @@ const originalDiagramStale = (spine: Spine): FlagCandidate[] =>
       remediation_step: RENDER_STEP[k.diagram.kind]
     }))
 
+/**
+ * Ảnh use case gốc (FLF-511, chỗ có `members`) không thể hiện use case có trong mô tả — vd file mang ảnh cũ hơn bảng use case.
+ * FlintFlow không tự vẽ thêm hình khi chưa có change request (bản 0.1 giữ đúng file): chỉ nhắc vàng, người dùng tạo CR nếu cần
+ * vẽ bổ sung. Cùng luật `original_diagram_stale` (ảnh gốc không khớp dữ liệu); một cờ cho cả bộ ảnh, đặt ở chỗ use case cuối cùng.
+ */
+const originalUseCasesMissing = (spine: Spine, stale: readonly FlagCandidate[]): FlagCandidate[] => {
+  const slots = originalSlots(spine).filter((s) => s.role === "usecase" && s.members !== null)
+  if (slots.length === 0) return []
+  const covered = new Set(slots.flatMap((s) => s.members ?? []))
+  const missing = spine.use_cases.filter((u) => !covered.has(u.id))
+  const target = slots[slots.length - 1].customId
+  if (missing.length === 0 || stale.some((f) => f.target_id === target)) return []
+  const shown = missing.slice(0, 3).map((u) => `"${u.name.trim()}"`).join(", ")
+  const more = missing.length > 3 ? ` và ${missing.length - 3} use case khác` : ""
+  return [{
+    level: "yellow",
+    rule_id: "original_diagram_stale",
+    section_id: ORIGINAL_DIAGRAM_SECTION.usecase,
+    target_id: target,
+    message: `${ORIGINAL_DIAGRAM_LABELS.usecase} (hình gốc của tài liệu) chưa thể hiện ${missing.length} use case có trong mô tả: ${shown}${more} - tạo change request nếu cần vẽ bổ sung`,
+    remediation_step: RENDER_STEP.usecase
+  }]
+}
+
+const withOriginalUseCasesMissing = (spine: Spine, stale: FlagCandidate[]): FlagCandidate[] => [...stale, ...originalUseCasesMissing(spine, stale)]
+
 const escapeRegex = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 const mentionsToken = (text: string, token: string): boolean =>
@@ -1094,6 +1121,8 @@ const fixedTemplateGaps = (
         !wrappers.has(`custom:${c.id}`) &&
         !filled.has(`custom:${c.id}`) &&
         c.heading.trim() &&
+        // Danh mục hình / bảng: bản in tự dựng từ tên hình / tên bảng của tài liệu (như Record of Changes) — trống không phải gap
+        !isFigureTableListHeading(c.heading) &&
         !(hasAvailability && availabilityHeading(c)) &&
         // Bảng: bỏ hàng tiêu đề cột — bảng mẫu chỉ có tiêu đề + hàng chỗ trống vẫn là mục trống
         !c.blocks.some((b) => b.image_ref || (b.kind === "table" ? tableBodyHasRealText(b.rows) : isRealText(b.text)))
@@ -1159,6 +1188,9 @@ const migrationSectionName = (id: string, spine: Spine, headings: ReadonlyMap<st
 const migrationMissing = (spine: Spine, missing: ReadonlySet<string>, filled: ReadonlySet<string> = new Set(), headings?: ReadonlyMap<string, string>): FlagCandidate[] =>
   [...missing].flatMap((id): FlagCandidate[] => {
     if (migrationSectionWritten(spine, id, filled)) return []
+    // Danh mục hình / bảng của mẫu đích: bản in tự dựng, không phải mục cần viết
+    const heading = headings?.get(id) ?? spine.custom_sections.find((c) => `custom:${c.id}` === id)?.heading
+    if (heading && isFigureTableListHeading(heading)) return []
     return [{
       level: "red",
       rule_id: "template_section_empty",
@@ -2340,7 +2372,7 @@ export const runDeterministicCheck = (
     ...renderError(spine),
     ...diagramStale(spine, options.renderContext ?? { erdNotation: options.erdNotation }),
     ...sequenceComponentMissing(spine, options.renderContext),
-    ...originalDiagramStale(spine),
+    ...withOriginalUseCasesMissing(spine, originalDiagramStale(spine)),
     ...nfrMissingNumber(spine, gate),
     ...duplicateName(spine),
     ...vagueWording(spine),
