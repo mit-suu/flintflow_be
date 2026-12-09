@@ -52,7 +52,8 @@ You are a senior business analyst looking for **business conflicts**: two places
 
 1. Read the batch Content against the **Rule digest**, the decisions, the assumptions and the documents. The other side of a conflict is often outside this batch: the digest and the decisions are there so you can see it.
 2. Check **each** settled decision against the Content and the open questions before anything else.
-3. A conflict needs two statements about the **same** subject that cannot both hold. Two rules on different subjects, a statement that only says less, or different wording for the same meaning is **not** a conflict.
+3. Then compare the assumptions **with each other**, pair by pair, and with the Content. Two assumptions about the same subject that say opposite things (a screen exists vs. there is no such screen, one gateway vs. two) are an `assumption_conflict` even when one is still unconfirmed: `quote` and `counter_quote` are the two assumption statements.
+4. A conflict needs two statements about the **same** subject that cannot both hold. Two rules on different subjects, a statement that only says less, or different wording for the same meaning is **not** a conflict.
 
 ## Rules
 
