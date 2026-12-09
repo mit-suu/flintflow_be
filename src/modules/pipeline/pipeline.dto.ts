@@ -487,7 +487,15 @@ export const stepEventSchema = z.discriminatedUnion("type", [
      */
     auto: z.boolean().optional()
   }),
-  z.object({ type: z.literal("error"), step_id: z.string(), code: pipelineErrorCodeSchema, message: z.string(), retryable: z.boolean() })
+  z.object({
+    type: z.literal("error"),
+    step_id: z.string(),
+    code: pipelineErrorCodeSchema,
+    message: z.string(),
+    retryable: z.boolean(),
+    /** FLF-537: `INSUFFICIENT_CREDIT` ⇒ credit lượt gọi cần và ví còn, cho hộp hết credit. */
+    meta: z.object({ cost: z.number(), available: z.number() }).optional()
+  })
 ])
 
 export type StepEvent = z.infer<typeof stepEventSchema>
@@ -631,7 +639,7 @@ export const runStateResponseSchema = z.object({
    * FLF-332: `ai_error` ⇒ lượt gãy vì AI lỗi (đã tự thử lại, credit đã hoàn), bước **tạm dừng**: `/run-state/active` vẫn trả
    * lượt này sau khi mở lại trang để FE dựng banner "Thử lại ngay / Để sau" tại bước đó. Thiếu/null ⇒ gián đoạn thường.
    */
-  paused_reason: z.enum(["ai_error"]).nullable().optional(),
+  paused_reason: z.enum(["ai_error", "credits"]).nullable().optional(),
   /**
    * BF §3.2 (hai người sửa cùng lúc): người khởi động lượt (`userId`) + tên hiển thị. Câu hỏi đang chờ (`waiting_answer`)
    * **treo ở người đó** — người khác thấy "<by_name> đang trả lời câu hỏi…", không thấy thẻ câu hỏi; `/answer` của họ ⇒ 403.
@@ -735,6 +743,16 @@ export const waiveResponseSchema = flagSchema
 /** POST /projects/:id/flags/:flagId/keep (FLF-329): giữ nguyên + lý do, cờ vẫn mở */
 export const keepRequestSchema = z.strictObject({ reason: z.string().trim().min(WAIVE_REASON_MIN_LENGTH) })
 export const keepResponseSchema = flagSchema
+
+/** POST /projects/:id/flags/:flagId/acknowledge — Lead xác nhận một cờ nghi sai nghiệp vụ (không có bản xác nhận tất cả). */
+export const acknowledgeRequestSchema = z.strictObject({ note: z.string().max(1000).nullable().optional() })
+export const acknowledgementSchema = z.object({
+  flag_id: z.string(),
+  user_id: z.string(),
+  note: z.string().nullable(),
+  message: z.string(),
+  at: z.string()
+})
 
 /** POST /projects/:id/flags/recompute */
 export const recomputeFlagsRequestSchema = z.strictObject({ at_baseline: z.boolean().optional() })

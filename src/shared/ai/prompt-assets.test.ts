@@ -77,7 +77,7 @@ describe("prompt phẳng trên đĩa (assets/prompts)", () => {
 describe("skill trên đĩa (assets/skills)", () => {
   // Phases §8.2 đếm 29 (12 content); task-03 thêm content/product-brief cho B-0…B-2 (T20)
   // ⇒ 30. Ghi ở docs/spec-gaps.md.
-  it("đủ 50 skill: 22 action · 21 content · 8 renderer · 2 output", () => {
+  it("đủ skill theo từng loại", () => {
     const byKind = (k: string) => listSkillAssets().filter((s) => s.kind === k).length
 
     // +2 so với 30 ban đầu: content/prioritization (S-9.4, T19) thay UC34/UC35 cũ,
@@ -98,8 +98,9 @@ describe("skill trên đĩa (assets/skills)", () => {
     // +1 renderer FLF-390: renderer/deployment (deployment diagram của hệ thống, §4.1).
     // +1 action FLF-492: cr-record-summary (viết gọn mô tả dòng CR trong Record of Changes khi phát hành).
     // +1 action FLF-453: import-review-existing (vòng rà soát phần có sẵn chế độ 3/4, business-flow §3.1.2).
-    expect(listSkillAssets()).toHaveLength(57)
-    expect(byKind("action")).toBe(24)
+    // +1 action FLF-528: review-conflicts (S-9.2 lần gọi riêng cho mâu thuẫn nghiệp vụ, cờ đỏ khi trích đủ hai phía).
+    expect(listSkillAssets()).toHaveLength(58)
+    expect(byKind("action")).toBe(25)
     expect(byKind("content")).toBe(21)
     expect(byKind("renderer")).toBe(10)
     expect(byKind("output")).toBe(2)
@@ -227,9 +228,9 @@ describe("FLF-449 N3: skill hành động nạp reference khai ở prompt_refere
     expect((await getPromptTemplate(ActionType.CONSISTENCY_PASS)).template).toBe(template)
   })
 
-  it("FLF-449 việc 5, 6 + FLF-509: review-section 1.4.0 gọn ≤ 150 dòng, có luật quote và các lens mới ở reference", async () => {
+  it("FLF-449 việc 5, 6 + FLF-509: review-section 1.5.0 gọn ≤ 150 dòng, có luật quote và các lens mới ở reference", async () => {
     const skill = getSkill("review-section", { references: ["lenses"] })
-    expect(skill.version).toBe("1.4.0")
+    expect(skill.version).toBe("1.5.0")
     expect(skill.template.split("\n").length).toBeLessThanOrEqual(150)
     const { template } = await getPromptTemplate(ActionType.REVIEW)
     expect(template).toContain("verbatim")
@@ -250,6 +251,19 @@ describe("FLF-449 N3: skill hành động nạp reference khai ở prompt_refere
     for (const lens of ["requirement_conflict", "decision_conflict", "assumption_conflict", "source_conflict", "cross_section_gap", "feature_no_goal", "domain_gap", "design_in_requirement", "negative_statement", "passive_voice"]) {
       expect(skill.references.lenses, lens).toContain(`## \`${lens}\``)
     }
+  })
+
+  it("FLF-528: review-conflicts có hai câu trích, bản luật, câu hỏi mở; review-section không còn lens mâu thuẫn", async () => {
+    const { template, skillId } = await getPromptTemplate(ActionType.REVIEW_CONFLICTS)
+    expect(skillId).toBe("review-conflicts")
+    expect(getSkill("review-conflicts").template.split("\n").length).toBeLessThanOrEqual(150)
+    for (const v of ["{{rule_digest}}", "{{open_questions}}", "{{decisions}}", "{{assumptions}}", "{{documents}}", "{{open_flags}}", "counter_quote"]) expect(template, v).toContain(v)
+    expect(template).not.toMatch(/FPT/)
+    expect(template).not.toContain("—")
+    expect(reviewLensesOf("quality")).toEqual(expect.arrayContaining(["decision_conflict", "assumption_conflict", "requirement_conflict", "fr_nfr_conflict", "source_conflict", "security_risk"]))
+    const review = (await getPromptTemplate(ActionType.REVIEW)).template
+    expect(review).not.toContain("| `decision_conflict`")
+    expect(review).not.toContain("| `requirement_conflict`")
   })
 
   it("elicit-loop: template có when-to-offer-choices (luật khuyến nghị theo chốt 03 #3); conversation-style không khai thì không nạp", async () => {

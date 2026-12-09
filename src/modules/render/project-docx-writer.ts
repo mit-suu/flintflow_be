@@ -13,7 +13,10 @@ import { parseDocument } from "../import/parse.service.js"
 import { bindFixedTemplateHeadings } from "../import/content-slots.js"
 import { repairFixedTemplateLayout, type TemplateLayout } from "./layout-sections.js"
 import { templateLayoutFromBinding, type TemplateSourceBinding } from "../doc-version/template-source-binding.js"
-import { DocxPackage, addDraftWatermark } from "../docx-ooxml/index.js"
+import { DocxPackage, MAIN_PART, addDraftWatermark } from "../docx-ooxml/index.js"
+import { figureTableListKind } from "../../shared/utils/figure-table-lists.js"
+import { refreshFigureTableLists } from "./figure-table-list-docx.js"
+import { withFigureTableListPages } from "./figure-table-list-pages.js"
 import type { SourceFidelity } from "./source-fidelity.js"
 import { stripTemplateTextLegacy, stripTemplateTextNow } from "./strip-template-text.js"
 
@@ -52,13 +55,47 @@ const withDraftWatermark = async (doc: RenderedDocument, filled: Buffer): Promis
 }
 
 /**
+ * Bản in mẫu chuẩn (`writeDocx`) của dự án có mục danh mục hình / bảng (heading của file upload): writer dựng mục đó thành heading
+ * rỗng ⇒ dựng danh sách từ tên hình / tên bảng của bản in như writer theo file gốc. Không có mục đó ⇒ trả nguyên, không mở lại gói.
+ */
+const withFigureTableLists = async (doc: RenderedDocument, written: Buffer): Promise<Buffer> => {
+  if (!doc.sections.some((s) => figureTableListKind(s.heading))) return written
+  const pkg = await DocxPackage.load(written)
+  const xml = await pkg.requireXml(MAIN_PART)
+  if (refreshFigureTableLists(xml) === 0) return written
+  return pkg.toBuffer()
+}
+
+const writeStandardDocx = async (doc: RenderedDocument, options: WriteDocxOptions): Promise<Buffer> =>
+  withFigureTableLists(doc, await writeDocx(doc, options))
+
+/**
  * Cùng một đường xuất cho Word, PDF và file version: mẫu bắt buộc luôn lấy DOCX upload làm nền.
  * `fidelity` (dự án "Upload SRS có sẵn", `source-fidelity.ts`): file upload là nền, mục nguyên vẹn in nguyên văn.
  * - theo mẫu cố định ⇒ writer mẫu + `keepSource`;
  * - cấu trúc FlintFlow (chế độ 1) ⇒ writer mẫu với mapping của profile (không gán lại kiểu mẫu bắt buộc); file nền
  *   không điền an toàn được ⇒ writer FPT như trước.
  */
+export interface ProjectDocxOptions extends WriteDocxOptions {
+  /**
+   * Ghi sẵn số trang của danh mục hình / bảng (một lượt dàn trang qua Gotenberg, `figure-table-list-pages.ts`). Mặc định bật; xuất PDF
+   * tắt — LibreOffice tự tính `PAGEREF` khi chuyển, khỏi dàn trang hai lần.
+   */
+  listPageNumbers?: boolean
+}
+
 export const writeProjectDocx = async (
+  doc: RenderedDocument,
+  { listPageNumbers = true, ...options }: ProjectDocxOptions = {},
+  templateIntent?: TemplateIntent | null,
+  source?: TemplateSourceBinding | FixedTemplateContext | null,
+  fidelity?: SourceFidelity
+): Promise<Buffer> => {
+  const written = await writeProjectDocxFile(doc, options, templateIntent, source, fidelity)
+  return listPageNumbers ? withFigureTableListPages(written) : written
+}
+
+const writeProjectDocxFile = async (
   doc: RenderedDocument,
   options: WriteDocxOptions = {},
   templateIntent?: TemplateIntent | null,
@@ -70,15 +107,15 @@ export const writeProjectDocx = async (
     ? (await Project.findById(doc.projectId, { template_intent: 1 }).lean())?.template_intent
     : templateIntent
   if (intent !== "fixed") {
-    if (!fidelity) return writeDocx(doc, options)
+    if (!fidelity) return writeStandardDocx(doc, options)
     try {
       const context = await loadFixedTemplateContext(doc.projectId, undefined, { rebind: false })
-      const filled = await writeTemplateDocx(doc, context.template, context.headingMap, context.binding.table_map, sourceWriteOptions(fidelity, context.binding))
+      const filled = await writeTemplateDocx(doc, context.template, context.headingMap, context.binding.table_map, { ...sourceWriteOptions(fidelity, context.binding), language: options.language })
       return await withDraftWatermark(doc, filled)
     } catch (err) {
       if ((err as { code?: string }).code !== "TEMPLATE_LAYOUT_UNAVAILABLE") throw err
       console.warn(`[project-docx] Dự án ${doc.projectId}: không dùng được file upload làm nền (${String((err as { meta?: { reason?: string } }).meta?.reason ?? (err as Error).message)}) ⇒ bản in FPT`)
-      return writeDocx(doc, options)
+      return writeStandardDocx(doc, options)
     }
   }
 
@@ -88,6 +125,7 @@ export const writeProjectDocx = async (
   const strip = context.binding.strip_template_text ?? (await stripTemplateTextLegacy(doc.projectId))
   const filled = await writeTemplateDocx(doc, context.template, context.headingMap, context.binding.table_map, {
     ...(fidelity ? sourceWriteOptions(fidelity, context.binding) : {}),
+    language: options.language,
     stripTemplateText: strip
   })
   return withDraftWatermark(doc, filled)

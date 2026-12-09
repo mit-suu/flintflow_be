@@ -66,9 +66,9 @@ export const VI_LABELS: Readonly<Record<string, string>> = {
   Validations: "Kiểm tra dữ liệu",
   "Business Rules": "Quy tắc nghiệp vụ",
   Screens: "Màn hình",
-  "Figure - System Context Diagram": "Hình - Sơ đồ ngữ cảnh hệ thống",
+  "Context Diagram": "Sơ đồ ngữ cảnh",
   "Use Case Diagram": "Sơ đồ use case",
-  "Screens Flow Diagram": "Sơ đồ luồng màn hình",
+  "Screen Flow Diagram": "Sơ đồ luồng màn hình",
   "Screens flow -": "Luồng màn hình -",
   "Entity Relationship Diagram": "Sơ đồ quan hệ thực thể",
   "Class Diagram": "Sơ đồ lớp",
@@ -302,7 +302,7 @@ export interface RenderSentences {
   featureLabel: (number: string | undefined, name: string) => string
   /** §3.1.5 cột Relations: `has Order (optional)`. */
   relation: (verb: string, target: string, optional: boolean) => string
-  /** Chú thích wireframe §3.x.y: `Screen Layout — Login`. */
+  /** Tên hình wireframe §3.x.y: `Login screen layout` / `Bố cục màn hình Login`. */
   screenLayoutCaption: (screenName: string) => string
   /** §4.1: `stmt (metric: threshold)`. */
   nfrStatement: (statement: string, metric: string, threshold: string) => string
@@ -313,14 +313,14 @@ export const SENTENCES: Readonly<Record<DocumentLanguage, RenderSentences>> = {
     externalSystem: (name, kind, description) => `${name} (${kind}) - ${description}`,
     featureLabel: (number, name) => (number ? `${number} ${name}` : name),
     relation: (verb, target, optional) => `${verb} ${target}${optional ? " (optional)" : ""}`,
-    screenLayoutCaption: (screenName) => `Screen Layout - ${screenName}`,
+    screenLayoutCaption: (screenName) => `${screenName} screen layout`,
     nfrStatement: (statement, metric, threshold) => `${statement} (${metric}: ${threshold})`
   },
   vi: {
     externalSystem: (name, kind, description) => `${name} (${kind}) - ${description}`,
     featureLabel: (number, name) => (number ? `${number} ${name}` : name),
     relation: (verb, target, optional) => `${verb} ${target}${optional ? ` ${VI_FPT_LABELS["(optional)"]}` : ""}`,
-    screenLayoutCaption: (screenName) => `${VI_LABELS["Screen Layout"]} - ${screenName}`,
+    screenLayoutCaption: (screenName) => `${VI_LABELS["Screen Layout"]} ${screenName}`,
     nfrStatement: (statement, metric, threshold) => `${statement} (${metric}: ${threshold})`
   }
 }
@@ -521,21 +521,23 @@ export const FLAG_TEXT = {
     status: "Working Draft Status",
     open: "Open red flags",
     stale: "Stale sections",
-    waivedCount: "Waived flags",
+    waivedCount: "Conflicts and flags kept or acknowledged",
     openHeading: "Open Red Flags",
-    waivedHeading: "Waived Flags",
+    waivedHeading: "Conflicts and Flags Kept or Acknowledged",
     header: ["ID", "Rule", "Section", "Message"],
-    reason: "Waive reason"
+    reason: "Reason",
+    acknowledged: "Acknowledged by the Lead"
   },
   vi: {
     status: "Tình trạng bản làm việc",
     open: "Lỗi đỏ đang mở",
     stale: "Mục cần xem lại",
-    waivedCount: "Cờ đã bỏ qua",
+    waivedCount: "Mâu thuẫn và cờ đã giữ nguyên hoặc đã xác nhận",
     openHeading: "Lỗi đỏ đang mở",
-    waivedHeading: "Cờ đã bỏ qua",
+    waivedHeading: "Mâu thuẫn và cờ đã giữ nguyên hoặc đã xác nhận",
     header: ["Mã", "Loại lỗi", "Mục", "Nội dung"],
-    reason: "Lý do bỏ qua"
+    reason: "Lý do",
+    acknowledged: "Lead đã xác nhận"
   }
 } as const
 

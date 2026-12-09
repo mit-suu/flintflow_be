@@ -619,6 +619,22 @@ const imageRefsOf = (p: Element, imageTargets: ReadonlyMap<string, string>): str
 /** `a:blip/@r:embed` đầu tiên của đoạn ⇒ part ảnh; không có ⇒ `null`. */
 const imageRefOf = (p: Element, imageTargets: ReadonlyMap<string, string>): string | null => imageRefsOf(p, imageTargets)[0] ?? null
 
+/**
+ * Chuyển mỗi run chứa ảnh (`w:drawing` / `w:pict`) của đoạn heading sang một đoạn `w:p` mới ngay sau heading, đúng thứ tự. Trả số
+ * đoạn ảnh đã tạo. Đoạn ảnh không mang style heading (không vào mục lục).
+ */
+const splitHeadingPictures = (p: Element): number => {
+  const runs = wAll(p, "r").filter((r) => wAll(r, "drawing").length > 0 || wAll(r, "pict").length > 0)
+  let after: Node = p
+  for (const r of runs) {
+    const holder = p.ownerDocument.createElementNS(p.namespaceURI, p.tagName)
+    holder.appendChild(r)
+    p.parentNode!.insertBefore(holder, after.nextSibling)
+    after = holder
+  }
+  return runs.length
+}
+
 /** Hình đứng trước chữ đầu tiên của đoạn ("[ảnh] ⏎ Figure 3 …"); "Screen layout: [ảnh]" ⇒ chữ trước. */
 const pictureBeforeText = (p: Element): boolean => {
   for (const el of Array.from(p.getElementsByTagNameNS(NS.w, "*"))) {
@@ -1002,7 +1018,23 @@ export const parseBlocks = (
         : {}
     const formatExtra = kind !== "heading" && guidanceFormat(p, chain, pre.bodyColor) ? { guidance_format: true, guidance_signals: guidanceSignals(p, chain, pre.bodyColor) } : {}
     const certain = kind !== "heading" ? certainGuidance(p, chain, styles, placeholderDepth > 0) : null
-    push({ ...base, kind, level, heading_detector: detector, bookmark, editable: !embedded && !hasField(p), ...headingExtra, ...formatExtra, ...(certain ? { guidance_certain: certain } : {}) })
+    // Ảnh gõ chung đoạn với heading ("2.2.1 Diagram(s)" + sơ đồ use case): tách mỗi ảnh ra một đoạn riêng ngay sau heading — bộ
+    // duyệt đọc tiếp chúng như đoạn ảnh thường, thuộc mục của heading. Writer điền mục (`template-docx-writer.ts`) thay cả đoạn
+    // heading nên không nhận heading chung đoạn với block khác; tách trong cây XML thì mọi lần đọc (import, writer) thấy cùng một dàn.
+    // Trước đây ảnh nằm trong block heading nên mất khỏi tài liệu và I-4 không đọc được.
+    const splitPictures = kind === "heading" && !cell && hasPicture(p) && !wAll(p, "txbxContent").length && splitHeadingPictures(p) > 0
+    push({
+      ...base,
+      ...(splitPictures ? { image_ref: null } : {}),
+      kind,
+      level,
+      heading_detector: detector,
+      bookmark,
+      editable: !embedded && !hasField(p),
+      ...headingExtra,
+      ...formatExtra,
+      ...(certain ? { guidance_certain: certain } : {})
+    })
     if (kind === "heading" && level !== null) headingStack.push({ level, text: text.trim() })
     if (kind === "heading") lastHeadingStyled = detector === "style" || detector === "outline_level"
   }

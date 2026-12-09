@@ -88,6 +88,21 @@ describe("class.renderer - mỗi feature một hình, mức domain", () => {
     expect(renderClass(legacy)).toEqual([])
   })
 
+  it("FLF-511: dự án upload — feature chỉ có entity của file không có hình; CR thêm entity thì feature đó có hình", () => {
+    const all = SHOP.entities.map((e) => e.id)
+    expect(renderClass(SHOP, undefined, DIAGRAM_LABELS.en, { fileEntityIds: all })).toEqual([])
+    // File đã có class diagram ⇒ vẽ, sửa như dự án thường
+    expect(renderClass(SHOP, undefined, DIAGRAM_LABELS.en, { fileEntityIds: all, fileDiagramKinds: ["class"] }).map((p) => p.owner_id)).toEqual(["F1", "F2"])
+    // E03 (chỉ thuộc F2) thêm sau import ⇒ chỉ F2 có hình, đủ entity của F2
+    const parts = renderClass(SHOP, undefined, DIAGRAM_LABELS.en, { fileEntityIds: all.filter((id) => id !== "E03") })
+    expect(parts.map((p) => p.owner_id)).toEqual(["F2"])
+    expect(parts[0].source).toContain(">Payment<")
+    expect(parts[0].source).toContain(">Customer<")
+    // Tập entity của file vào hash: hình class cũ (vẽ trước bản sửa) thành stale, lần vẽ lại gỡ đi
+    const d = { kind: "class" as const, owner_id: "F1" }
+    expect(renderedDiagramHash(SHOP, d, undefined, { fileEntityIds: all })).not.toBe(renderedDiagramHash(SHOP, d))
+  })
+
   it("class không thuộc tính chỉ có ngăn tên", () => {
     const [part] = renderClass(spineOf([entity("E01", "Lonely", ["F1"])]))
     expect(part.source).toContain(">Lonely<")

@@ -173,6 +173,9 @@ vi.mock("./consistency-pass.js", async (importOriginal) => {
 // FLF-265: lớp bản dịch không có Mongo — test tiêm `resolveTranslations`, riêng một test đi resolver mặc định qua kho giả này
 // `translationRevision`: lớp bản dịch "chưa đổi" — ca nào ghi bản dịch mới thì tiêm `translationRevision` riêng (FLF-381)
 vi.mock("../translation/translation.repository.js", () => ({ findByHashes: vi.fn(), translationRevision: vi.fn(async () => null) }))
+// Xác nhận cờ nghi sai nghiệp vụ lưu ngoài Spine: test đặt sẵn bản đồ id cờ ⇒ ghi chú
+const ackDb = vi.hoisted(() => ({ acks: new Map<string, string | null>() }))
+vi.mock("../spine/flag-acknowledgement.service.js", () => ({ acknowledgedForDocument: vi.fn(async () => ackDb.acks) }))
 
 import * as spineRepository from "../spine/spine.repository.js"
 import { RENDER_FORMAT_VERSION, _internal, assemble, isExistingSrs, getDocument, getDocumentWithMeta, getDraftMeta, NoWorkingDraftError, type TranslationResolver } from "./assemble.service.js"
@@ -366,10 +369,10 @@ describe("assemble()", () => {
       const pending = imagesOf(await getDocument(PROJECT, "Demo", { source: "draft" }, { loadDiagramPng: async () => null }))
       expect(pending).toHaveLength(1)
       expect(pending[0].png).toBe(DIAGRAM_PLACEHOLDER_PNG)
-      expect(pending[0].caption).toBe("Figure - System Context Diagram - image pending: diagram D01 has not been rendered yet")
+      expect(pending[0].caption).toBe("Context Diagram - image pending: diagram D01 has not been rendered yet")
 
       const rendered = imagesOf(await getDocument(PROJECT, "Demo", { source: "draft" }, { loadDiagramPng: async () => "BASE64PNG" }))
-      expect(rendered).toEqual([{ type: "image", png: "BASE64PNG", caption: "Figure - System Context Diagram" }])
+      expect(rendered).toEqual([{ type: "image", png: "BASE64PNG", caption: "Context Diagram" }])
       expect(cacheDb.docs).toHaveLength(1)
     })
 
@@ -702,6 +705,31 @@ describe("getDocument() - source=baseline", () => {
     expect(doc.flagsAppendix?.waived).toHaveLength(1)
   })
 
+  it("phụ lục bản ký: in cờ đỏ AI đã giữ (kèm lý do) và nghi sai nghiệp vụ đã xác nhận; không in cờ waive đã đóng, nghi sai chưa xác nhận", async () => {
+    const ai = (over: Partial<Spine["flags"][number]>): Spine["flags"][number] => ({
+      id: "FX", level: "yellow", rule_id: "ai_review", lens: "requirement_conflict", section_id: "fixed:1", target_id: null, message: "m", remediation_step: "S-9.2",
+      opened_at_version: 1, resolved_at: null, waived_by_user: false, waive_reason: null, waived_at_version: null, kept_reason: null, kept_by: null, kept_at: null, ...over
+    })
+    const snapshot = baseSpine()
+    snapshot.flags = [
+      ai({ id: "FL1", level: "red", kept_reason: "Two cancellation windows apply to two room types." }),
+      ai({ id: "FL2", lens: "security_risk" }),
+      ai({ id: "FL3", lens: "decision_conflict" }),
+      ai({ id: "FL4", rule_id: "nfr_no_metric", lens: null, waived_by_user: true, waive_reason: "Accepted for release 1.0 scope", resolved_at: "2026-12-01T00:00:00.000Z" })
+    ]
+    ackDb.acks = new Map([["FL2", "Checked with the owner"]])
+    baselineDb.findOne.mockResolvedValue({ _id: BASELINE_ID, projectId: PROJECT, version: "v2.0", at: new Date().toISOString(), checked_at_version: 9, waived_count: 0, snapshot })
+    try {
+      const doc = await getDocument(PROJECT, "Demo", { source: "baseline", baseline_id: BASELINE_ID })
+      const rows = doc.flagsAppendix!.waived
+      expect(rows.map((r) => r.id)).toEqual(["FL1", "FL2"])
+      expect(rows[0]!.waive_reason).toBe("Two cancellation windows apply to two room types.")
+      expect(rows[1]!.waive_reason).toBe("Checked with the owner")
+    } finally {
+      ackDb.acks = new Map()
+    }
+  })
+
   it("review T5: cache theo baseline._id - lần đọc thứ hai không dựng lại (Baseline.findOne chỉ gọi một lần)", async () => {
     baselineDb.findOne.mockResolvedValue({ _id: BASELINE_ID, projectId: PROJECT, version: "v1.0", at: new Date().toISOString(), checked_at_version: 9, waived_count: 1, snapshot: baseSpine() })
 
@@ -739,13 +767,13 @@ describe("getDocument() - source=baseline", () => {
     const images = (doc: { sections: { blocks: { type: string; png?: unknown; caption?: string }[] }[] }) => doc.sections.flatMap((s) => s.blocks.filter((b) => b.type === "image"))
 
     const first = images(await getDocument(PROJECT, "Demo", { source: "baseline", baseline_id: BASELINE_ID }, { loadDiagramPng: async () => null }))
-    expect(first).toEqual([{ type: "image", png: DIAGRAM_PLACEHOLDER_PNG, caption: "Figure - System Context Diagram - image pending: diagram D01 has not been rendered yet" }])
+    expect(first).toEqual([{ type: "image", png: DIAGRAM_PLACEHOLDER_PNG, caption: "Context Diagram - image pending: diagram D01 has not been rendered yet" }])
     const cached = cacheDb.docs.filter((d) => d.baseline_id === BASELINE_ID)
     expect(cached).toHaveLength(1)
     expect(cached[0].missing_diagram_ids).toEqual(["D01"])
 
     const second = images(await getDocument(PROJECT, "Demo", { source: "baseline", baseline_id: BASELINE_ID }, { loadDiagramPng: async () => "BASE64PNG" }))
-    expect(second).toEqual([{ type: "image", png: "BASE64PNG", caption: "Figure - System Context Diagram" }])
+    expect(second).toEqual([{ type: "image", png: "BASE64PNG", caption: "Context Diagram" }])
     // Lần hai trúng cache theo `_id` đã biết ⇒ không tải snapshot Baseline (FLF-381), không dựng lại (cache 1 bản)
     expect(baselineDb.findOne).toHaveBeenCalledTimes(1)
     expect(cacheDb.docs.filter((d) => d.baseline_id === BASELINE_ID)).toHaveLength(1)
@@ -1181,7 +1209,7 @@ describe("FLF-265 - tài liệu theo ngôn ngữ dự án (bản xem đã dịch
 
   it("ảnh chưa có PNG ⇒ placeholder, chú thích tiếng Việt (draft + baseline)", async () => {
     const resolveTranslations = overlay()
-    const pending = "Hình - Sơ đồ ngữ cảnh hệ thống - ảnh đang chờ: sơ đồ D01 chưa được render"
+    const pending = "Sơ đồ ngữ cảnh - ảnh đang chờ: sơ đồ D01 chưa được render"
     vi.mocked(spineRepository.get).mockResolvedValue(spineRecord({ spine_version: 81, diagrams: [contextDiagram] }))
     const draft = await getDocument(PROJECT, "Demo", { source: "draft", languages: LANG_VI }, { resolveTranslations, loadDiagramPng: async () => null })
     expect(imagesOf(draft)).toEqual([{ type: "image", png: DIAGRAM_PLACEHOLDER_PNG, caption: pending }])

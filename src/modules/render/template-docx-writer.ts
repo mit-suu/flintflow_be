@@ -12,7 +12,9 @@ import type { TableMapEntry } from "../import/template-profile.model.js"
 import { isPlaceholderText } from "../import/template-markers.js"
 import { requestFieldUpdate } from "../template-migration/ooxml-transplant.js"
 import { SOURCE_GROUP } from "./layout-sections.js"
-import { WRITER_TEXT } from "./labels.js"
+import { WRITER_TEXT, type DocumentLanguage } from "./labels.js"
+import { figureCaptionParagraph, insertTableOfFigures, keepWithNext, numberFigureCaptions } from "./figure-numbering.js"
+import { refreshFigureTableLists } from "./figure-table-list-docx.js"
 
 const TEMPLATE_LAYOUT_UNAVAILABLE = "TEMPLATE_LAYOUT_UNAVAILABLE"
 
@@ -52,6 +54,8 @@ export interface SourceWriteOptions {
    */
   importedSectionIds?: ReadonlySet<string>
   legacyRecordCount?: number
+  /** Ngôn ngữ chữ cố định của bản in (nhãn `Figure` / `Hình` của tên hình FlintFlow, tiêu đề Table of Figures). Mặc định `en`. */
+  language?: DocumentLanguage
   /**
    * FLF-378 (luồng C, C2.5): file là **mẫu** của dự án mới — hướng dẫn, ví dụ, ngữ cảnh của mẫu không lọt vào bản in: mục
    * chưa có nội dung bỏ đoạn thân của mẫu; bảng mẫu không được điền giữ hàng tiêu đề + style, bỏ dòng mẫu.
@@ -333,7 +337,7 @@ export async function writeTemplateDocx(
           else out.push(...listParagraphs(xml, ctx, listFormat, tableRowsAsListItems(block), true))
           break
         }
-        case "image": out.push(...await image(pkg, xml, doc, block, drawingIds)); break
+        case "image": out.push(...await image(pkg, xml, doc, block, drawingIds, sourceOptions.language, styles)); break
         case "page_break": break // Source page/section breaks are authoritative.
       }
     }
@@ -552,6 +556,14 @@ export async function writeTemplateDocx(
   // paragraphs must not acquire extra bookmarks in the exported package.
   const addedIds = new Set(wAll(xml, "bookmarkStart").filter((b) => !originalBookmarkIds.has(wAttr(b, "id"))).map((b) => wAttr(b, "id")))
   for (const local of ["bookmarkStart", "bookmarkEnd"]) for (const bookmark of wAll(xml, local)) if (addedIds.has(wAttr(bookmark, "id"))) bookmark.parentNode?.removeChild(bookmark)
+  // Tên hình FlintFlow đánh số theo thứ tự tài liệu (đếm cả tên hình SEQ của khách như Word); có hình FlintFlow mà file chưa có
+  // danh mục hình ⇒ thêm Table of Figures sau mục lục
+  const figures = numberFigureCaptions(xml)
+  if (figures.ours > 0 && insertTableOfFigures(xml, figures.entries, sourceOptions.language)) await requestFieldUpdate(pkg)
+  // Danh mục hình / bảng của file (Table of Figures, Table of Tables): dựng lại từ tên hình / tên bảng của bản đang xuất, bấm tới đúng
+  // chỗ — gọi sau bước gỡ bookmark tạm ở trên vì bookmark của tên hình / tên bảng phải ở lại. Số trang ghi sẵn ở `writeProjectDocx`
+  // (`figure-table-list-pages.ts`), không nhờ Word cập nhật trường lúc mở: mục lục file Google Docs sẽ bị dựng lại thành rỗng
+  refreshFigureTableLists(xml)
   const lineage = exportLineage(doc)
   await writeStamp(pkg, { project_id: doc.projectId, version: doc.version, source: doc.source, base_version: lineage.base, kind: lineage.release ? "release" : "draft", project_code: projectCode(doc.projectId) })
   return pkg.toBuffer()
@@ -997,7 +1009,7 @@ function columnKey(header: string): string {
   return header.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim()
 }
 
-async function image(pkg: DocxPackage, xml: Document, doc: RenderedDocument, block: Extract<Block, { type: "image" }>, drawingIds: { next: number }): Promise<Element[]> {
+async function image(pkg: DocxPackage, xml: Document, doc: RenderedDocument, block: Extract<Block, { type: "image" }>, drawingIds: { next: number }, language: DocumentLanguage | undefined, styles: Document | null): Promise<Element[]> {
   const scratch = await parseDocument(await writeDocx({ ...doc, flagsAppendix: undefined, sections: [{ id: "image", number: "", heading: "Image", level: 1, blocks: [block] }] }))
   const imageBlock = scratch.blocks.find((b) => b.kind === "image")
   if (!imageBlock) return unavailable("Image drawing could not be generated")
@@ -1020,7 +1032,10 @@ async function image(pkg: DocxPackage, xml: Document, doc: RenderedDocument, blo
   }
   const wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
   for (const prop of Array.from(p.getElementsByTagNameNS(wp, "docPr"))) prop.setAttribute("id", String(drawingIds.next++))
-  return [p, ...(block.caption ? [paragraph(xml, [{ text: block.caption }])] : [])]
+  if (!block.caption) return [p]
+  // Tên hình FlintFlow `Figure NN - <tên>` dưới ảnh; số ghi ở `numberFigureCaptions` theo thứ tự tài liệu khi xong mọi mục
+  keepWithNext(xml, p)
+  return [p, figureCaptionParagraph(xml, block.caption, language, styles)]
 }
 
 /** Replace across split runs while preserving every run's properties and surrounding text. */

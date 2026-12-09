@@ -90,6 +90,7 @@ import {
 } from "./run-state.service.js"
 import type { z } from "zod"
 import { runErrorOf } from "./pipeline-error-code.js"
+import { blockingFlags } from "../spine/flag-blocking.js"
 
 type GateAction = z.infer<typeof gateActionSchema>
 
@@ -178,7 +179,7 @@ export interface ResumeAnswers {
 export const defaultStepRunnerDeps = (signal?: AbortSignal): StepRunnerDeps => ({
   draftExecutor: (actionType, input, projectId, userId, options) => executeAiAction<OpTransaction>(actionType, input, projectId, userId, { ...options, signal }),
   elicitExecutor: (input, projectId, userId) => executeAiAction<ElicitOutput>(ActionType.ELICIT, input, projectId, userId, { signal }),
-  reviewExecutor: (input, projectId, userId) => executeAiAction<ReviewOutput>(ActionType.REVIEW, input, projectId, userId, { signal }),
+  reviewExecutor: (input, projectId, userId, actionType = ActionType.REVIEW) => executeAiAction<ReviewOutput>(actionType, input, projectId, userId, { signal }),
   consistencyExecutor: (input, projectId, userId) => executeAiAction<ReviewOutput>(ActionType.CONSISTENCY_PASS, input, projectId, userId, { signal }),
   assembleDocument: async (projectId, spineVersion) => {
     const project = await Project.findById(projectId, { name: 1 }).lean()
@@ -1565,7 +1566,7 @@ export const runRenderReviewPhase = async (
   const { spine: spineBeforeCheck } = await refresh(projectId)
   const flagsResult = await flagsService.recompute(projectId, { by: userId, atBaseline: nextStepOf(spineBeforeCheck)?.phase === S9_PHASE })
   spineVersion = flagsResult.checked_at_version
-  const redOpen = flagsResult.flags.filter((f) => f.level === "red" && f.resolved_at === null).length
+  const redOpen = blockingFlags(flagsResult.flags).length
   const yellowOpen = flagsResult.flags.filter((f) => f.level === "yellow" && f.resolved_at === null).length
   const { spine: spineAfterCheck } = await refresh(projectId)
   const newAssumptions = spineAfterCheck.assumptions
@@ -1797,7 +1798,7 @@ export const runStep = async (
 
     // Mốc để gate nói được "cờ đỏ 3 → 2" và "3 giả định mới" (WP-5, BUG-13)
     const flagsBefore = {
-      red: spine.flags.filter((f) => f.level === "red" && f.resolved_at === null).length,
+      red: blockingFlags(spine.flags).length,
       yellow: spine.flags.filter((f) => f.level === "yellow" && f.resolved_at === null).length
     }
     const knownAssumptionIds = new Set(spine.assumptions.map((a) => a.id))

@@ -43,7 +43,17 @@ export const AI_ERROR_CODES: ReadonlySet<string> = new Set(["AI_PROVIDER_ERROR",
 export const isAiErrorCode = (code: string | null | undefined): boolean => code != null && AI_ERROR_CODES.has(code)
 
 /** `error` ghi vào run-state: cùng mã với sự kiện SSE, câu đã làm sạch cho người dùng (FLF-247). */
-export const runErrorOf = (err: unknown): { code: string; message: string } => ({
+export const runErrorOf = (err: unknown): { code: string; message: string; meta?: { cost: number; available: number } } => ({
   code: err instanceof ApiError ? err.code : err instanceof AiActionError ? toPipelineErrorCode(err) : "UNKNOWN",
-  message: clientErrorMessage(err)
+  message: clientErrorMessage(err),
+  // FLF-537: lượt dừng vì hết credit nhớ số cần / còn ⇒ mở lại trang vẫn nói đúng, và nạp đủ rồi thì thôi coi là đang dừng
+  ...creditMetaOf(err)
 })
+
+/** FLF-537: lỗi hết credit mang `{ cost, available }` (chi tiết của lượt giữ chỗ) ⇒ gửi kèm sự kiện `error` cho hộp hết credit. */
+export const creditMetaOf = (err: unknown): { meta?: { cost: number; available: number } } => {
+  const details = err instanceof AiActionError || err instanceof ApiError ? (err as { details?: unknown; meta?: unknown }) : null
+  const raw = (details?.details ?? details?.meta) as Record<string, unknown> | undefined
+  if (toPipelineErrorCode(err) !== "INSUFFICIENT_CREDIT" || !raw) return {}
+  return typeof raw.cost === "number" && typeof raw.available === "number" ? { meta: { cost: raw.cost, available: raw.available } } : {}
+}

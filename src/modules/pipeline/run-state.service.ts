@@ -17,7 +17,7 @@
 
 import { randomUUID } from "node:crypto"
 import mongoose from "mongoose"
-import { StepRun, type RunPauseReason, type RunStage, type RunStatus } from "./run-state.model.js"
+import { RUN_PAUSE_REASONS, StepRun, type RunPauseReason, type RunStage, type RunStatus } from "./run-state.model.js"
 import { isAiErrorCode } from "./pipeline-error-code.js"
 
 export type { RunStage, RunStatus }
@@ -25,6 +25,11 @@ import { ApiError } from "../../shared/utils/api-error.js"
 import { RUN_CANCELLED_REASON, STEP_NOT_RUNNABLE } from "./step-runner.errors.js"
 import type { ModelQuestion } from "./question-shape.js"
 import { isPhaseUnit, isRegisteredStep } from "./step-registry.js"
+import { Project } from "../project/project.model.js"
+import { CreditWallet } from "../credits/credit-wallet.model.js"
+
+/** Lỗi cuối của lượt; hết credit thì kèm `meta: { cost, available }` (FLF-537). */
+export type RunError = { code: string; message: string; meta?: { cost: number; available: number } }
 
 /** Khoá hết hạn sau ngần này nếu không có nhịp heartbeat nào — lượt chết không giữ step quá lâu. */
 export const LOCK_TTL_MS = 45_000
@@ -76,7 +81,7 @@ export interface RunStateDoc {
   /** Sự kiện `phase_gate` (cổng chốt cuối giai đoạn); null với bước lẻ hoặc bước im. */
   phase_gate: unknown | null
   events: unknown[]
-  error: { code: string; message: string } | null
+  error: RunError | null
   /** FLF-332: `ai_error` ⇒ lượt gãy vì AI lỗi, bước tạm dừng chờ "Thử lại ngay / Để sau". */
   paused_reason: RunPauseReason | null
   pending_answer: PendingAnswerState | null
@@ -99,7 +104,7 @@ const toDoc = (raw: Record<string, unknown>): RunStateDoc => ({
   gate_payload: raw.gate_payload ?? null,
   phase_gate: raw.phase_gate ?? null,
   events: (raw.events as unknown[] | null) ?? [],
-  error: (raw.error as { code: string; message: string } | null) ?? null,
+  error: (raw.error as RunError | null) ?? null,
   paused_reason: (raw.paused_reason as RunPauseReason | null | undefined) ?? null,
   pending_answer: (raw.pending_answer as PendingAnswerState | null | undefined) ?? null
 })
@@ -218,7 +223,7 @@ export interface PatchRun {
   questions?: unknown[] | null
   gate_payload?: unknown | null
   phase_gate?: unknown | null
-  error?: { code: string; message: string } | null
+  error?: RunError | null
   pending_answer?: PendingAnswerState | null
   /** Nhả khoá ngay (lượt chuyển sang chờ trả lời) thay vì gia hạn. */
   release?: boolean
@@ -275,7 +280,9 @@ export const finishRun = async (projectId: string, stepId: string, runId: string
     if (patch[key] !== undefined) set[key] = patch[key]
   }
   // FLF-332: gãy vì AI lỗi ⇒ bước tạm dừng "để sau" (mở lại trang vẫn thấy banner); lý do khác ⇒ không phải tạm dừng
-  set.paused_reason = status === "interrupted" && isAiErrorCode(patch.error?.code) ? "ai_error" : null
+  // FLF-537: gãy vì hết credit ⇒ tạm dừng "credits": phần bước đã viết được giữ (resume không revert), nạp xong bấm Chạy tiếp
+  set.paused_reason =
+    status !== "interrupted" ? null : isAiErrorCode(patch.error?.code) ? "ai_error" : patch.error?.code === CREDIT_ERROR_CODE ? "credits" : null
   if (useMemory()) {
     const doc = memory.get(memoryKey(projectId, stepId))
     if (doc && doc.run_id === runId) Object.assign(doc, set)
@@ -317,22 +324,45 @@ export const getRunState = async (projectId: string, stepId: string): Promise<Ru
  * không thuộc bước nào. Lọc mỗi `isRegisteredStep` thì lượt đó bị bỏ, và rớt kết nối giữa lúc nó đang chờ là user
  * mở lại trang không thấy câu nào — câu vẫn nằm trong run-state, chỉ không ai lấy ra được.
  */
+const CREDIT_ERROR_CODE = "INSUFFICIENT_CREDIT"
+const isPausedReason = (value: unknown): boolean => (RUN_PAUSE_REASONS as readonly unknown[]).includes(value)
+
 export const getActiveRun = async (projectId: string): Promise<RunStateDoc | null> => {
   // FLF-332: lượt gãy vì AI lỗi vẫn "sống" với người dùng — bước tạm dừng chờ Thử lại ngay / Để sau, mở lại trang phải thấy
-  const liveOrPaused = (d: Record<string, unknown>): boolean => !STALE_STATUSES.includes(d.status as RunStatus) || d.paused_reason === "ai_error"
+  const liveOrPaused = (d: Record<string, unknown>): boolean => !STALE_STATUSES.includes(d.status as RunStatus) || isPausedReason(d.paused_reason)
   const docs = useMemory()
     ? [...memory.values()]
         .filter((d) => String(d.projectId) === projectId && liveOrPaused(d))
         .sort((a, b) => new Date(b.last_event_at as Date).getTime() - new Date(a.last_event_at as Date).getTime())
         .slice(0, 5)
-    : ((await StepRun.find({ projectId: asObjectId(projectId), $or: [{ status: { $nin: [...STALE_STATUSES] } }, { status: "interrupted", paused_reason: "ai_error" }] } as never)
+    : ((await StepRun.find({ projectId: asObjectId(projectId), $or: [{ status: { $nin: [...STALE_STATUSES] } }, { status: "interrupted", paused_reason: { $in: [...RUN_PAUSE_REASONS] } }] } as never)
         .sort({ last_event_at: -1 })
         .limit(5)
         .lean()) as Record<string, unknown>[])
   const candidates = docs.map(toDoc).filter((d) => isRegisteredStep(d.step_id) || isPhaseUnit(d.step_id))
   const alive = candidates.find((d) => d.status !== "interrupted" && (d.status !== "running" || new Date(d.locked_until).getTime() > Date.now()))
-  // Lượt tạm dừng vì AI lỗi chỉ được trả khi không còn lượt nào đang sống (FLF-332)
-  return alive ?? candidates.find((d) => d.status === "interrupted" && d.paused_reason === "ai_error") ?? null
+  if (alive) return alive
+  // Lượt tạm dừng chỉ được trả khi không còn lượt nào đang sống (FLF-332). Hết credit mà ví nay đã đủ ⇒ thôi coi là dừng (FLF-537)
+  for (const d of candidates) {
+    if (d.status !== "interrupted" || !isPausedReason(d.paused_reason)) continue
+    if (d.paused_reason === "credits" && !(await walletStillShort(projectId, d.error))) continue
+    return d
+  }
+  return null
+}
+
+/** Ví của tổ chức sở hữu dự án còn thiếu cho lượt đã gãy (không biết số cần ⇒ coi là thiếu khi còn < 1). Không đọc được ⇒ vẫn coi là thiếu. */
+const walletStillShort = async (projectId: string, error: RunError | null): Promise<boolean> => {
+  if (useMemory()) return true
+  try {
+    const project = (await Project.findById(projectId, { organizationId: 1 }).lean()) as { organizationId?: unknown } | null
+    if (!project?.organizationId) return true
+    const wallet = await CreditWallet.findOne({ organizationId: project.organizationId }).lean()
+    const available = wallet ? wallet.balance - wallet.reserved : 0
+    return available < Math.max(1, error?.meta?.cost ?? 1)
+  } catch {
+    return true
+  }
 }
 
 /** Gửi Lead duyệt khi còn lượt soạn đang chạy. */
@@ -364,6 +394,15 @@ export const isAwaitingUser = async (projectId: string, stepId: string): Promise
   const doc = await getRunState(projectId, stepId)
   if (doc === null) return false
   return (doc.status === "waiting_answer" && doc.pending_answer !== null) || doc.status === "gate"
+}
+
+/**
+ * Bước dừng vì hết credit (FLF-537): không phải "bỏ dở" — resume không revert phần đã viết, nạp xong chạy lại bước tiếp từ nội
+ * dung đang có.
+ */
+export const isCreditPaused = async (projectId: string, stepId: string): Promise<boolean> => {
+  const doc = await getRunState(projectId, stepId)
+  return doc !== null && doc.status === "interrupted" && doc.paused_reason === "credits"
 }
 
 export interface CancelResult {

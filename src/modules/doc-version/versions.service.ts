@@ -28,6 +28,7 @@ import type { CompareResponse, DocVersionDto } from "./doc-version.dto.js"
 import type { IDocVersion } from "./doc-version.model.js"
 import { fileBlocksOfVersion, listDocVersions, requireDocVersion } from "./doc-version.service.js"
 import { projectCode } from "../project/project-code.js"
+import { figureTableListPagesMissing } from "../render/figure-table-list-pages.js"
 import { isStableDocVersion, versionFileName, versionLineage, type VersionLineage } from "./versioning.js"
 
 /**
@@ -197,6 +198,8 @@ const fixedVersionFile = async (projectId: string, projectName: string, v: IDocV
   const rendered = await renderVersionFile(projectId, projectName, parsed.data, {
     version: v.version, stampSource: v.kind, templateSource: v.template_source, recordChanges: v.record_snapshot ?? [], versionCreatedAt: v.createdAt
   })
+  // Danh mục hình / bảng chưa ghi được số trang (Gotenberg không dàn trang được) ⇒ trả file nhưng không cache: lần tải sau thử lại
+  if (await figureTableListPagesMissing(rendered)) return rendered
   const ref = await docFileStore().save(rendered, {
     projectId, kind: "version", name: `${v.version}_${FIXED_TEMPLATE_RENDERER_REVISION}`
   })

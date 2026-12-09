@@ -15,6 +15,8 @@ export enum ActionType {
   REVISION = "revision",
   DISCOVERY_STEP = "discovery_step",
   CONSISTENCY_PASS = "consistency_pass",
+  /** S-9.2 lần gọi riêng cho mâu thuẫn nghiệp vụ (cờ đỏ khi trích được hai phía), kèm bản luật đầy đủ của cả SRS. */
+  REVIEW_CONFLICTS = "review_conflicts",
   GLOSSARY_SCAN = "glossary_scan",
   RECONCILE = "reconcile",
   CHANGE_INSTRUCTION = "change_instruction",
@@ -84,6 +86,7 @@ export const SKILL_BY_ACTION_TYPE: Readonly<Partial<Record<ActionType, string>>>
   [ActionType.RENDER_FIX]: "plantuml-conventions",
   [ActionType.REVIEW]: "review-section",
   [ActionType.CONSISTENCY_PASS]: "review-section",
+  [ActionType.REVIEW_CONFLICTS]: "review-conflicts",
   [ActionType.RECONCILE]: "apply-change-op",
   [ActionType.CHANGE_INSTRUCTION]: "apply-change-op",
   [ActionType.IMPORT_EXTRACT_FIELDS]: "import-extract",
