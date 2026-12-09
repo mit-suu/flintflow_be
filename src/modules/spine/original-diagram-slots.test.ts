@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { spineSchema } from "./spine.schema.js"
 import type { CustomBlock, CustomSection, Spine } from "./spine.types.js"
-import { isOriginalStale, originalDiagramValue, originalSlots, scopeOf, slotKey } from "./original-diagram.js"
+import { fileDiagramKinds, isOriginalStale, originalDiagramValue, originalSlots, scopeOf, slotKey } from "./original-diagram.js"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const FIXTURE: Spine = spineSchema.parse(JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../fixtures/spine-fixture-19-screens.json"), "utf8")))
@@ -133,5 +133,26 @@ describe("FLF-511: originalSlots", () => {
     const spine = clone()
     spine.custom_sections = [section("CS01", [caption("văn xuôi")])]
     expect(originalSlots(spine)).toEqual([])
+  })
+})
+
+describe("FLF-511: fileDiagramKinds - loại sơ đồ file upload đã có, theo ảnh gốc nhận diện lúc import", () => {
+  const fn = FIXTURE.functions[0].id
+  const withSections = (...sections: CustomSection[]): Spine => ({ ...clone(), custom_sections: sections })
+
+  it("không có ảnh gốc sequence / activity / class ⇒ rỗng (use case, ERD thường không tính)", () => {
+    const spine = withSections(
+      section("CS01", [imageBlock(originalDiagramValue(FIXTURE, "usecase", null)), caption("Figure 2 - Use Case Diagram")]),
+      section("CS02", [imageBlock(originalDiagramValue(FIXTURE, "erd", null)), caption("Figure 9 - Entity Relationship Diagram")])
+    )
+    expect(fileDiagramKinds(spine)).toEqual([])
+  })
+
+  it("ảnh gốc sequence ⇒ sequence; ảnh ERD chú thích class diagram ⇒ class", () => {
+    const spine = withSections(
+      section("CS01", [imageBlock(originalDiagramValue(FIXTURE, "sequence", fn)), caption("Figure 12 - Sequence Diagram - Sign in")]),
+      section("CS02", [imageBlock(originalDiagramValue(FIXTURE, "erd", null)), caption("Figure 9 - Class Diagram")])
+    )
+    expect(fileDiagramKinds(spine)).toEqual(["class", "sequence"])
   })
 })

@@ -436,6 +436,30 @@ describe("readBlocks - bổ sung P4", () => {
     ])
   })
 
+  it("ảnh gõ chung đoạn với heading ⇒ block heading (không mang ảnh) + block ảnh ngay sau, cùng mục của heading", async () => {
+    const blip = (rid: string) => `<w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:embed="${rid}"/></w:drawing></w:r>`
+    const pkg = await DocxPackage.load(
+      await makeDocx({
+        body:
+          `<w:p><w:pPr><w:pStyle w:val="Heading3"/></w:pPr><w:r><w:t>2.2.1 Diagram(s)</w:t></w:r>${blip("rIdImg1")}</w:p>` +
+          `<w:p>${blip("rIdImg2")}<w:r><w:br/></w:r><w:r><w:t>Figure 3 - Use Case Diagram - Grower</w:t></w:r></w:p>`,
+        extraDocRels: imageRel("rIdImg1", "image45.png") + imageRel("rIdImg2", "image57.png")
+      })
+    )
+    const blocks = await readBlocks(pkg)
+    const expected = [
+      ["heading", "2.2.1 Diagram(s)", null, [], false],
+      ["image", "", "word/media/image45.png", ["2.2.1 Diagram(s)"], false],
+      ["image", "", "word/media/image57.png", ["2.2.1 Diagram(s)"], true],
+      ["caption", "Figure 3 - Use Case Diagram - Grower", null, ["2.2.1 Diagram(s)"], false]
+    ]
+    expect(blocks.map((b) => [b.kind, b.text.trim(), b.image_ref, b.heading_path, !!b.tail])).toEqual(expected)
+    // Ảnh của heading thành đoạn riêng (writer điền mục không gặp heading chung đoạn); đọc lại bản đã lưu ra đúng dàn đó
+    expect(blocks.some((b) => b.tail && b.element === blocks[0].element)).toBe(false)
+    const again = await readBlocks(await DocxPackage.load(await pkg.toBuffer()))
+    expect(again.map((b) => [b.kind, b.text.trim(), b.image_ref, b.heading_path, !!b.tail])).toEqual(expected)
+  })
+
   it("ảnh nhận bookmark neo nằm ngoài w:p ngay trước nó", async () => {
     const blocks = await readBlocks(
       await load(`<w:bookmarkStart w:id="0" w:name="_ff_B0003"/><w:bookmarkEnd w:id="0"/><w:p><w:r><w:drawing/></w:r></w:p>` + p("Sau ảnh"))

@@ -27,6 +27,7 @@
 import type { Actor, FunctionInteraction, Spine, SpineFunction } from "../../spine/spine.types.js"
 import { CONTROL_LIFELINE, SYSTEM_LIFELINE } from "../../spine/spine.schema.js"
 import { DEFAULT_SEQUENCE_LEVEL } from "../../../shared/diagram/sequence-level.js"
+import { notFromFile } from "../../../shared/diagram/erd-notation.js"
 import type { RenderedPart, Renderer } from "./common.js"
 import { alias, byId, label, puml } from "./common.js"
 import { DIAGRAM_LABELS, type DiagramLabels } from "./labels.js"
@@ -274,8 +275,10 @@ export const componentSequenceSource = (spine: Spine, fn: SpineFunction, labels:
 
 export const renderSequence: Renderer = (spine, _ownerId, labels = DIAGRAM_LABELS.en, context = {}): RenderedPart[] => {
   const component = (context.sequenceLevel ?? DEFAULT_SEQUENCE_LEVEL) === "component"
+  // FLF-511: dự án upload — function có sẵn trong file không có sequence diagram (file không có thì 0.1 không in thêm)
+  const drawn = notFromFile("sequence", context)
   return byId(spine.functions)
-    .filter((fn) => needsSequence(fn, spine.actors))
+    .filter((fn) => drawn(fn.id) && needsSequence(fn, spine.actors))
     .map((fn) => ({
       kind: "sequence" as const,
       section: `function:${fn.id}`,

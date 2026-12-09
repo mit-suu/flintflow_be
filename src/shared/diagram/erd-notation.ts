@@ -28,6 +28,47 @@ export interface RenderContext {
   sequenceDiagram?: boolean
   /** FLF-441: `false` ⇒ mẫu của dự án không phải IEEE ⇒ không vẽ State Machine Diagram. Thiếu ⇒ vẽ. */
   stateMachine?: boolean
+  /**
+   * Use case có sẵn trong file upload (Spine của baseline `imported`; đang import thì mọi use case hiện có). Có ⇒ hình use case
+   * "Other" (use case ngoài mọi ảnh gốc) không gồm chúng: ảnh gốc của file không vẽ thì FlintFlow không vẽ thêm, bản 0.1 giữ đúng
+   * file (FLF-511, FLF-361). Chỉ use case thêm sau import (CR) mà chưa có hình mới vào "Other". Thiếu ⇒ như cũ.
+   */
+  fileUseCaseIds?: readonly string[]
+  /**
+   * Entity có sẵn trong file upload (cùng nguồn với `fileUseCaseIds`). Có ⇒ class diagram chỉ vẽ cho feature có entity thêm sau
+   * import (CR): file không có class diagram thì bản 0.1 không in thêm hình FlintFlow. Thiếu ⇒ như cũ.
+   */
+  fileEntityIds?: readonly string[]
+  /** Function có sẵn trong file upload (cùng nguồn với `fileUseCaseIds`): sequence diagram chỉ vẽ cho function thêm sau import. */
+  fileFunctionIds?: readonly string[]
+  /**
+   * Loại sơ đồ mỗi chủ một hình (class, sequence, activity) mà file upload đã có — theo ảnh gốc nhận diện lúc import
+   * (`original-diagram.ts#fileDiagramKinds`).
+   * Loại có trong file ⇒ vẽ, sửa như dự án thường; chỉ loại file không có mới không tự thêm cho phần tử của file.
+   */
+  fileDiagramKinds?: readonly string[]
+}
+
+/**
+ * Hình mỗi chủ một hình (FLF-511): sequence (function), activity (use case), state machine (entity). Dự án upload mà file KHÔNG
+ * có loại đó ⇒ id chủ có sẵn trong file — chủ đó không được vẽ, bản 0.1 không in thêm hình FlintFlow; CR thêm chủ mới thì có
+ * hình. File có loại đó (`fileDiagramKinds`) hoặc dự án không upload ⇒ `undefined` (vẽ như cũ).
+ */
+export const fileOwnerIds = (kind: string, context: RenderContext): readonly string[] | undefined => {
+  if (context.fileDiagramKinds?.includes(kind)) return undefined
+  return kind === "sequence" ? context.fileFunctionIds : kind === "activity" ? context.fileUseCaseIds : kind === "state_machine" ? context.fileEntityIds : undefined
+}
+
+/** Class diagram (mỗi feature một hình): entity của file không sinh hình khi file không có class diagram. */
+export const fileClassEntityIds = (context: RenderContext): readonly string[] | undefined =>
+  context.fileDiagramKinds?.includes("class") ? undefined : context.fileEntityIds
+
+/** Lọc chủ của hình theo `fileOwnerIds`: bỏ chủ có sẵn trong file. */
+export const notFromFile = (kind: string, context: RenderContext): ((ownerId: string) => boolean) => {
+  const ids = fileOwnerIds(kind, context)
+  if (!ids) return () => true
+  const fromFile = new Set(ids)
+  return (ownerId) => !fromFile.has(ownerId)
 }
 
 export const toErdNotation = (value: unknown): ErdNotation | null =>

@@ -14,6 +14,7 @@ import { requestFieldUpdate } from "../template-migration/ooxml-transplant.js"
 import { SOURCE_GROUP } from "./layout-sections.js"
 import { WRITER_TEXT, type DocumentLanguage } from "./labels.js"
 import { figureCaptionParagraph, insertTableOfFigures, keepWithNext, numberFigureCaptions } from "./figure-numbering.js"
+import { refreshFigureTableLists } from "./figure-table-list-docx.js"
 
 const TEMPLATE_LAYOUT_UNAVAILABLE = "TEMPLATE_LAYOUT_UNAVAILABLE"
 
@@ -559,6 +560,10 @@ export async function writeTemplateDocx(
   // danh mục hình ⇒ thêm Table of Figures sau mục lục
   const figures = numberFigureCaptions(xml)
   if (figures.ours > 0 && insertTableOfFigures(xml, figures.entries, sourceOptions.language)) await requestFieldUpdate(pkg)
+  // Danh mục hình / bảng của file (Table of Figures, Table of Tables): dựng lại từ tên hình / tên bảng của bản đang xuất, bấm tới đúng
+  // chỗ — gọi sau bước gỡ bookmark tạm ở trên vì bookmark của tên hình / tên bảng phải ở lại. Số trang ghi sẵn ở `writeProjectDocx`
+  // (`figure-table-list-pages.ts`), không nhờ Word cập nhật trường lúc mở: mục lục file Google Docs sẽ bị dựng lại thành rỗng
+  refreshFigureTableLists(xml)
   const lineage = exportLineage(doc)
   await writeStamp(pkg, { project_id: doc.projectId, version: doc.version, source: doc.source, base_version: lineage.base, kind: lineage.release ? "release" : "draft", project_code: projectCode(doc.projectId) })
   return pkg.toBuffer()

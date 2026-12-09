@@ -364,6 +364,20 @@ describe("FLF-511 renderer một hình mỗi chỗ hình gốc", () => {
     expect(parts.flatMap((p) => p.members ?? [])).not.toContain("UC-GONE")
   })
 
+  it("use case có sẵn trong file (ảnh gốc không vẽ) ⇒ không vẽ thêm hình `orphan`; chỉ use case thêm sau import mới vào hình bổ sung", () => {
+    const all = FIXTURE.use_cases.map((u) => u.id)
+    const spine = fap(undefined, [all.slice(2, 3), all.slice(3)])
+    // Đang import / bản 0.1: mọi use case là của file ⇒ chỉ các chỗ hình gốc, không có "Other"
+    const imported = renderKind(spine, "usecase", null, { fileUseCaseIds: all })
+    expect(imported.map((p) => p.owner_id)).toEqual(["CS03:0", "CS04:0", "CS04:1"])
+    // Sau import, CR thêm use case chưa có hình (all[0] không thuộc file) ⇒ hình bổ sung chỉ có use case đó
+    const afterCr = renderKind(spine, "usecase", null, { fileUseCaseIds: all.slice(1) })
+    expect(afterCr[afterCr.length - 1]).toMatchObject({ owner_id: "orphan", members: [all[0]] })
+    // Tập use case của file đổi ⇒ hash đổi (hình "Other" cũ của dự án đã import được vẽ lại); thiếu context ⇒ hash như cũ
+    expect(imported[1].source_hash).not.toBe(afterCr[1].source_hash)
+    expect(renderKind(spine, "usecase")[1].source_hash).not.toBe(imported[1].source_hash)
+  })
+
   it("chỗ lớn không bị trần 20/30: 45 use case một chỗ ⇒ không tách chỉ vì trần; tách chỉ khi bố cục không đạt, các phần cùng chủ", () => {
     const big = mutate((s) => {
       s.use_cases = Array.from({ length: 45 }, (_, i) => uc(i + 1, { function_ids: ["FN001"] }))

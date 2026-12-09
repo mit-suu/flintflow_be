@@ -26,6 +26,7 @@ import { templateSectionOwnerSteps } from "./template-step-headings.js"
 import { isPlaceholderText } from "./template-markers.js"
 import { splitHeadingNumber } from "./text-similarity.js"
 import { isOutOfScopeHeading } from "./out-of-scope.js"
+import { isFigureTableListHeading, normalizeHeadingTitle } from "../../shared/utils/figure-table-lists.js"
 
 export type TargetSectionStatus = "present" | "missing" | "out_of_scope"
 export type TemplateIntent = "fixed" | "free"
@@ -59,21 +60,15 @@ const DERIVED_SECTIONS: ReadonlySet<string> = new Set(["fixed:I"])
 const NON_DRAFT_TITLES: ReadonlySet<string> = new Set(
   ["table of contents", "table of contents and index", "contents", "mục lục", "cover", "cover page", "title page", "trang bìa", "bìa"]
 )
-/**
- * Danh mục hình / bảng Word tự sinh: còn trống thì không phải mục cần soạn. Không đưa vào `isDerivedHeading` vì AI rà soát dùng hàm
- * đó loại khối mà không kiểm nội dung — "Danh mục bảng" khách tự viết tay vẫn phải được rà.
- */
-const FIGURE_TABLE_LIST_TITLES: ReadonlySet<string> = new Set([
-  "table of figures", "table of tables", "list of figures", "list of tables", "list of illustrations",
-  "danh mục hình", "danh mục hình ảnh", "danh mục bảng", "danh mục bảng biểu", "danh sách hình", "danh sách bảng"
-])
-const normalizeTitle = (text: string): string =>
-  text.trim().replace(/^[\dIVXivx]+(\.[\dIVXivx]+)*\.?\s+/, "").replace(/\s+/g, " ").normalize("NFC").toLowerCase()
 /** FLF-454: mục tự sinh (Record of Changes, bìa, mục lục): nội dung dẫn xuất, không phải yêu cầu ⇒ AI không rà. */
 export const isDerivedHeading = (sectionId: string, headingText: string): boolean =>
-  DERIVED_SECTIONS.has(sectionId) || NON_DRAFT_TITLES.has(normalizeTitle(headingText))
+  DERIVED_SECTIONS.has(sectionId) || NON_DRAFT_TITLES.has(normalizeHeadingTitle(headingText))
+/**
+ * Danh mục hình / bảng Word tự sinh (`isFigureTableListHeading`): còn trống thì không phải mục cần soạn. Không đưa vào
+ * `isDerivedHeading` vì AI rà soát dùng hàm đó loại khối mà không kiểm nội dung — "Danh mục bảng" khách tự viết tay vẫn phải được rà.
+ */
 export const isNonDraftHeading = (sectionId: string, headingText: string): boolean =>
-  isDerivedHeading(sectionId, headingText) || FIGURE_TABLE_LIST_TITLES.has(normalizeTitle(headingText)) || isPlaceholderHeading(sectionId, headingText)
+  isDerivedHeading(sectionId, headingText) || isFigureTableListHeading(headingText) || isPlaceholderHeading(sectionId, headingText)
 
 /**
  * FLF-411: heading chỗ điền của mẫu ("4.2.4 …", "5.3 …") không phải mục cần soạn / mục bắt buộc. Khung tính năng / chức năng

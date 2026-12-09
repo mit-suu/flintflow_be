@@ -9,6 +9,7 @@
  */
 
 import { Scene } from "../../../shared/diagram/svg-scene.js"
+import { notFromFile } from "../../../shared/diagram/erd-notation.js"
 import type { Entity, EntityTransition } from "../../spine/spine.types.js"
 import type { RenderedPart, Renderer } from "./common.js"
 import { byId, svgPart } from "./common.js"
@@ -46,9 +47,10 @@ const meta = (entityId: string): Pick<RenderedPart, "kind" | "section" | "owner_
   owner_id: entityId
 })
 
-export const renderStateMachine: Renderer = (spine, _ownerId, labels = DIAGRAM_LABELS.en) =>
+// FLF-511: dự án upload — entity có sẵn trong file không có state machine diagram (`notFromFile`)
+export const renderStateMachine: Renderer = (spine, _ownerId, labels = DIAGRAM_LABELS.en, context = {}) =>
   byId(spine.entities)
-    .filter((e) => (e.states ?? []).length > 0)
+    .filter((e) => (e.states ?? []).length > 0 && notFromFile("state_machine", context)(e.id))
     .map((entity) => {
       const title = labels.stateMachineTitle(clean(entity.name) || entity.id)
       const scene = layoutStateMachine(stateMachineInput(entity))

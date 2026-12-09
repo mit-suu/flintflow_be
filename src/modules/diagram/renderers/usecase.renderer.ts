@@ -399,7 +399,7 @@ const meta = (section: string, ownerId: string | null = null): Pick<RenderedPart
 /** Chủ của các phần use case nằm ngoài `members` của mọi chỗ. */
 export const ORPHAN_SLOT_OWNER = "orphan"
 
-export const renderUseCase: Renderer = (source, _ownerId, labels = DIAGRAM_LABELS.en) => {
+export const renderUseCase: Renderer = (source, _ownerId, labels = DIAGRAM_LABELS.en, context = {}) => {
   // FLF-375: luật actor `User` cho use case đăng nhập dùng chung áp lúc vẽ, không đổi dữ liệu của file (drawn-user.ts)
   const spine = withDrawnUser(source)
   const actors = new Map(spine.actors.map((a) => [a.id, a]))
@@ -475,8 +475,10 @@ export const renderUseCase: Renderer = (source, _ownerId, labels = DIAGRAM_LABEL
       useCases.forEach((u) => covered.add(u.id))
       if (useCases.length > 0) drawGroup({ key: `slot:${slot.key}`, name: slot.caption || system, useCases }, slot.caption, slot.key)
     }
-    // Use case chưa thuộc chỗ nào (CR thêm mà chưa gán hình): vẽ bổ sung ở cuối, render tài liệu in sau chỗ use case cuối cùng
-    const orphans = byId(spine.use_cases.filter((u) => !covered.has(u.id)))
+    // Use case chưa thuộc chỗ nào (CR thêm mà chưa gán hình): vẽ bổ sung ở cuối, render tài liệu in sau chỗ use case cuối cùng.
+    // Use case có sẵn trong file mà ảnh gốc không vẽ thì không vẽ thêm: bản 0.1 giữ đúng file (`RenderContext.fileUseCaseIds`)
+    const fromFile = new Set(context.fileUseCaseIds ?? [])
+    const orphans = byId(spine.use_cases.filter((u) => !covered.has(u.id) && !fromFile.has(u.id)))
     if (orphans.length > 0) drawGroup({ key: `slot:${ORPHAN_SLOT_OWNER}`, name: labels.otherGroup, useCases: orphans }, "", ORPHAN_SLOT_OWNER)
     // File không có chỗ phân cấp nào mà actor vẫn có `parent_id` ⇒ vẫn một hình phân cấp ở cuối như đường cũ (không chủ)
     if (parents.size > 0 && !originalSlots(spine).some((s) => s.role === "actor_hierarchy")) {

@@ -17,7 +17,7 @@ import type { Diagram, DiagramKind, Spine } from "./spine.types.js"
 import { entitiesOfFeature } from "./entity-features.js"
 import { screenActorMap, screenActorSets, sharedScreenIds } from "./screen-actors.js"
 import { systemName } from "./system-name.js"
-import { DEFAULT_ERD_NOTATION, type RenderContext } from "../../shared/diagram/erd-notation.js"
+import { DEFAULT_ERD_NOTATION, fileClassEntityIds, fileOwnerIds, type RenderContext } from "../../shared/diagram/erd-notation.js"
 import { screenPlatforms } from "./screen-platforms.js"
 import { resolveScreenTheme } from "../../shared/diagram/screen-theme.js"
 import { DEFAULT_SEQUENCE_LEVEL, type SequenceLevel } from "../../shared/diagram/sequence-level.js"
@@ -204,7 +204,11 @@ const renderedExtras = (spine: Spine, diagram: Pick<Diagram, "kind" | "owner_id"
   // Ký pháp ERD nằm ở Project, không ở Spine: đổi ký pháp đổi hash ⇒ `diagram_stale` ⇒ vẽ lại
   if (diagram.kind === "erd") return { notation: context.erdNotation ?? DEFAULT_ERD_NOTATION }
   // FLF-418: mức Sequence nằm ở Project. Mức thành phần đọc thêm `component_interactions` + tên màn / entity / feature (tên control)
-  if (diagram.kind === "sequence") return sequenceExtras(spine, diagram, context.sequenceLevel ?? DEFAULT_SEQUENCE_LEVEL)
+  // FLF-511: dự án upload ⇒ thêm `from_file` (chủ có sẵn trong file thì không vẽ) — hình vẽ trước bản sửa thành stale, lượt vẽ lại gỡ
+  const fileIds = fileOwnerIds(diagram.kind, context)
+  const fromFile = fileIds ? { from_file: fileIds.includes(diagram.owner_id ?? "") } : undefined
+  if (diagram.kind === "sequence") return { ...(sequenceExtras(spine, diagram, context.sequenceLevel ?? DEFAULT_SEQUENCE_LEVEL) as object), ...fromFile }
+  if (diagram.kind === "activity" || diagram.kind === "state_machine") return fromFile
   // FLF-410: theme mockup (màu, domain, nền tảng) nằm ở Project — đổi theme ⇒ stale ⇒ vẽ lại từ spec đã lưu. Tên hệ thống
   // in trên header web. P10 (BarberGo #18: mockup vẫn ghi "đặt trước 14 ngày" sau khi chốt quy tắc 30 phút): nội dung model
   // đọc (mô tả màn, trigger, validation, pop-up/tab, màn đích — `screen-layout.ai.ts#layoutContext`) cũng vào hash ⇒ đổi
@@ -222,14 +226,27 @@ const renderedExtras = (spine: Spine, diagram: Pick<Diagram, "kind" | "owner_id"
       actor_sets: [...screenActorSets(spine)].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
       actors: spine.actors.filter((a) => a.kind === "human").map(({ id, name, parent_id }) => ({ id, name, parent_id: parent_id ?? null }))
     }
+  // FLF-511: dự án upload ⇒ class diagram phụ thuộc tập entity của file (`RenderContext.fileEntityIds`); dự án khác giữ nguyên hash
+  if (diagram.kind === "class") {
+    const fileEntities = fileClassEntityIds(context)
+    return fileEntities ? { file_entities: [...fileEntities].sort() } : undefined
+  }
   if (diagram.kind !== "usecase") return undefined
   const referenced = new Set(spine.use_cases.flatMap((u) => u.function_ids))
+  // FLF-511: file có ảnh use case mang `members` ⇒ hình "Other" phụ thuộc tập use case của file (`RenderContext.fileUseCaseIds`).
+  // Chỉ thêm khoá khi đó, hình của dự án khác giữ nguyên hash
+  const fileUseCases = context.fileUseCaseIds && hasUseCaseMemberSlots(spine) ? { file_use_cases: [...context.fileUseCaseIds].sort() } : {}
   return {
     function_ids: byId(spine.use_cases).map(({ id, function_ids }) => ({ id, function_ids })),
     functions: byId(spine.functions.filter((f) => referenced.has(f.id))).map(({ id, feature_id }) => ({ id, feature_id })),
-    features
+    features,
+    ...fileUseCases
   }
 }
+
+/** Có ảnh use case gốc mang `members` (FLF-511) — không gọi `original-diagram.ts` (module đó import file này). */
+const hasUseCaseMemberSlots = (spine: Spine): boolean =>
+  spine.custom_sections.some((c) => c.blocks.some((b) => b.kind === "image" && b.diagram?.kind === "usecase" && (b.diagram.members?.length ?? 0) > 0))
 
 /**
  * Phần hash riêng của `screen_layout`. FLF-493: khoá `platforms` chỉ có khi nền tảng của màn (theo actor dùng màn) KHÁC theme

@@ -8,6 +8,7 @@ import { NON_WAIVABLE_RULES, RULES, checkTableStructure, checkUseCaseName, isAcc
 import { buildIdIndex, sectionKeyExists } from "./reference-fields.js"
 import { segmentHash } from "./segment-hash.js"
 import { renderedDiagramHash } from "./source-hash.js"
+import { originalDiagramHash } from "./original-diagram.js"
 import { createEmptySpine } from "./spine.repository.js"
 import { MODE1_RULE_PROFILE } from "../import/mode1-rule-profile.js"
 
@@ -38,8 +39,8 @@ describe("RULES", () => {
     // FLF-225: orphan_entity, unresolved_many_to_many (ERD); actor_generalization_invalid, actor_generalization_children_unlisted; screen_actor_ambiguous đã bỏ cùng làn của luồng màn;
     // FLF-370: actor_generalization_missing; FLF-365: verification_orphan; FLF-366: original_text_mentions_changed; đổi mẫu: mục thiếu dùng chung template_section_empty (đỏ) + section_reference_after_migration (vàng)
     // FLF-418: sequence_component_missing
-    // FLF-428: screen_no_actor
-    expect(RULES.filter((r) => r.level === "yellow")).toHaveLength(38)
+    // FLF-428: screen_no_actor; original_diagram_incomplete (ảnh use case gốc chưa vẽ đủ use case — nhắc, không tự vẽ thêm)
+    expect(RULES.filter((r) => r.level === "yellow")).toHaveLength(39)
     expect([...NON_WAIVABLE_RULES].sort()).toEqual(RULES.filter((r) => r.level === "red").map((r) => r.rule_id).sort())
     expect(RULES.filter((r) => r.level === "yellow").every((r) => r.waivable)).toBe(true)
   })
@@ -1088,6 +1089,28 @@ describe("chế độ 3 - mẫu bắt buộc (FLF-278 trên FLF-335/336)", () =>
     expect(filled.filter((f) => f.rule_id === "template_section_empty").map((f) => f.section_id)).toEqual(["custom:CS01"])
   })
 
+  it("danh mục hình / bảng (Table of Figures, Table of Tables, Danh mục bảng…) còn trống ⇒ không template_section_empty, như Record of Changes", async () => {
+    const { readFileSync } = await import("node:fs")
+    const base = JSON.parse(readFileSync(new URL("../../../fixtures/spine-fixture-19-screens.json", import.meta.url), "utf8"))
+    const spine = {
+      ...base,
+      custom_sections: [
+        { id: "CS01", heading: "Table of Figures", level: 1, blocks: [], source: "import" },
+        { id: "CS02", heading: "Table of Tables", level: 1, blocks: [], source: "import" },
+        { id: "CS03", heading: "Danh mục bảng biểu", level: 1, blocks: [], source: "import" },
+        { id: "CS04", heading: "Document Conventions", level: 2, blocks: [], source: "import" }
+      ]
+    }
+    const layout = new Set(["fixed:1", "custom:CS01", "custom:CS02", "custom:CS03", "custom:CS04"])
+    const empty = (missing?: Set<string>) =>
+      runDeterministicCheck(spine, [], { ruleProfile: { exclude: new Set(), downgrade: new Set(), templateLayout: layout, ...(missing ? { templateMissing: missing } : {}) } })
+        .filter((f) => f.rule_id === "template_section_empty")
+        .map((f) => f.section_id)
+    expect(empty()).toEqual(["custom:CS04"])
+    // Mục thiếu sau đổi mẫu: danh mục của mẫu đích cũng không phải mục cần viết
+    expect(empty(new Set(["custom:CS01", "custom:CS04"]))).toEqual(["custom:CS04"])
+  })
+
   it("FLF-455: mục riêng Ngoài phạm vi không bị template_section_empty / original_text_mentions_changed; mục trống trong phạm vi vẫn bị; nhãn tay in_scope (không còn trong tập) lại bị kiểm", async () => {
     const { readFileSync } = await import("node:fs")
     const base = JSON.parse(readFileSync(new URL("../../../fixtures/spine-fixture-19-screens.json", import.meta.url), "utf8"))
@@ -1660,5 +1683,43 @@ describe("usecase_actor_no_permission (đỏ, chỉ lúc ký bản)", () => {
     expect(runDeterministicCheck(s).some((c) => c.rule_id === "usecase_actor_no_permission")).toBe(false)
     expect(runDeterministicCheck(s, [], { atBaseline: true }).some((c) => c.rule_id === "usecase_actor_no_permission")).toBe(true)
     expect(usecaseActorNoPermission(structuredClone(FIXTURE))).toEqual([])
+  })
+})
+
+describe("ảnh use case gốc không thể hiện use case của mô tả (FLF-511: cảnh báo, không tự vẽ thêm)", () => {
+  type Block = Spine["custom_sections"][number]["blocks"][number]
+  const slot = (members: string[], role: "usecase" | "actor_hierarchy" = "usecase"): Block => ({ kind: "image", text: "", rows: null, image_ref: "img", diagram: { kind: "usecase", source_hash: "x", members, role } })
+  /** Ảnh khớp đúng dữ liệu của `members` (hash như lúc import) ⇒ không có cờ "lệch dữ liệu", chỉ còn chuyện thiếu use case. */
+  const withSlots = (groups: string[][]) =>
+    variant((s) => {
+      s.custom_sections = [{ id: "CS06", heading: "2.2.1 Diagram(s)", level: 3, source: "import", blocks: groups.map((g) => slot(g)) }]
+      for (const b of s.custom_sections[0].blocks) if (b.diagram) b.diagram.source_hash = originalDiagramHash(s, "usecase", null, { members: b.diagram.members ?? [], role: "usecase" })
+    })
+  const missingFlags = (s: Spine) => byRule(runDeterministicCheck(s), "original_diagram_incomplete")
+
+  it("use case ngoài mọi ảnh ⇒ một cờ vàng ở 2.2.1, gọi tên use case (không mã), mời tạo change request", () => {
+    const all = FIXTURE.use_cases
+    const flags = missingFlags(withSlots([[all[2].id], all.slice(3).map((u) => u.id)]))
+    expect(flags).toHaveLength(1)
+    expect(flags[0]).toMatchObject({ level: "yellow", section_id: "fixed:2.2.1", target_id: "CS06" })
+    expect(flags[0].message).toContain(`chưa thể hiện 2 use case có trong mô tả: "${all[0].name}", "${all[1].name}"`)
+    expect(flags[0].message).not.toContain(all[0].id)
+    expect(flags[0].message).toContain("tạo change request")
+    // Luật riêng: không đụng cờ "Hình gốc lệch dữ liệu" (ảnh vẫn khớp dữ liệu của chính nó)
+    expect(byRule(runDeterministicCheck(withSlots([[all[2].id], all.slice(3).map((u) => u.id)])), "original_diagram_stale")).toEqual([])
+  })
+
+  it("CR đã bỏ hết ảnh gốc (chỗ chỉ còn là nơi đặt hình vẽ lại) ⇒ không cảnh báo", () => {
+    const all = FIXTURE.use_cases
+    const redrawn = withSlots([[all[2].id]])
+    for (const b of redrawn.custom_sections[0].blocks) b.image_ref = null
+    expect(missingFlags(redrawn)).toEqual([])
+  })
+
+  it("mọi use case đều có trong ảnh / file không có ảnh mang members ⇒ không cảnh báo", () => {
+    expect(missingFlags(withSlots([FIXTURE.use_cases.map((u) => u.id)]))).toEqual([])
+    expect(missingFlags(FIXTURE)).toEqual([])
+    // Ảnh phân cấp actor không tính là ảnh use case
+    expect(missingFlags(variant((s) => { s.custom_sections = [{ id: "CS03", heading: "2.1", level: 2, source: "import", blocks: [slot(["A01"], "actor_hierarchy")] }] }))).toEqual([])
   })
 })
