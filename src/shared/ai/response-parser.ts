@@ -274,6 +274,8 @@ export const reviewFlagSchema = z.object({
   message: z.string().min(1),
   /** FLF-449: câu trích nguyên văn (Content, quyết định, giả định hoặc tài liệu) — code hậu kiểm bằng `verifyQuote`. */
   quote: z.string().optional(),
+  /** Phía kia của mâu thuẫn (Content, bản luật, quyết định, giả định, tài liệu): code kiểm như `quote`; đủ hai câu mới lên đỏ. */
+  counter_quote: z.string().optional(),
   /** FLF-449: id phần tử bị nêu (nếu có) — code kiểm có thật trong Spine. */
   target_id: z.string().nullable().optional()
 })
@@ -657,6 +659,7 @@ export const OUTPUT_SCHEMA_BY_ACTION_TYPE: Readonly<Partial<Record<ActionType, s
   [ActionType.RECONCILE]: "opTransaction",
   [ActionType.REVIEW]: "review",
   [ActionType.CONSISTENCY_PASS]: "review",
+  [ActionType.REVIEW_CONFLICTS]: "review",
   [ActionType.CHANGE_INSTRUCTION]: "changeInstruction",
   [ActionType.RENDER_FIX]: "renderFix",
   [ActionType.IMPORT_EXTRACT_FIELDS]: "importExtract",
@@ -685,6 +688,7 @@ const SCHEMAS: Record<string, z.ZodSchema> = {
   [ActionType.RECONCILE]: opTransactionSchema,
   [ActionType.REVIEW]: reviewSchema,
   [ActionType.CONSISTENCY_PASS]: reviewSchema,
+  [ActionType.REVIEW_CONFLICTS]: reviewSchema,
   [ActionType.CHANGE_INSTRUCTION]: changeInstructionSchema,
   [ActionType.RENDER_FIX]: renderFixSchema,
   [ActionType.CHAT]: chatSchema,

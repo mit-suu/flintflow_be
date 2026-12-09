@@ -9,7 +9,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const store = vi.hoisted(() => ({ record: null as null | Record<string, any>, transactions: [] as any[] }))
+const store = vi.hoisted(() => ({ record: null as null | Record<string, any>, transactions: [] as any[], changes: [] as any[] }))
 const docs = vi.hoisted(() => ({ buildDocumentContext: vi.fn(async (_req?: unknown) => ({ contextText: "" })) }))
 const meterMock = vi.hoisted(() => ({
   reserveCall: vi.fn(async () => "u1"),
@@ -19,7 +19,11 @@ const meterMock = vi.hoisted(() => ({
 
 vi.mock("../../spine/spine.repository.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../spine/spine.repository.js")>()
-  return { ...actual, get: vi.fn(async () => (store.record ? structuredClone(store.record) : null)) }
+  return {
+    ...actual,
+    get: vi.fn(async () => (store.record ? structuredClone(store.record) : null)),
+    listChanges: vi.fn(async () => structuredClone(store.changes))
+  }
 })
 vi.mock("../../spine/op-engine.js", () => ({
   applyTransaction: vi.fn(async (_projectId: string, txn: { base_version: number; ops: any[]; step_id?: string; reason?: string }) => {
@@ -47,7 +51,7 @@ import { spineSchema } from "../../spine/spine.schema.js"
 import type { Flag, Spine } from "../../spine/spine.types.js"
 import type { AiActionInput, AiActionResult } from "../../../shared/ai/ai-action.types.js"
 import type { ReviewOutput } from "../../../shared/ai/response-parser.js"
-import { AI_REVIEW_MAX_AMBIGUITY_PER_BATCH, AI_REVIEW_MAX_BATCHES, buildReviewBatches, estimateReviewBatches, humanizeReviewMessage, runAiReview, type AiReviewExecutor } from "./ai-review.js"
+import { AI_REVIEW_BATCH_CHARS, AI_REVIEW_BATCH_STRETCH, AI_REVIEW_CALL_BUDGET, AI_REVIEW_MAX_AMBIGUITY_PER_BATCH, buildReviewBatches, maxReviewBatches, estimateReviewBatches, humanizeReviewMessage, runAiReview, type AiReviewExecutor } from "./ai-review.js"
 
 const PROJECT = "650000000000000000000099"
 const USER = "650000000000000000000098"
@@ -149,6 +153,7 @@ const openFlags = () => (store.record!.flags as Flag[]).filter((f) => f.resolved
 beforeEach(() => {
   store.record = null
   store.transactions = []
+  store.changes = []
   meterMock.reserveCall.mockClear()
   meterMock.finalizeCall.mockClear()
   meterMock.releaseCall.mockClear()
@@ -175,15 +180,14 @@ describe("runAiReview - S-9.2 quality", () => {
     expect(flags.every((f) => f.level === "yellow" && f.remediation_step === "S-9.2" && f.rule_id === "ai_review")).toBe(true)
     expect(store.transactions).toHaveLength(1)
     expect(store.transactions[0]).toMatchObject({ step_id: "S-9.2", reason: "S-9.2 Soát chất lượng" })
-    // mỗi lô một lượt reserve + finalize
-    expect(meterMock.reserveCall).toHaveBeenCalledTimes(result.batches)
-    expect(meterMock.finalizeCall).toHaveBeenCalledTimes(result.batches)
+    // mỗi lô hai lượt (mâu thuẫn + câu chữ), mỗi lượt reserve + finalize
+    expect(meterMock.reserveCall).toHaveBeenCalledTimes(result.batches * 2)
+    expect(meterMock.finalizeCall).toHaveBeenCalledTimes(result.batches * 2)
   })
 
-  it("(2) cờ red hoặc lens ngoài profile ⇒ bỏ", async () => {
+  it("(2) lens ngoài profile ⇒ bỏ", async () => {
     seed(smallSpine())
     const exec = executorOf([
-      { ...conflict, level: "red" },
       { ...conflict, rule_id: "term_drift" },
       { ...conflict, rule_id: "semantic_duplicate" },
       { ...conflict, rule_id: "goal_not_covered" }
@@ -210,7 +214,7 @@ describe("runAiReview - S-9.2 quality", () => {
     seed(smallSpine())
     const exec = executorOf([
       { ...conflict, target_id: "FN999", section_id: "weird:x", message: "Unknown target and section." },
-      { ...conflict, target_id: "FN12", section_id: "weird:y", message: "Known target, odd section." }
+      { ...conflict, target_id: "FN12", section_id: "weird:y", quote: "Guest cancels a booking.", message: "Known target, odd section." }
     ])
     await runAiReview(PROJECT, USER, "quality", { executor: exec })
     const byMessage = (m: string) => openFlags().find((f) => f.message === m)!
@@ -286,12 +290,17 @@ describe("runAiReview - S-9.2 quality", () => {
     const exec = executorOf([])
     await runAiReview(PROJECT, USER, "quality", { executor: exec })
     const vars = exec.mock.calls[0][0].promptVariables!
+    expect(exec.mock.calls[0][3]).toBe("review_conflicts")
+    expect(exec.mock.calls[1][3]).toBe("review")
+    expect(vars.rule_digest).toContain("Free cancellation up to 4 hours before check-in.")
+    expect(exec.mock.calls[1][0].promptVariables!.rule_digest).toBeUndefined()
+    expect(exec.mock.calls[1][0].promptVariables!.lenses).not.toContain("decision_conflict")
     expect(vars.decisions.map((d: { id: string }) => d.id)).toEqual(["D1"])
     expect(vars.assumptions.map((a: { id: string }) => a.id)).toEqual(["AS49", "AS57"])
     expect(vars.documents).toBe("[Doc] Minutes list 3 roles.")
     expect(vars.lenses).toContain("decision_conflict")
     expect(vars.lenses).not.toContain("semantic_duplicate")
-    expect(vars.call_kind).toBe("review")
+    expect(vars.call_kind).toBe("review_conflicts")
     expect(vars.step_id).toBe("S-9.2")
     expect(vars.element_index.map((e: { id: string }) => e.id)).toContain("FN12")
     expect(docs.buildDocumentContext).toHaveBeenCalledWith({ projectId: PROJECT, actionType: "review" })
@@ -463,7 +472,7 @@ describe("FLF-449 lỗi 4: ambiguity không chiếm chỗ lens mâu thuẫn", ()
     })
     const result = await runAiReview(PROJECT, USER, "quality", { executor: exec })
     expect(result.batches).toBeGreaterThanOrEqual(2)
-    expect(exec).toHaveBeenCalledTimes(result.batches)
+    expect(exec).toHaveBeenCalledTimes(result.batches * 2)
     expect(openFlags().filter((f) => f.lens === "ambiguity")).toHaveLength(AI_REVIEW_MAX_AMBIGUITY_PER_BATCH * result.batches)
   })
 
@@ -471,9 +480,10 @@ describe("FLF-449 lỗi 4: ambiguity không chiếm chỗ lens mâu thuẫn", ()
     seed(smallSpine())
     const exec = executorOf([])
     await runAiReview(PROJECT, USER, "quality", { executor: exec })
-    const lines = String(exec.mock.calls[0][0].promptVariables!.lenses).split("\n")
-    expect(lines[0].startsWith("decision_conflict")).toBe(true)
-    expect(lines[lines.length - 1].startsWith("ambiguity")).toBe(true)
+    const conflictLines = String(exec.mock.calls[0][0].promptVariables!.lenses).split("\n")
+    const wordingLines = String(exec.mock.calls[1][0].promptVariables!.lenses).split("\n")
+    expect(conflictLines[0].startsWith("decision_conflict")).toBe(true)
+    expect(wordingLines[wordingLines.length - 1].startsWith("ambiguity")).toBe(true)
   })
 })
 
@@ -481,10 +491,13 @@ describe("buildReviewBatches (hàm thuần)", () => {
   const __dirname = path.dirname(fileURLToPath(import.meta.url))
   const big = spineSchema.parse(JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../../fixtures/spine-fixture-19-screens.json"), "utf8")))
 
-  it("(7) fixture 19 màn ⇒ nhiều lô, ≤ trần, mọi function có mặt đúng một lần, mỗi lô một lần gọi model", async () => {
+  it("(7) fixture 19 màn ⇒ nhiều lô, ≤ trần, mọi function có mặt, mỗi lô hai lần gọi model", async () => {
     const batches = buildReviewBatches(big, "quality")
     expect(batches.length).toBeGreaterThan(1)
-    expect(batches.length).toBeLessThanOrEqual(AI_REVIEW_MAX_BATCHES)
+    // 2 lượt gọi / lô ⇒ tối đa 3 lô = 6 lượt, chừa 2 lượt trong trần 8 cho cổng
+    expect(maxReviewBatches("quality")).toBe(3)
+    expect(maxReviewBatches("consistency")).toBe(6)
+    expect(batches.length * 2).toBeLessThanOrEqual(AI_REVIEW_CALL_BUDGET)
     const text = batches.map((b) => JSON.stringify(b.projection))
     for (const fn of big.functions) expect(text.filter((t) => t.includes(`"id":"${fn.id}"`)).length, fn.id).toBeGreaterThanOrEqual(1)
     for (const f of big.features) expect(batches.filter((b) => f.id && b.section_ids.includes(`feature:${f.id}`))).toHaveLength(1)
@@ -495,21 +508,22 @@ describe("buildReviewBatches (hàm thuần)", () => {
     store.transactions = []
     const exec = executorOf([])
     const result = await runAiReview(PROJECT, USER, "quality", { executor: exec })
-    expect(exec).toHaveBeenCalledTimes(batches.length)
+    expect(exec).toHaveBeenCalledTimes(batches.length * 2)
     expect(result.batches).toBe(batches.length)
   })
 
-  it("quá trần lô ⇒ gom khối cuối vào lô thứ 6, không bỏ khối nào", () => {
+  it("quá số lô mong muốn ⇒ gói lại với trần nới, không dồn đuôi vào một lô, không lô nào vượt trần nới, không bỏ khối nào", () => {
     const spine = createEmptySpine({ name: "Huge" })
     const filler = "x".repeat(23_000)
-    spine.features = Array.from({ length: 9 }, (_, i) => ({ id: `F${i + 1}`, name: `Feature ${i + 1}`, order: i }))
+    spine.features = Array.from({ length: 15 }, (_, i) => ({ id: `F${i + 1}`, name: `Feature ${i + 1}`, order: i }))
     spine.functions = spine.features.map(
       (f, i) =>
         ({ id: `FN${i + 1}`, screen_id: null, feature_id: f.id, order: 0, name: `Fn ${i + 1}`, trigger: "t", description: filler, normal: [], abnormal: [], validations: [], business_rule_ids: [], priority: null }) as never
     )
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
     const batches = buildReviewBatches(spine, "consistency")
-    expect(batches).toHaveLength(AI_REVIEW_MAX_BATCHES)
+    expect(batches.length).toBeGreaterThan(maxReviewBatches("consistency"))
+    for (const b of batches) expect(JSON.stringify(b.projection).length).toBeLessThanOrEqual(AI_REVIEW_BATCH_CHARS * AI_REVIEW_BATCH_STRETCH + 200)
     expect(warn).toHaveBeenCalled()
     warn.mockRestore()
     const keys = batches.flatMap((b) => Object.keys(b.projection))
@@ -565,7 +579,7 @@ describe("humanizeReviewMessage", () => {
     seed(smallSpine())
     const exec = executorOf([
       { ...conflict, message: "Cancel Booking: function_ids và spine_version lệch ở FN006-V2." },
-      { ...conflict, message: "Cancel Booking có trường foo_bar lạ.", target_id: null, section_id: "fixed:1" }
+      { ...conflict, message: "Cancel Booking có trường foo_bar lạ.", target_id: null, section_id: "fixed:1", quote: "Guest cancels a booking." }
     ])
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     await runAiReview(PROJECT, USER, "quality", { executor: exec })
@@ -573,5 +587,168 @@ describe("humanizeReviewMessage", () => {
     const msgs = openFlags().map((f) => f.message)
     expect(msgs.some((m) => m.includes("danh sách chức năng") && m.includes("phiên bản tài liệu") && !m.includes("FN006"))).toBe(true)
     expect(msgs.some((m) => m.includes("foo_bar"))).toBe(true)
+  })
+})
+
+describe("cờ đỏ do AI cho mâu thuẫn nghiệp vụ", () => {
+  const QUOTE = "System cancels the booking free of charge up to 24 hours before check-in."
+  const COUNTER = "Free cancellation up to 4 hours before check-in."
+  const redConflict: RawFlag = { ...conflict, level: "red", quote: QUOTE, counter_quote: COUNTER }
+  /** Chỉ lần gọi mâu thuẫn trả cờ; lần gọi câu chữ im. */
+  const conflictOnly = (flags: RawFlag[]) => vi.fn<AiReviewExecutor>(async (_input, _p, _u, actionType) => answer(actionType === "review_conflicts" ? flags : []))
+  const change = (seq: number, path: string, value: unknown = null) => ({ projectId: PROJECT, seq, txn: `t${seq}`, op: "set", path, before: null, value, reason: "", at: "2026-12-04T00:00:00.000Z", by: USER, step_id: null })
+
+  it("đủ hai câu trích khớp nguồn (phía kia ở bản luật) ⇒ mở cờ đỏ", async () => {
+    seed(smallSpine())
+    const result = await runAiReview(PROJECT, USER, "quality", { executor: conflictOnly([redConflict]) })
+    expect(result.opened_red).toHaveLength(1)
+    expect(openFlags()[0]).toMatchObject({ level: "red", lens: "requirement_conflict", target_id: "FN12", quotes: [QUOTE, COUNTER] })
+  })
+
+  it("phía kia là dòng quyền do code ghép trong bản luật ⇒ vẫn kiểm được, mở cờ đỏ", async () => {
+    const spine = smallSpine()
+    spine.roles = [{ id: "R1", name: "Guest", actor_id: "A01" } as never]
+    spine.screens = [{ id: "S1", name: "Booking List", feature_id: "F1", description: "", tabs: [] } as never]
+    spine.permissions = [{ screen_id: "S1", role_id: "R1", action: "delete" } as never]
+    seed(spine)
+    const PERMISSION = "role Guest => screen Booking List => delete"
+    const result = await runAiReview(PROJECT, USER, "quality", { executor: conflictOnly([{ ...redConflict, counter_quote: PERMISSION }]) })
+    expect(result.opened_red).toHaveLength(1)
+    expect(openFlags()[0]!.quotes).toEqual([QUOTE, PERMISSION])
+  })
+
+  it("thiếu phía kia, phía kia bịa, hai câu như nhau, câu quá ngắn, hay lens bảo mật ⇒ hạ vàng", async () => {
+    seed(smallSpine())
+    const exec = conflictOnly([
+      { ...redConflict, counter_quote: undefined, message: "no counter" },
+      { ...redConflict, rule_id: "fr_nfr_conflict", counter_quote: "Refunds are paid within 30 days of cancelling.", message: "made-up counter" },
+      { ...redConflict, rule_id: "decision_conflict", counter_quote: QUOTE, message: "same sides" },
+      { ...redConflict, rule_id: "assumption_conflict", counter_quote: "Booking", message: "too short" },
+      { ...redConflict, rule_id: "security_risk", message: "security" }
+    ])
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    const result = await runAiReview(PROJECT, USER, "quality", { executor: exec })
+    warn.mockRestore()
+    expect(result.opened_red).toEqual([])
+    expect(openFlags().every((f) => f.level === "yellow")).toBe(true)
+    expect(openFlags()).toHaveLength(5)
+    expect(result.downgraded_red).toBe(4)
+  })
+
+  it("lần gọi câu chữ báo đỏ ⇒ vẫn vàng (lens không phải mâu thuẫn)", async () => {
+    seed(smallSpine())
+    const exec = vi.fn<AiReviewExecutor>(async (_i, _p, _u, actionType) =>
+      answer(actionType === "review" ? [{ level: "red", rule_id: "ambiguity", section_id: "function:FN12", target_id: "FN12", quote: QUOTE, counter_quote: COUNTER, message: "vague" }] : [])
+    )
+    await runAiReview(PROJECT, USER, "quality", { executor: exec })
+    expect(openFlags()).toHaveLength(1)
+    expect(openFlags()[0]!.level).toBe("yellow")
+  })
+
+  it("chạy lại, model báo lại ⇒ giữ id, cập nhật câu chữ, không mở thêm (kể cả model đổi lens)", async () => {
+    seed(smallSpine())
+    const first = await runAiReview(PROJECT, USER, "quality", { executor: conflictOnly([redConflict]) })
+    const second = await runAiReview(PROJECT, USER, "quality", { executor: conflictOnly([{ ...redConflict, rule_id: "decision_conflict", message: "reworded" }]) })
+    expect(second.kept_open).toEqual(first.opened)
+    expect(second.opened).toEqual([])
+    expect(openFlags()).toHaveLength(1)
+    expect(openFlags()[0]).toMatchObject({ id: first.opened[0], message: "reworded", level: "red" })
+  })
+
+  it("chạy lại, model im, không ai sửa gì ⇒ cờ đỏ vẫn mở (chạy lại không gỡ được chặn)", async () => {
+    seed(smallSpine())
+    const first = await runAiReview(PROJECT, USER, "quality", { executor: conflictOnly([redConflict]) })
+    // sửa chỗ khác của cùng chức năng (không đụng câu trích) cũng không đóng
+    store.record!.functions[0].description = "Guest cancels a booking from the list."
+    store.changes = [change(10, "flags[]", { id: first.opened[0] }), change(11, "functions[id=FN12].description", "x")]
+    const second = await runAiReview(PROJECT, USER, "quality", { executor: conflictOnly([]) })
+    expect(second.closed).toEqual([])
+    expect(openFlags()).toHaveLength(1)
+  })
+
+  it("một phía đã sửa (câu trích không còn), model không báo lại ⇒ đóng", async () => {
+    seed(smallSpine())
+    const first = await runAiReview(PROJECT, USER, "quality", { executor: conflictOnly([redConflict]) })
+    store.record!.business_rules[0].statement = "Free cancellation up to 24 hours before check-in."
+    const second = await runAiReview(PROJECT, USER, "quality", { executor: conflictOnly([]) })
+    expect(second.closed).toEqual(first.opened)
+    expect(openFlags()).toHaveLength(0)
+  })
+
+  it("lượt 2 báo lại đúng câu cũ sau khi sửa chỗ khác, lượt 3 im ⇒ cờ vẫn mở (không dựa vào mốc change)", async () => {
+    seed(smallSpine())
+    const first = await runAiReview(PROJECT, USER, "quality", { executor: conflictOnly([redConflict]) })
+    store.record!.functions[0].trigger = "Guest presses Cancel."
+    store.changes = [change(10, "flags[]", { id: first.opened[0] }), change(11, "functions[id=FN12].trigger", "x")]
+    await runAiReview(PROJECT, USER, "quality", { executor: conflictOnly([redConflict]) })
+    const third = await runAiReview(PROJECT, USER, "quality", { executor: conflictOnly([]) })
+    expect(third.closed).toEqual([])
+    expect(openFlags().map((f) => f.id)).toEqual(first.opened)
+  })
+
+  it("ứng viên vàng trùng một phía của cờ đỏ chưa giữ ⇒ không làm mới, không mở cờ trùng", async () => {
+    seed(smallSpine())
+    const first = await runAiReview(PROJECT, USER, "quality", { executor: conflictOnly([redConflict]) })
+    const second = await runAiReview(PROJECT, USER, "quality", { executor: conflictOnly([{ ...redConflict, counter_quote: undefined, message: "only one side" }]) })
+    expect(second.kept_open).toEqual([])
+    expect(second.opened).toEqual([])
+    expect(openFlags()).toHaveLength(1)
+    expect(openFlags()[0]).toMatchObject({ id: first.opened[0], level: "red" })
+  })
+
+  it("cờ đỏ đã giữ không nuốt mâu thuẫn khác ở cùng chỗ (câu trích khác) ⇒ mở cờ đỏ mới", async () => {
+    const spine = smallSpine()
+    spine.flags = [
+      flagOf({ id: "FL001", level: "red", quotes: [QUOTE, COUNTER], kept_reason: "The 24 hours applies to peak season only, agreed with the owner.", kept_by: USER, kept_at: "2026-12-01T00:00:00.000Z" })
+    ]
+    seed(spine)
+    const other: RawFlag = { ...redConflict, quote: "Guest cancels a booking.", counter_quote: "Expired profiles are anonymised, not deleted.", message: "another conflict" }
+    const result = await runAiReview(PROJECT, USER, "quality", { executor: conflictOnly([redConflict, other]) })
+    expect(result.opened_red).toHaveLength(1)
+    expect(openFlags().find((f) => f.id === result.opened_red[0])!.message).toBe("another conflict")
+    expect(openFlags().find((f) => f.id === "FL001")!.message).toBe("old")
+  })
+
+  it("cờ đỏ đã giữ nguyên ⇒ không đóng, không mở bản mới cùng chỗ; cờ vàng đã giữ cùng chỗ không chặn cờ đỏ mới", async () => {
+    const spine = smallSpine()
+    spine.flags = [
+      flagOf({ id: "FL001", level: "red", kept_reason: "The 24 hours applies to peak season only, agreed with the owner.", kept_by: USER, kept_at: "2026-12-01T00:00:00.000Z" })
+    ]
+    seed(spine)
+    const r1 = await runAiReview(PROJECT, USER, "quality", { executor: conflictOnly([]) })
+    expect(r1.closed).toEqual([])
+    const r2 = await runAiReview(PROJECT, USER, "quality", { executor: conflictOnly([redConflict]) })
+    expect(r2.opened).toEqual([])
+
+    const spine2 = smallSpine()
+    spine2.flags = [flagOf({ id: "FL001", level: "yellow", kept_reason: "Wording confirmed by the owner last week.", kept_by: USER, kept_at: "2026-12-01T00:00:00.000Z" })]
+    seed(spine2)
+    const r3 = await runAiReview(PROJECT, USER, "quality", { executor: conflictOnly([redConflict]) })
+    expect(r3.opened_red).toHaveLength(1)
+  })
+
+  it("cờ đỏ chưa giữ không vào open_flags (model phải được nhìn lại), cờ đỏ đã giữ thì vào", async () => {
+    const spine = smallSpine()
+    spine.flags = [
+      flagOf({ id: "FL001", level: "red", message: "unkept red" }),
+      flagOf({ id: "FL002", level: "red", lens: "fr_nfr_conflict", target_id: "NFR1", section_id: "fixed:1", message: "kept red", kept_reason: "Accepted by the owner for this release.", kept_by: USER, kept_at: "2026-12-01T00:00:00.000Z" })
+    ]
+    seed(spine)
+    const exec = conflictOnly([])
+    await runAiReview(PROJECT, USER, "quality", { executor: exec })
+    const sent = (exec.mock.calls[0]![0].promptVariables as { open_flags: { message: string }[] }).open_flags.map((f) => f.message)
+    expect(sent).not.toContain("unkept red")
+    expect(sent).toContain("kept red")
+  })
+
+  it("câu hỏi mở và bản luật chỉ vào lần gọi mâu thuẫn", async () => {
+    const spine = smallSpine()
+    spine.other_requirements = [{ id: "OR1", kind: "open_question", statement: "Should expired profiles be deleted?" } as never]
+    seed(spine)
+    const exec = conflictOnly([])
+    await runAiReview(PROJECT, USER, "quality", { executor: exec })
+    const conflictCall = exec.mock.calls.find((c) => c[3] === "review_conflicts")![0].promptVariables!
+    expect(conflictCall.open_questions).toEqual([{ id: "OR1", statement: "Should expired profiles be deleted?" }])
+    expect(conflictCall.rule_digest).toContain("[Business rule BR03]")
   })
 })

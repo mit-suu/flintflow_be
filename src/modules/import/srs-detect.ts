@@ -124,7 +124,16 @@ const matchHeading = (text: string): string | null => {
 
 const round = (x: number): number => Math.round(x * 100) / 100
 
-export const classifyDocument = (blocks: readonly DetectableBlock[]): DocumentKindResult => {
+export interface ClassifyOptions {
+  /**
+   * Ô SRS của I-1 (business-flow §3.1: file phải có dấu hiệu là SRS hoặc mẫu SRS): file đủ chữ mà không một tín hiệu SRS nào
+   * (tiêu đề, heading khớp ngân hàng, từ khoá, mã yêu cầu, bảng kiểu SRS) ⇒ `not_srs`, kể cả khi có heading. Upload mẫu tổ chức
+   * (heading tự đặt) và upload lại không bật cờ này.
+   */
+  requireSrsSignal?: boolean
+}
+
+export const classifyDocument = (blocks: readonly DetectableBlock[], opts: ClassifyOptions = {}): DocumentKindResult => {
   const cfg = SRS_DETECT_CONFIG
   const signals: string[] = []
   const reasons: string[] = []
@@ -224,6 +233,12 @@ export const classifyDocument = (blocks: readonly DetectableBlock[]): DocumentKi
   }
 
   const words = allText.split(/\s+/).filter(Boolean).length
+  const zeroSignal = !signals.includes("title:srs") && matched.size === 0 && keywordHits.length === 0 && ids.size === 0 && srsTables === 0
+  // File gần như không có chữ (SRS toàn ảnh / scan / text box) không đủ căn cứ để chặn ⇒ để `unknown` bên dưới
+  if (opts.requireSrsSignal && zeroSignal && words >= cfg.proseMinWords) {
+    reasons.push(`Không thấy dấu hiệu tài liệu yêu cầu: ${missing}. Hãy chọn file SRS hoặc mẫu SRS.`)
+    return { kind: "not_srs", confidence: 0.6, signals, reasons }
+  }
   if (net < cfg.unknownScore && textBlocks.length >= cfg.proseMinBlocks && words >= cfg.proseMinWords && headings.length === 0 && srsTables === 0 && keywordHits.length === 0 && ids.size === 0) {
     // Văn xuôi dài không có cấu trúc, không một từ khoá SRS nào — gần như chắc không phải SRS. Tài liệu ngắn thì để `unknown`
     // (cho qua, cảnh báo) — chặn nhầm đắt hơn một lượt đọc file nhỏ.

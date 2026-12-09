@@ -23,6 +23,7 @@ import { compareIds, svgPart } from "./common.js"
 import { layoutClass, type ClassDiagram, type ClassNodeInput, type ClassRelationInput } from "./class-layout.js"
 import { groupEntities, relationVerb, traversalOrder } from "./erd.renderer.js"
 import { DIAGRAM_LABELS, type DiagramLabels } from "./labels.js"
+import { fileClassEntityIds } from "../../../shared/diagram/erd-notation.js"
 
 export const MAX_CLASSES_PER_DIAGRAM = 25
 export interface ClassPart {
@@ -103,11 +104,25 @@ const meta = (featureId: string): Pick<RenderedPart, "kind" | "section" | "owner
   owner_id: featureId
 })
 
-export const renderClass: Renderer = (spine, _ownerId, labels = DIAGRAM_LABELS.en) =>
-  partitionClass(spine, labels).map(({ featureId, title, diagram }) => {
+/**
+ * Feature được vẽ class diagram. Dự án upload mà file không có class diagram (`fileClassEntityIds`, FLF-511): chỉ feature có
+ * entity thêm sau import — bản 0.1 giữ đúng file, không in thêm hình FlintFlow; CR thêm entity vào feature thì feature đó có hình.
+ * File đã có class diagram ⇒ vẽ, sửa như dự án thường.
+ */
+const drawnFeatures = (spine: Parameters<typeof entityGroups>[0], fileEntityIds: readonly string[] | undefined): ((featureId: string) => boolean) => {
+  if (!fileEntityIds) return () => true
+  const fromFile = new Set(fileEntityIds)
+  const drawn = new Set(entityGroups(spine).filter((g) => g.entities.some((e) => !fromFile.has(e.id))).map((g) => g.featureId))
+  return (featureId) => drawn.has(featureId)
+}
+
+export const renderClass: Renderer = (spine, _ownerId, labels = DIAGRAM_LABELS.en, context = {}) => {
+  const drawn = drawnFeatures(spine, fileClassEntityIds(context))
+  return partitionClass(spine, labels).filter((part) => drawn(part.featureId)).map(({ featureId, title, diagram }) => {
     const scene = layoutClass(diagram)
     if (scene) return svgPart(scene, { allowBends: true }, meta(featureId), title)
     // Không tìm được đường cho mọi cạnh dù nới khe và tách tới một class: báo lỗi bố cục thay vì ra hình sai
     const empty = svgPart(new Scene(), { allowBends: true }, meta(featureId), title)
     return { ...empty, issues: [{ rule: "line_overlap", ids: [], message: "Class diagram: không tìm được đường nối không chồng / xuyên hình" }] }
   })
+}

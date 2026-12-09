@@ -73,7 +73,7 @@ export interface ExportedDocx {
  * Gotenberg (FLF-316) nên hai định dạng không thể lệch nhau về nội dung.
  * `null` ⇒ đã trả lỗi `NO_WORKING_DRAFT` lên `res`.
  */
-const buildExportDocx = async (req: Request, res: Response): Promise<ExportedDocx | null> => {
+const buildExportDocx = async (req: Request, res: Response, opts: RenderExportOptions = {}): Promise<ExportedDocx | null> => {
   const context = await authorize(req)
   const parsedQuery = exportWordQuerySchema.safeParse(req.query)
   if (!parsedQuery.success) throw validationError(parsedQuery.error)
@@ -82,7 +82,7 @@ const buildExportDocx = async (req: Request, res: Response): Promise<ExportedDoc
     throw new ApiError(403, "Viewer chỉ tải được phiên bản đã phát hành.", "ORG_ROLE_FORBIDDEN")
   }
   try {
-    return await renderExportDocx(context, parsedQuery.data)
+    return await renderExportDocx(context, parsedQuery.data, opts)
   } catch (err) {
     if (err instanceof NoWorkingDraftError) {
       sendError(res, err.statusCode, err.code, err.message)
@@ -96,7 +96,12 @@ const buildExportDocx = async (req: Request, res: Response): Promise<ExportedDoc
  * Dựng đúng file .docx mà người dùng tải về (Word / PDF / Google Docs), không qua HTTP. FLF-457: so file upload lại trước
  * baseline với nội dung đang soạn dùng chính hàm này. Chưa có Spine ⇒ ném `NoWorkingDraftError`.
  */
-export const renderExportDocx = async (context: Context, exportQuery: ExportWordQuery): Promise<ExportedDocx> => {
+export interface RenderExportOptions {
+  /** `false` cho xuất PDF: LibreOffice tự tính số trang danh mục hình / bảng khi chuyển (`ProjectDocxOptions.listPageNumbers`). */
+  listPageNumbers?: boolean
+}
+
+export const renderExportDocx = async (context: Context, exportQuery: ExportWordQuery, opts: RenderExportOptions = {}): Promise<ExportedDocx> => {
   const { projectId, projectName, mode, documentLanguage, sourceLanguage, convertedFrom, templateIntent } = context
   const { lang, ...query } = exportQuery
   // FLF-334 B: `?lang=` — không truyền / trùng ngôn ngữ tài liệu ⇒ đúng đường cũ (byte như trước)
@@ -127,7 +132,7 @@ export const renderExportDocx = async (context: Context, exportQuery: ExportWord
   const fidelity = await sourceFidelityFor(projectId, parsed.data, (spine) => renderSpineDocument(projectId, projectName, spine, {
     version: parsed.data.version, source: parsed.data.source, languages: { locale, source: sourceLanguage }
   }, template ? { loadTemplate: async () => template.layout } : undefined), { otherLanguage })
-  const buffer = await writeProjectDocx(parsed.data, { ...writerOptionsFor(mode, locale, convertedFrom), ...(mode === "import" ? { tocEntries: true } : {}) }, templateIntent, template ?? undefined, fidelity)
+  const buffer = await writeProjectDocx(parsed.data, { ...writerOptionsFor(mode, locale, convertedFrom), ...(mode === "import" ? { tocEntries: true } : {}), ...(opts.listPageNumbers === false ? { listPageNumbers: false } : {}) }, templateIntent, template ?? undefined, fidelity)
   // review C2: source=draft — đính kèm độ mới của bản đang xuất (baseline bất biến, không cần).
   // FLF-265: bản dịch không ghi cache ⇒ độ mới của chính bản vừa dựng.
   const draftMeta = query.source === "draft" ? (result.draftMeta ?? (await getDraftMeta(projectId)) ?? null) : null
@@ -207,7 +212,7 @@ export const toPdfFileName = (docxFileName: string): string => docxFileName.repl
  * Gotenberg. Gotenberg không chạy / lỗi / quá hạn ⇒ `503 PDF_EXPORT_UNAVAILABLE`, xuất Word không ảnh hưởng.
  */
 export const exportPdf = catchAsync(async (req: Request, res: Response) => {
-  const exported = await buildExportDocx(req, res)
+  const exported = await buildExportDocx(req, res, { listPageNumbers: false })
   if (!exported) return
 
   let pdf: Buffer

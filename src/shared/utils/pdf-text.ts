@@ -22,3 +22,15 @@ export const readPdf = async (buffer: Buffer): Promise<ParsedFileContent> => {
     await parser.destroy().catch(() => undefined)
   }
 }
+
+/** Chữ của từng trang PDF theo thứ tự trang (vd tìm trang của một dấu trong bản dàn trang). */
+export const readPdfPages = async (buffer: Buffer): Promise<string[]> => {
+  const { PDFParse } = require("pdf-parse")
+  const parser = new PDFParse({ data: new Uint8Array(buffer) })
+  try {
+    const result = await parser.getText()
+    return ((result.pages ?? []) as { text?: unknown }[]).map((page) => String(page.text ?? ""))
+  } finally {
+    await parser.destroy().catch(() => undefined)
+  }
+}

@@ -54,10 +54,10 @@ describe("planRunEstimate (FLF-332 - ước tính credit trước lượt chạy
     })
     expect(est.steps_total).toBe(34 + 75)
     expect(est.ai_steps_total).toBe(30 + 45)
-    // 27 bước Draft × 4 + S-8.4 (3 × 1 lô) + S-9.2 (2 × 1 lô) + S-9.3 (2) + 7 giai đoạn × 1 lượt hỏi + vòng màn hình
-    expect(est.credits_total).toBe(27 * 4 + 3 + 2 + 2 + 7 + 300)
+    // 27 bước Draft × 4 + S-8.4 (3 × 1 lô) + S-9.2 ((2 câu chữ + 2 mâu thuẫn) × 1 lô) + S-9.3 (2) + 7 giai đoạn × 1 lượt hỏi + vòng màn hình
+    expect(est.credits_total).toBe(27 * 4 + 3 + 4 + 2 + 7 + 300)
     expect(est.credits_max).toBe(est.credits_total)
-    expect(est.credits_min).toBe(27 * 4 + 3 + 2 + 2 + 7 + 120)
+    expect(est.credits_min).toBe(27 * 4 + 3 + 4 + 2 + 7 + 120)
     expect(est.screen_estimate).toEqual({ min: 6, max: 14, basis: "default" })
     expect(est.scope_kind).toBeNull()
   })
@@ -124,17 +124,19 @@ describe("planRunEstimate (FLF-332 - ước tính credit trước lượt chạy
     expect(planRunEstimate(spineAt("S-2.1"), { scope: "unit" }, COSTS).screen_estimate).toBeNull()
   })
 
-  it("FLF-449: S-9.2 tính Review × lô, S-8.4 tính Consistency × lô, S-9.3 tính Review; không còn tính Review cộng thêm cho bước khác", () => {
+  it("FLF-449: S-9.2 tính (Review + ReviewConflicts) × lô, S-8.4 tính Consistency × lô, S-9.3 tính Review; không còn tính Review cộng thêm cho bước khác", () => {
     const s9 = planRunEstimate(spineAt("S-9.2"), { scope: "unit" }, COSTS)
-    // S-9.2 (2) + S-9.3 (2) + S-9.4 (4); S-9.5 tất định
+    // S-9.2 (2 + 2) + S-9.3 (2) + S-9.4 (4); S-9.5 tất định
     expect(s9.units[0]).toMatchObject({ unit: "S-9", ai_steps: 3 })
-    expect(s9.units[0].credits - s9.units[0].interview_credits).toBe(2 + 2 + 4)
+    expect(s9.units[0].credits - s9.units[0].interview_credits).toBe(4 + 2 + 4)
+    const split = planRunEstimate(spineAt("S-9.2"), { scope: "unit" }, { ...COSTS, reviewConflicts: 3 }).units[0]
+    expect(split.credits - split.interview_credits).toBe(2 + 3 + 2 + 4)
     const s8 = planRunEstimate(spineAt("S-8.4"), { scope: "unit" }, COSTS)
     expect(s8.units[0]).toMatchObject({ unit: "S-8", ai_steps: 1 })
     expect(s8.units[0].credits - s8.units[0].interview_credits).toBe(3)
     // Giá nhân theo số lô: tăng giá để thấy tích, Spine rỗng ⇒ 1 lô
     const pricey = planRunEstimate(spineAt("S-9.2"), { scope: "unit" }, { ...COSTS, review: 5 }).units[0]
-    expect(pricey.credits - pricey.interview_credits).toBe(5 + 5 + 4)
+    expect(pricey.credits - pricey.interview_credits).toBe(5 + 5 + 5 + 4)
   })
 
   it("FLF-449: cờ env tắt ⇒ S-9.2 / S-8.4 tính 0 và không cộng ai_steps", () => {

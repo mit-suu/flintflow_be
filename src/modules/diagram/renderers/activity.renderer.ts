@@ -14,6 +14,7 @@
  */
 
 import { Scene } from "../../../shared/diagram/svg-scene.js"
+import { notFromFile } from "../../../shared/diagram/erd-notation.js"
 import { SYSTEM_LIFELINE } from "../../spine/spine.schema.js"
 import type { Spine, UseCase } from "../../spine/spine.types.js"
 import type { RenderedPart, Renderer } from "./common.js"
@@ -82,9 +83,10 @@ const meta = (spine: Spine, uc: UseCase): Pick<RenderedPart, "kind" | "section" 
   owner_id: uc.id
 })
 
-export const renderActivity: Renderer = (spine, _ownerId, labels = DIAGRAM_LABELS.en) =>
+// FLF-511: dự án upload — use case có sẵn trong file không có activity diagram (`notFromFile`)
+export const renderActivity: Renderer = (spine, _ownerId, labels = DIAGRAM_LABELS.en, context = {}) =>
   byId(spine.use_cases)
-    .filter((u) => (u.activity_nodes ?? []).length > 0)
+    .filter((u) => (u.activity_nodes ?? []).length > 0 && notFromFile("activity", context)(u.id))
     .map((uc) => {
       const title = labels.activityTitle(clean(uc.name) || uc.id)
       try {

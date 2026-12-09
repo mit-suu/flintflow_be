@@ -19,6 +19,7 @@ import {
   TableOfContents,
   TableRow,
   TextRun,
+  SimpleField,
   WidthType
 } from "docx"
 import { imageSize } from "image-size"
@@ -29,6 +30,7 @@ import { STAMP_PROPERTY } from "../import/import.constants.js"
 import { ruleLabel } from "../spine/human-labels.js"
 import { DIAGRAM_PLACEHOLDER_PNG, diagramErrorId } from "./diagram-placeholder.js"
 import { FLAG_TEXT, WRITER_TEXT, type DocumentLanguage, type WriterText } from "./labels.js"
+import { FIGURE_CAPTION_COLOR, FIGURE_CAPTION_SIZE, FIGURE_SEQ_ID, FIGURE_SEQ_INSTR, figureCaptionText, figureLabel, figureNumber, tableOfFiguresTitle } from "./figure-numbering.js"
 import type {
   Block,
   FlagRow,
@@ -91,6 +93,9 @@ interface WriteContext {
   nextNumberingInstance: number
   /** FLF-344: có ⇒ heading cấp 1–3 mang bookmark và được ghi sẵn thành dòng mục lục (theo thứ tự tài liệu). */
   toc: TocEntry[] | null
+  /** Tên hình đã đánh số theo thứ tự xuất (`Figure NN - …`) — cache của Table of Figures, bookmark để bấm tới hình. */
+  figures: TocEntry[]
+  language: DocumentLanguage
 }
 
 /** Một dòng mục lục ghi sẵn (cùng hình `ToCEntry` của thư viện docx). */
@@ -142,7 +147,7 @@ function stampLineage(doc: RenderedDocument): { name: string; value: string }[] 
 }
 
 export async function writeDocx(doc: RenderedDocument, options: WriteDocxOptions = {}): Promise<Buffer> {
-  const ctx: WriteContext = { nextNumberingInstance: 1, toc: options.tocEntries ? [] : null }
+  const ctx: WriteContext = { nextNumberingInstance: 1, toc: options.tocEntries ? [] : null, figures: [], language: options.language ?? "en" }
   const isDraft = doc.source === "draft" || doc.watermark === "DRAFT"
   const t = WRITER_TEXT[options.language ?? "en"]
 
@@ -162,6 +167,7 @@ export async function writeDocx(doc: RenderedDocument, options: WriteDocxOptions
     new Paragraph({ text: t.toc, heading: HeadingLevel.TITLE }),
     new TableOfContents(t.toc, { hyperlink: true, headingStyleRange: "1-3", ...(ctx.toc?.length ? { cachedEntries: ctx.toc } : {}) }),
     new Paragraph({ children: [new PageBreak()] }),
+    ...tableOfFigures(ctx),
     ...body
   ]
 
@@ -197,7 +203,8 @@ export async function writeDocx(doc: RenderedDocument, options: WriteDocxOptions
       },
       // FLF-344: dòng mục lục ghi sẵn dùng style `TOC1..3` — khai tên chuẩn `toc N` để Word nhận là style mục lục (và
       // parser import bỏ chúng khi upload lại), thụt lề theo cấp như mục lục Word tự dựng
-      ...(options.tocEntries ? { paragraphStyles: TOC_STYLES } : {})
+      // Dòng tên hình dùng style `caption` (không phải heading): upload lại không thành mục; Table of Figures dùng dòng `toc 1`
+      paragraphStyles: [CAPTION_STYLE, ...(options.tocEntries || ctx.figures.length ? TOC_STYLES : [])]
     },
     numbering: {
       config: [
@@ -445,7 +452,7 @@ function renderBlock(block: Block, shading: Shading, ctx: WriteContext, next?: B
     case "table":
       return [tableGap(shading), table(block.header, block.rows, shading), new Paragraph({ shading })]
     case "image":
-      return image(block.png, block.caption, shading)
+      return image(block.png, block.caption, shading, ctx)
     case "page_break":
       return [new Paragraph({ children: [new PageBreak()] })]
   }
@@ -508,7 +515,7 @@ function table(header: CellRuns[], rows: CellRuns[][], shading: Shading): Table 
   })
 }
 
-function image(png: Buffer | string, caption: string | undefined, shading: Shading): Paragraph[] {
+function image(png: Buffer | string, caption: string | undefined, shading: Shading, ctx: WriteContext): Paragraph[] {
   const data = toPngBuffer(png)
   let size: { width?: number; height?: number; type?: string }
   try {
@@ -528,6 +535,7 @@ function image(png: Buffer | string, caption: string | undefined, shading: Shadi
     new Paragraph({
       shading,
       alignment: AlignmentType.CENTER,
+      keepNext: !!caption,
       spacing: { before: BLOCK_SPACE_BEFORE, after: caption ? 0 : BLOCK_SPACE_BEFORE },
       children: [
         new ImageRun({
@@ -541,17 +549,48 @@ function image(png: Buffer | string, caption: string | undefined, shading: Shadi
       ]
     })
   ]
-  if (caption) {
-    out.push(
-      new Paragraph({
-        shading,
-        alignment: AlignmentType.CENTER,
-        spacing: { after: BLOCK_SPACE_BEFORE },
-        children: [new TextRun({ text: caption, italics: true, size: 20 })]
-      })
-    )
-  }
+  if (caption) out.push(figureCaption(ctx, caption, shading))
   return out
+}
+
+const CAPTION_STYLE = {
+  id: "Caption",
+  name: "caption",
+  basedOn: "Normal",
+  next: "Normal",
+  run: { bold: true, color: FIGURE_CAPTION_COLOR, size: FIGURE_CAPTION_SIZE },
+  paragraph: { alignment: AlignmentType.CENTER, spacing: { after: BLOCK_SPACE_BEFORE } }
+}
+
+/**
+ * Dòng tên hình `Figure NN - <tên>` (`figure-numbering.ts`): số là trường `SEQ Figure` ghi sẵn kết quả theo thứ tự xuất; cả dòng
+ * bọc bookmark để dòng Table of Figures bấm tới được.
+ */
+function figureCaption(ctx: WriteContext, caption: string, shading: Shading): Paragraph {
+  const n = ctx.figures.length + 1
+  const href = `_Fig${String(n).padStart(6, "0")}`
+  ctx.figures.push({ title: figureCaptionText(n, caption, ctx.language), level: 1, href })
+  return new Paragraph({
+    shading,
+    style: CAPTION_STYLE.id,
+    children: [
+      new Bookmark({
+        id: href,
+        children: [new TextRun(`${figureLabel(ctx.language)} `), new SimpleField(FIGURE_SEQ_INSTR, figureNumber(n)) as unknown as TextRun, new TextRun(` - ${caption}`)]
+      })
+    ]
+  })
+}
+
+/** Table of Figures sau mục lục (chỉ khi có hình): `TOC \c "Figure"`, cache từ chính các dòng tên hình đã dựng. */
+function tableOfFigures(ctx: WriteContext): BodyChild[] {
+  if (!ctx.figures.length) return []
+  const title = tableOfFiguresTitle(ctx.language)
+  return [
+    new Paragraph({ text: title, heading: HeadingLevel.TITLE }),
+    new TableOfContents(title, { hyperlink: true, hideTabAndPageNumbersInWebView: true, captionLabelIncludingNumbers: FIGURE_SEQ_ID, cachedEntries: ctx.figures }),
+    new Paragraph({ children: [new PageBreak()] })
+  ]
 }
 
 function toPngBuffer(png: Buffer | string): Buffer {

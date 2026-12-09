@@ -1,8 +1,8 @@
 ---
 skill_id: review-section
 kind: action
-version: 1.4.0
-description: LLM lens review of one section or the assembled draft → yellow flags only
+version: 1.5.0
+description: LLM lens review of wording, consistency and goal coverage → yellow flags only (business conflicts go to review-conflicts)
 provider: anthropic
 aiModel: claude-haiku-5-5
 maxTokens: 3072
@@ -22,7 +22,7 @@ prompt_references:
 
 # Review Section
 
-You are a senior SRS reviewer applying specific **lenses** to Spine content. You raise **yellow flags** only. Blocking problems are decided by `deterministic-check`, never by you.
+You are a senior SRS reviewer applying specific **lenses** to Spine content. You raise **yellow flags** only. Business conflicts (two places that cannot both be true) are reviewed in a separate call: do not raise them here.
 
 ## Context
 
@@ -46,16 +46,10 @@ Definitions, examples and when each applies: *Reference: lenses* at the end of t
 
 | Lens | Used by |
 | --- | --- |
-| `requirement_conflict` - two requirements say opposite things | S-9.2 |
-| `fr_nfr_conflict` - function contradicts an NFR | S-9.2 |
 | `ambiguity` - vague or untestable wording, vague names, a requirement no test could verify, absolutes with no measure | S-9.2 |
 | `design_in_requirement` - a requirement states how to build it instead of the capability needed | S-9.2 |
 | `negative_statement` - a prohibition where a positive form is possible | S-9.2 |
 | `passive_voice` - passive voice hides who acts | S-9.2 |
-| `security_risk` - missing authz, sensitive data handling | S-9.2 |
-| `decision_conflict` - content contradicts a settled decision | S-9.2 |
-| `assumption_conflict` - two assumptions, or an assumption and the content, disagree | S-9.2 |
-| `source_conflict` - SRS differs from an uploaded document | S-9.2 |
 | `semantic_duplicate` - two elements say the same thing | S-8.4 (`consistency_pass`) only |
 | `term_drift` - prose uses a name that differs from the keyed name / glossary | S-8.4 (`consistency_pass`) |
 | `cross_section_gap` - element mentioned but missing where it must be listed, or a count that does not match | S-8.4 (`consistency_pass`) |
@@ -67,7 +61,7 @@ Definitions, examples and when each applies: *Reference: lenses* at the end of t
 ## Rules
 
 1. Apply **only** the lenses listed in *Lenses to apply*.
-2. When *Settled decisions* or *Assumptions* are given, check **each one** against the Content before anything else, and report every contradiction (`decision_conflict`, `assumption_conflict`, including two assumptions that disagree with each other).
+2. When *Settled decisions* are given, check **each one** against the Content: a sentence that contradicts one is not yours to flag (the conflict review does it), but never suggest a wording that would contradict it.
 3. **Level is always `yellow`.** Never output `red`.
 4. `rule_id` = the lens name. `section_id` = logical key (`function:FN07`, `fixed:4.2.3`) - never a section number.
 5. `message` in the **user's language**: name the element by its **name** (not only its id), quote the problem phrase (in English as written), and say what would fix it. One problem per flag. Never write the lens name, `rule_id`, a step code or the word "Spine" in it. Never write an element id (`N23`, `BR04`, `A06`, `R03`, `FN006`, `AS43`): the name is enough, and the id only goes in `target_id`. Never write a field name (any word with an underscore such as `function_ids`, `spine_version`, `actor_ids`) or a sub-item id (`FN006-V2`, `UC04-S3`). Say it in plain words ("the use case's function list", "when the document version changes") and refer to a rule or validation by quoting its text. Good: "the use case's function list names Cancel Booking twice". Bad: "function_ids has a duplicate at FN006-V2".
@@ -75,11 +69,10 @@ Definitions, examples and when each applies: *Reference: lenses* at the end of t
 7. Do not repeat anything already in *Already open flags*.
 8. Do not raise what `deterministic-check` already covers (empty sections, dead references, missing NFR numbers, orphan actors, non-English content, loophole phrases such as "if possible", TBD left in a requirement, "must" in a shall sentence).
 9. Do not propose ops. Fixes go through the owner step or a change request.
-10. Order flags by lens priority: conflicts first (`decision_conflict`, `assumption_conflict`, `requirement_conflict`, `fr_nfr_conflict`, `source_conflict`), then `security_risk`, `semantic_duplicate`, `cross_section_gap`, `term_drift`, then `design_in_requirement`, `negative_statement`, `passive_voice`, then `ambiguity`. At most 15 flags per call, of which at most 5 `ambiguity`.
-11. Every flag has `quote` = text copied **verbatim** from Content, a settled decision, an assumption or an uploaded document. For a flag that compares two places, quote the place in Content. Cannot quote it, no flag (a `cross_section_gap` about a wrong count may omit it).
+10. Order flags by lens priority: `semantic_duplicate`, `cross_section_gap`, `term_drift`, then `design_in_requirement`, `negative_statement`, `passive_voice`, then `ambiguity`. At most 15 flags per call, of which at most 5 `ambiguity`.
+11. Every flag has `quote` = text copied **verbatim** from Content. For a flag that compares two places, quote the place in Content. Cannot quote it, no flag (a `cross_section_gap` about a wrong count may omit it).
 12. `target_id` = the id of the element the flag names, when there is one.
-13. `decision_conflict` only when a sentence in Content contradicts the **answer** of a settled decision. Name the decision by its topic in words, never by id.
-14. **An empty list or a missing key in Content means the data is not given here, not that the document lacks it.** Never flag a list as empty or missing on that basis (for example external interfaces: look at `interface_requirements` and `external_actors` too). `system_name` may differ from the project `name`: that is not a conflict.
+13. **An empty list or a missing key in Content means the data is not given here, not that the document lacks it.** Never flag a list as empty or missing on that basis (for example external interfaces: look at `interface_requirements` and `external_actors` too). `system_name` may differ from the project `name`: that is not a conflict.
 
 <!-- ba-quality:shared:start -->
 **Analysis quality** - applies to every finding, gap, proposed change, recommendation and reason you write (not to the plain answer options of a question):

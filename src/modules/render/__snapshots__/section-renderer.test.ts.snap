@@ -98,7 +98,7 @@ exports[`renderSection - fixed sections > fixed:1 - vision, goals, release scope
       "type": "bullet_list",
     },
     {
-      "caption": "Figure - System Context Diagram",
+      "caption": "Context Diagram",
       "png": "png-d01",
       "type": "image",
     },

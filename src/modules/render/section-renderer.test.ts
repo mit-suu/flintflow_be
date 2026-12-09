@@ -240,8 +240,8 @@ describe("renderSection - fixed sections", () => {
     ]
     const withPng = ctx({ diagramPng: (id) => `png-${id}` })
     expect(renderSection(s, "fixed:2.2.1", withPng).blocks).toEqual([
-      { type: "image", png: "png-D02", caption: "Use Cases - Account & Access" },
-      { type: "image", png: "png-D02-2", caption: "Use Cases - Billing (2/2)" }
+      { type: "image", png: "png-D02", caption: "Use Case Diagram - Account & Access" },
+      { type: "image", png: "png-D02-2", caption: "Use Case Diagram - Billing (2/2)" }
     ])
     const actors = renderSection(s, "fixed:2.1", withPng).blocks
     expect(actors[0].type).toBe("table")
@@ -272,7 +272,7 @@ describe("renderSection - fixed sections", () => {
     const vi = renderSection(s, "fixed:3.1.1", ctx({ number: "3.1.1", language: "vi", diagramPng: (id) => `png-${id}` })).blocks[1]
     expect(vi).toMatchObject({ type: "paragraph", runs: [{ text: expect.stringContaining("hình ô-van là pop-up") }] })
     // Hình không có title giữ chú thích mặc định
-    expect(renderSection(spine(), "fixed:3.1.1", ctx()).blocks[0]).toEqual({ type: "image", png: "png-d03", caption: "Screens Flow Diagram" })
+    expect(renderSection(spine(), "fixed:3.1.1", ctx()).blocks[0]).toEqual({ type: "image", png: "png-d03", caption: "Screen Flow Diagram" })
   })
 
   it("fixed:2.2.2 - bảng 6 cột, in tên actor và tên use case", () => {
@@ -530,7 +530,7 @@ describe("renderSection - feature/function", () => {
         item("Data processing", "System verifies.")
       ),
       h("Screen layout"),
-      { type: "image", png: "png-d05", caption: "Screen Layout - Login" },
+      { type: "image", png: "png-d05", caption: "Login screen layout" },
       h("Function details"),
       bullets(
         item("Data", "User"),
@@ -967,7 +967,7 @@ describe("renderSection - mẫu FPT tiếng Việt (FLF-265)", () => {
     expect(value("Giao diện")).toBe("Màn hình Login: Entry screen.")
     // "System verifies." vẫn được chọn vào Xử lý dữ liệu (lọc trên chữ Anh của Spine)
     expect(value("Xử lý dữ liệu")).toBe("System verifies.")
-    expect(blocks).toContainEqual({ type: "image", png: "png-d05", caption: "Bố cục màn hình - Login" })
+    expect(blocks).toContainEqual({ type: "image", png: "png-d05", caption: "Bố cục màn hình Login" })
 
     const nonScreen = renderSection(spine(), "function:FN02", vi({ number: "3.3.1" })).blocks
     const nsValue = (label: string) => bulletItems(nonScreen).find((i) => i[0].text === `${label}: `)?.[1]?.text

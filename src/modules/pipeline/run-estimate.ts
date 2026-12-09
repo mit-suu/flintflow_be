@@ -43,6 +43,8 @@ export interface RunEstimateCosts {
   elicit: number
   /** Giá một lượt `CONSISTENCY_PASS` (S-8.4). */
   consistency: number
+  /** Giá lần gọi mâu thuẫn của S-9.2 (`REVIEW_CONFLICTS`, mỗi lô một lượt cạnh `REVIEW`). Thiếu ⇒ bằng `review`. */
+  reviewConflicts?: number
   /** `QUALITY_LENS_ENABLED` — tắt ⇒ S-9.2 không gọi model, tính 0. */
   qualityLens: boolean
   /** `CONSISTENCY_LLM_ENABLED` — tắt ⇒ S-8.4 không gọi model, tính 0. */
@@ -148,7 +150,8 @@ const stepCallsModel = (step: ExpandedStep): boolean => !step.deterministic && !
 
 /**
  * Credit của một bước có gọi model (FLF-449 việc 5, 6):
- * - S-9.2 Soát chất lượng: `review` × số lô của Spine hiện tại (tối thiểu 1); cờ env tắt ⇒ 0.
+ * - S-9.2 Soát chất lượng: (`review` + `reviewConflicts`) × số lô của Spine hiện tại (tối thiểu 1): mỗi lô hai lượt gọi (câu chữ,
+ *   mâu thuẫn); cờ env tắt ⇒ 0.
  * - S-8.4 Rà nhất quán: `consistency` × số lô; cờ env tắt ⇒ 0.
  * - S-9.3 Đối chiếu mục tiêu: gọi REVIEW một lượt nên tính `review`. Dù `project.goals` rỗng thì bước bỏ qua, ở đây vẫn tính
  *   vì lúc ước tính mục tiêu có thể chưa được chốt (ước tính, không phải hoá đơn).
@@ -159,7 +162,7 @@ const stepCallsModel = (step: ExpandedStep): boolean => !step.deterministic && !
 export const stepCredits = (step: ExpandedStep, spine: Spine, costs: RunEstimateCosts): number => {
   switch (step.template_id) {
     case "S-9.2":
-      return costs.qualityLens ? costs.review * estimateReviewBatches(spine, "quality") : 0
+      return costs.qualityLens ? (costs.review + (costs.reviewConflicts ?? costs.review)) * estimateReviewBatches(spine, "quality") : 0
     case "S-8.4":
       return costs.consistencyLlm ? costs.consistency * estimateReviewBatches(spine, "consistency") : 0
     case "S-9.3":
@@ -421,11 +424,12 @@ export const planRunEstimate = (
 
 /** Giá hành động + hệ số dải màn từ cấu hình (dùng chung `runEstimate` và `credit-ack.service`). */
 export const loadRunEstimateCosts = async (): Promise<RunEstimateCosts> => {
-  const [draft, review, elicit, consistency] = await Promise.all([
+  const [draft, review, elicit, consistency, reviewConflicts] = await Promise.all([
     getActionCost(ActionType.DRAFT),
     getActionCost(ActionType.REVIEW),
     getActionCost(ActionType.ELICIT),
-    getActionCost(ActionType.CONSISTENCY_PASS)
+    getActionCost(ActionType.CONSISTENCY_PASS),
+    getActionCost(ActionType.REVIEW_CONFLICTS)
   ])
   const min = env.RUN_ESTIMATE_SCREENS_PER_INPUT_MIN
   return {
@@ -433,6 +437,7 @@ export const loadRunEstimateCosts = async (): Promise<RunEstimateCosts> => {
     review,
     elicit,
     consistency,
+    reviewConflicts,
     qualityLens: env.QUALITY_LENS_ENABLED,
     consistencyLlm: env.CONSISTENCY_LLM_ENABLED,
     screenFactor: { min, max: Math.max(min, env.RUN_ESTIMATE_SCREENS_PER_INPUT_MAX) }

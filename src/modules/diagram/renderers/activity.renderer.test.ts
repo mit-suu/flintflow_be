@@ -66,6 +66,13 @@ describe("activityInput", () => {
 })
 
 describe("renderActivity - mỗi use case có luồng xử lý một hình (phần chức năng)", () => {
+  it("FLF-511: dự án upload — use case của file không có activity (file không có); file có activity ⇒ như cũ", () => {
+    const spine = withActivity(UC, LOGIN_NODES, LOGIN_FLOWS)
+    const all = spine.use_cases.map((u) => u.id)
+    expect(renderActivity(spine, null, DIAGRAM_LABELS.en, { fileUseCaseIds: all, fileDiagramKinds: [] })).toEqual([])
+    expect(renderActivity(spine, null, DIAGRAM_LABELS.en, { fileUseCaseIds: all, fileDiagramKinds: ["activity"] })).toHaveLength(1)
+  })
+
   it("chỉ use case có activity_nodes; chủ = use case, section = tính năng chứa use case; tiêu đề; bố cục hợp lệ", () => {
     const parts = renderActivity(withActivity(UC, LOGIN_NODES, LOGIN_FLOWS))
     expect(parts).toHaveLength(1)

@@ -38,7 +38,8 @@ import { headChunks, pinnedChunkIds, selectChunks } from "./document-retrieval/s
 const ACTION_NEEDS_SOURCE_DOCUMENTS: Record<string, boolean> = {
   [ActionType.CHAT]: true,
   // FLF-449 việc 9: S-9.2 Soát chất lượng đối chiếu SRS với tài liệu tải lên (lens source_conflict)
-  [ActionType.REVIEW]: true
+  [ActionType.REVIEW]: true,
+  [ActionType.REVIEW_CONFLICTS]: true
 }
 
 // ─── Step-level: Draft của pipeline (T11) ────────────────────────────────────

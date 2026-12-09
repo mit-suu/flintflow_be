@@ -24,11 +24,12 @@ import { actorParents, ancestorsOf, generalizationProblems, type GeneralizationP
 import { UNHASHED_SOURCE_HASHES, renderedDiagramHash } from "./source-hash.js"
 import type { ErdNotation, RenderContext } from "../../shared/diagram/erd-notation.js"
 import { hasComponentSequence, needsSequence } from "../diagram/renderers/sequence.renderer.js"
-import { ORIGINAL_DIAGRAM_LABELS, diagramKey, isOriginalStale, keptOriginalDiagrams, keptOriginalKinds, originalKey, originalSectionOf } from "./original-diagram.js"
+import { ORIGINAL_DIAGRAM_LABELS, ORIGINAL_DIAGRAM_SECTION, diagramKey, isOriginalStale, keptOriginalDiagrams, keptOriginalKinds, originalKey, originalSectionOf, originalSlots } from "./original-diagram.js"
 import { isVerbatim, segmentItemKey, type SectionSegments } from "./segment-hash.js"
 import { NFR_CATEGORY_LABELS, capitalize, diagramLabel, pathLabel, quotedSectionLabel, shortQuote } from "./human-labels.js"
 import { ACTOR_CHARACTERISTIC_FIELDS, CONSTRAINT_TEXT_FIELDS, PROJECT_TEXT_FIELDS, RATIONALE_TEXT_FIELDS, SRS_TEXT_FIELDS, STATEMENT_TEXT_FIELDS, VALIDATION_TEXT_FIELDS, pickTextFields } from "./srs-text-fields.js"
 import { isRealText, tableBodyHasRealText } from "../../shared/utils/instruction-text.js"
+import { isFigureTableListHeading } from "../../shared/utils/figure-table-lists.js"
 
 export interface RuleDef {
   rule_id: string
@@ -56,6 +57,8 @@ export const RULES: readonly RuleDef[] = Object.freeze([
   rule("screen_pending_at_baseline", "red", false, true),
   rule("orphan_screen_at_baseline", "red", false, true),
   rule("orphan_entity_at_baseline", "red", false, true),
+  // Actor của use case không có quyền nào trên màn của chức năng mà use case dùng (ma trận quyền và use case nói ngược nhau)
+  rule("usecase_actor_no_permission", "red", false, true),
   // Tầng 3 theo luật (business-flow §2 bảng "Ai kiểm"): Code bắt chắc chắn nên đỏ, không waive
   rule("duplicate_name", "red", false),
   rule("vague_wording", "red", false),
@@ -84,6 +87,8 @@ export const RULES: readonly RuleDef[] = Object.freeze([
   rule("derived_from_changed_assumption", "yellow", true),
   rule("function_without_uc", "yellow", true),
   rule("original_diagram_stale", "yellow", true),
+  // Ảnh use case gốc chưa vẽ đủ use case của mô tả: nhắc, không tự vẽ thêm (bản import giữ đúng file)
+  rule("original_diagram_incomplete", "yellow", true),
   // Đoạn nguyên văn của file gốc nhắc tới tên / mã phần tử đã đổi tên hay bị xoá (chỉ khi hồ sơ luật mang đoạn): tham chiếu gãy ⇒ đỏ.
   // Lối sửa: change request đổi tên sửa luôn chữ trong đoạn nguyên văn
   rule("original_text_mentions_changed", "red", false),
@@ -606,6 +611,33 @@ const originalDiagramStale = (spine: Spine): FlagCandidate[] =>
       remediation_step: RENDER_STEP[k.diagram.kind]
     }))
 
+/**
+ * Ảnh use case gốc (FLF-511, chỗ có `members`) không thể hiện use case có trong mô tả — vd file mang ảnh cũ hơn bảng use case.
+ * FlintFlow không tự vẽ thêm hình khi chưa có change request (bản 0.1 giữ đúng file): chỉ nhắc vàng, người dùng tạo CR nếu cần
+ * vẽ bổ sung. Luật riêng `original_diagram_incomplete` — khác `original_diagram_stale` (ảnh lệch dữ liệu của chính nó); một cờ cho
+ * cả bộ ảnh, đặt ở chỗ use case cuối cùng. Chỉ khi còn ít nhất một ảnh gốc: chỗ đã bị CR bỏ ảnh thì FlintFlow vẽ lại, không còn gì để nhắc.
+ */
+const originalUseCasesMissing = (spine: Spine, stale: readonly FlagCandidate[]): FlagCandidate[] => {
+  const slots = originalSlots(spine).filter((s) => s.role === "usecase" && s.members !== null)
+  if (!slots.some((s) => s.imageRef)) return []
+  const covered = new Set(slots.flatMap((s) => s.members ?? []))
+  const missing = spine.use_cases.filter((u) => !covered.has(u.id))
+  const target = slots[slots.length - 1].customId
+  if (missing.length === 0 || stale.some((f) => f.target_id === target)) return []
+  const shown = missing.slice(0, 3).map((u) => `"${u.name.trim()}"`).join(", ")
+  const more = missing.length > 3 ? ` và ${missing.length - 3} use case khác` : ""
+  return [{
+    level: "yellow",
+    rule_id: "original_diagram_incomplete",
+    section_id: ORIGINAL_DIAGRAM_SECTION.usecase,
+    target_id: target,
+    message: `${ORIGINAL_DIAGRAM_LABELS.usecase} (hình gốc của tài liệu) chưa thể hiện ${missing.length} use case có trong mô tả: ${shown}${more} - tạo change request nếu cần vẽ bổ sung`,
+    remediation_step: RENDER_STEP.usecase
+  }]
+}
+
+const withOriginalUseCasesMissing = (spine: Spine, stale: FlagCandidate[]): FlagCandidate[] => [...stale, ...originalUseCasesMissing(spine, stale)]
+
 const escapeRegex = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 const mentionsToken = (text: string, token: string): boolean =>
@@ -948,6 +980,63 @@ const orphanScreenAtBaseline = (spine: Spine): FlagCandidate[] =>
     remediation_step: cause === "no_actor" ? "S-4.3" : "S-4.2"
   }))
 
+/**
+ * Actor người của use case phải có ít nhất một quyền (`permissions[]`) trên màn của mỗi chức năng use case dùng, qua role gắn
+ * actor đó, actor con (thừa kế use case của cha) hoặc actor cha (role của cha áp cho con). Bỏ qua khi ma trận quyền còn trống
+ * (`array_empty` lo), chức năng không có màn, hay actor không có role nào (không có dữ liệu để kiểm). Một cờ mỗi
+ * (use case, actor, màn); `target_id` = use case.
+ */
+export const usecaseActorNoPermission = (spine: Spine): FlagCandidate[] => {
+  if (spine.permissions.length === 0) return []
+  const actorById = new Map(spine.actors.map((a) => [a.id, a]))
+  const related = (actorId: string): Set<string> => {
+    const out = new Set<string>([actorId])
+    // actor cha (đi lên), có chặn vòng
+    for (let cur = actorById.get(actorId)?.parent_id ?? null; cur && !out.has(cur); cur = actorById.get(cur)?.parent_id ?? null) out.add(cur)
+    // actor con (đi xuống)
+    const queue = [actorId]
+    while (queue.length > 0) {
+      const id = queue.shift()!
+      for (const a of spine.actors) if (a.parent_id === id && !out.has(a.id)) { out.add(a.id); queue.push(a.id) }
+    }
+    return out
+  }
+  const rolesOfActor = (actorIds: Set<string>) => new Set(spine.roles.filter((r) => r.actor_id && actorIds.has(r.actor_id)).map((r) => r.id))
+  const screenRoles = new Map<string, Set<string>>()
+  for (const p of spine.permissions) screenRoles.set(p.screen_id, (screenRoles.get(p.screen_id) ?? new Set()).add(p.role_id))
+  const fnById = new Map(spine.functions.map((f) => [f.id, f]))
+  const screenById = new Map(spine.screens.map((s) => [s.id, s]))
+
+  const out: FlagCandidate[] = []
+  const seen = new Set<string>()
+  for (const uc of spine.use_cases) {
+    for (const actorId of uc.actor_ids) {
+      const actor = actorById.get(actorId)
+      if (!actor || actor.kind !== "human") continue
+      const roles = rolesOfActor(related(actorId))
+      if (roles.size === 0) continue
+      for (const fnId of uc.function_ids) {
+        const screenId = fnById.get(fnId)?.screen_id
+        const screen = screenId ? screenById.get(screenId) : undefined
+        if (!screen) continue
+        const key = `${uc.id}|${actorId}|${screen.id}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        if ([...(screenRoles.get(screen.id) ?? [])].some((r) => roles.has(r))) continue
+        out.push({
+          level: "red",
+          rule_id: "usecase_actor_no_permission",
+          section_id: "fixed:3.1.3",
+          target_id: uc.id,
+          message: `Use case "${uc.name}" có tác nhân "${actor.name}", nhưng phân quyền không cho vai trò nào của "${actor.name}" dùng màn hình "${screen.name}" của use case này. Thêm quyền trên màn, hoặc bỏ tác nhân khỏi use case.`,
+          remediation_step: "S-4.3"
+        })
+      }
+    }
+  }
+  return out
+}
+
 // ─── yellow ──────────────────────────────────────────────────────
 
 /**
@@ -1035,6 +1124,8 @@ const fixedTemplateGaps = (
         !wrappers.has(`custom:${c.id}`) &&
         !filled.has(`custom:${c.id}`) &&
         c.heading.trim() &&
+        // Danh mục hình / bảng: bản in tự dựng từ tên hình / tên bảng của tài liệu (như Record of Changes) — trống không phải gap
+        !isFigureTableListHeading(c.heading) &&
         !(hasAvailability && availabilityHeading(c)) &&
         // Bảng: bỏ hàng tiêu đề cột — bảng mẫu chỉ có tiêu đề + hàng chỗ trống vẫn là mục trống
         !c.blocks.some((b) => b.image_ref || (b.kind === "table" ? tableBodyHasRealText(b.rows) : isRealText(b.text)))
@@ -1100,6 +1191,9 @@ const migrationSectionName = (id: string, spine: Spine, headings: ReadonlyMap<st
 const migrationMissing = (spine: Spine, missing: ReadonlySet<string>, filled: ReadonlySet<string> = new Set(), headings?: ReadonlyMap<string, string>): FlagCandidate[] =>
   [...missing].flatMap((id): FlagCandidate[] => {
     if (migrationSectionWritten(spine, id, filled)) return []
+    // Danh mục hình / bảng của mẫu đích: bản in tự dựng, không phải mục cần viết
+    const heading = headings?.get(id) ?? spine.custom_sections.find((c) => `custom:${c.id}` === id)?.heading
+    if (heading && isFigureTableListHeading(heading)) return []
     return [{
       level: "red",
       rule_id: "template_section_empty",
@@ -2281,7 +2375,7 @@ export const runDeterministicCheck = (
     ...renderError(spine),
     ...diagramStale(spine, options.renderContext ?? { erdNotation: options.erdNotation }),
     ...sequenceComponentMissing(spine, options.renderContext),
-    ...originalDiagramStale(spine),
+    ...withOriginalUseCasesMissing(spine, originalDiagramStale(spine)),
     ...nfrMissingNumber(spine, gate),
     ...duplicateName(spine),
     ...vagueWording(spine),
@@ -2289,7 +2383,7 @@ export const runDeterministicCheck = (
     ...requirementWording(spine, gate, options.ruleProfile?.sectionSegments),
     ...contentTypeMissing(spine, gate),
     ...useCaseRelations(spine),
-    ...(atBaseline ? [...unconfirmedAssumption(spine), ...sectionsAtBaseline(spine, changes), ...screenPendingAtBaseline(spine), ...orphanScreenAtBaseline(spine), ...orphanEntityAtBaseline(spine)] : []),
+    ...(atBaseline ? [...unconfirmedAssumption(spine), ...sectionsAtBaseline(spine, changes), ...screenPendingAtBaseline(spine), ...orphanScreenAtBaseline(spine), ...orphanEntityAtBaseline(spine), ...usecaseActorNoPermission(spine)] : []),
     ...screenPlaceholder(spine, atBaseline),
     ...derivedFromChangedAssumption(spine, changes),
     ...statementStale(spine, changes),

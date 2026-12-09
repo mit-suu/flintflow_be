@@ -19,6 +19,7 @@ const DEFAULT_ACTION_COSTS: Record<string, number> = {
   [ActionType.RENDER_FIX]: 1,
   [ActionType.DISCOVERY_STEP]: 2,
   [ActionType.CONSISTENCY_PASS]: 3,
+  [ActionType.REVIEW_CONFLICTS]: 2,
   [ActionType.GLOSSARY_SCAN]: 2,
   [ActionType.RECONCILE]: 4,
   [ActionType.CHANGE_INSTRUCTION]: 3,

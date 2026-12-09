@@ -43,6 +43,7 @@ import { buildDocumentContext, stepNeedsSourceDocuments } from "../../shared/ai/
 import { ActionType } from "../../shared/ai/ai-action.types.js"
 import { recordAutoPass } from "./auto-pass.service.js"
 import { runErrorOf } from "./pipeline-error-code.js"
+import { blockingFlags } from "../spine/flag-blocking.js"
 
 const stripRecord = ({ projectId: _projectId, ...spine }: SpineRecord): Spine => spine
 
@@ -772,7 +773,7 @@ export const runPhase = async (
     }
     if (flagsAtStart === null) {
       flagsAtStart = {
-        red: spine.flags.filter((f) => f.level === "red" && f.resolved_at === null).length,
+        red: blockingFlags(spine.flags).length,
         yellow: spine.flags.filter((f) => f.level === "yellow" && f.resolved_at === null).length
       }
     }

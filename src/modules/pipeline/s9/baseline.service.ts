@@ -24,6 +24,8 @@ import type { Op } from "../../spine/op.types.js"
 import type { Baseline as BaselineEntry, Flag, Spine, SpineRecord } from "../../spine/spine.types.js"
 import { notify } from "../../notification/notification.service.js"
 import { ApiError } from "../../../shared/utils/api-error.js"
+import { blockingFlags as blockingOf } from "../../spine/flag-blocking.js"
+import { assertSuspectedAcknowledged, consumeAcknowledgements } from "../../spine/flag-acknowledgement.service.js"
 
 /** Hợp đồng §0.3: còn cờ đỏ chưa waive khi ghi baseline. `meta = { flags[] }`. */
 export const BASELINE_BLOCKED = "BASELINE_BLOCKED"
@@ -34,12 +36,10 @@ export const SIGN_OFF_STEP = "S-9.5"
 const stripRecord = ({ projectId: _projectId, ...spine }: SpineRecord): Spine => spine
 
 /**
- * Cờ đỏ đang chặn: mọi cờ đỏ chưa đóng, **kể cả cờ đã được user waive**. Chọn "giữ nguyên kèm lý do"
- * ghi lại được lý do nhưng không gỡ chặn — cờ đỏ chỉ hết chặn khi nội dung được sửa thật và lượt quét
- * lại đóng nó.
+ * Cờ đỏ đang chặn (`flag-blocking.ts`, BR-04): mọi cờ đỏ chưa đóng, kể cả cờ đã waive và cờ đỏ do Code đã "giữ nguyên
+ * kèm lý do"; riêng cờ đỏ do AI (mâu thuẫn nghiệp vụ) đã giữ nguyên kèm lý do thì hết chặn, Lead thấy lý do khi duyệt.
  */
-export const blockingFlags = (spine: Pick<Spine, "flags">): Flag[] =>
-  spine.flags.filter((f) => f.level === "red" && f.resolved_at === null)
+export const blockingFlags = (spine: Pick<Spine, "flags">): Flag[] => blockingOf(spine.flags)
 
 /** Cờ đã waive còn hiệu lực — in vào phụ lục bản ký. Cờ đỏ không bao giờ lọt tới đây vì nó chặn từ trước. */
 export const waivedFlags = (spine: Pick<Spine, "flags">): Flag[] =>
@@ -183,6 +183,8 @@ export const signOff = async (projectId: string, userId: string, options: SignOf
 
   const blocking = blockingFlags(spine)
   if (blocking.length > 0) throw new BaselineBlockedError(blocking)
+  // Nghi sai nghiệp vụ: không chặn, nhưng Lead phải xác nhận từng cờ trước khi ký (business-flow §2)
+  const acknowledged = await assertSuspectedAcknowledged(projectId, spine)
 
   const waived = waivedFlags(spine)
   const version = nextBaselineVersion(spine.baselines)
@@ -219,6 +221,7 @@ export const signOff = async (projectId: string, userId: string, options: SignOf
     extraOps: stepOps
   })
   const applied = { spine_version }
+  if (acknowledged.length > 0) await consumeAcknowledgements(projectId, version)
 
   void notify(userId, {
     type: "baseline_created",
