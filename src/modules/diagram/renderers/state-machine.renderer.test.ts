@@ -37,6 +37,12 @@ describe("stateMachineInput", () => {
 })
 
 describe("renderStateMachine - mỗi entity có vòng đời một hình", () => {
+  it("FLF-511: dự án upload — entity của file không có hình (file không có state machine); entity thêm sau import có", () => {
+    const all = FIXTURE.entities.map((e) => e.id)
+    expect(renderStateMachine(FIXTURE, null, DIAGRAM_LABELS.en, { fileEntityIds: all, fileDiagramKinds: [] })).toEqual([])
+    expect(renderStateMachine(FIXTURE, null, DIAGRAM_LABELS.en, { fileEntityIds: all.filter((id) => id !== "E08"), fileDiagramKinds: [] }).map((p) => p.owner_id)).toEqual(["E08"])
+  })
+
   it("một hình cho mỗi entity có states (theo id); chủ = entity, section = fixed:3.1.5; tiêu đề SVG", () => {
     const parts = renderStateMachine(FIXTURE)
     expect(parts.map((p) => [p.kind, p.format, p.owner_kind, p.owner_id, p.section])).toEqual([

@@ -112,7 +112,7 @@ const comparisonBase = async (projectId: string, project: IProject): Promise<{ b
   }
   if (project.mode === "import") throw noBase((await latestImport(projectId))?.status)
   try {
-    const draft = await renderExportDocx(await contextOf(projectId, project), { source: "draft" })
+    const draft = await renderExportDocx(await contextOf(projectId, project), { source: "draft" }, { listPageNumbers: false })
     return { blocks: await fileBlocks(draft.buffer), version: BEFORE_BASELINE_VERSION, beforeBaseline: true }
   } catch (err) {
     if (err instanceof NoWorkingDraftError) throw noBase()

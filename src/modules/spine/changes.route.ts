@@ -1,6 +1,7 @@
 import { Router } from "express"
 import * as changesController from "./changes.controller.js"
 import { authMiddleware } from "../../shared/auth/auth.middleware.js"
+import { requireRole } from "../../shared/auth/require-role.middleware.js"
 
 const router = Router()
 
@@ -321,7 +322,46 @@ router.patch("/:projectId/assumptions/:assumptionId", authMiddleware, changesCon
  *       200:
  *         description: Change[] theo seq tăng dần (bao gồm hai đầu), mỗi op kèm `source_comment` (comment được lượt đó sửa) hoặc null
  */
-router.get("/:projectId/changes", authMiddleware, changesController.listChanges)
+router.get("/:projectId/changes", authMiddleware, requireRole("lead", "analyst"), changesController.listChanges)
+
+/**
+ * @swagger
+ * /api/v1/projects/{projectId}/change-turns:
+ *   get:
+ *     summary: "UC-93: lượt thay đổi trước baseline đầu tiên (Lead / Analyst)"
+ *     description: |
+ *       Gom log change thành lượt: step (mọi txn liên tiếp cùng step), sửa trực tiếp, hoàn tác (lượt bị đảo có undone = true),
+ *       lượt máy có đổi nội dung (import_review = AI rà soát lúc nhập file). Chỉ hiệu lực ròng; gốc sổ sách bị lọc.
+ *     tags: [Spine]
+ *     security:
+ *       - BearerAuth: []
+ *     responses:
+ *       200:
+ *         description: "{ turns: [{ turn_id, kind, import_review, step_id, phase, loop_key, started_at, at, by, by_name, cr_id, txns[], sections[], counts, summary[], undone }], import_seed_at, sections_since_import[] }"
+ *       403:
+ *         description: ORG_ROLE_FORBIDDEN (Viewer)
+ *       404:
+ *         description: PROJECT_NOT_FOUND · SPINE_NOT_FOUND
+ */
+router.get("/:projectId/change-turns", authMiddleware, requireRole("lead", "analyst"), changesController.listChangeTurns)
+
+/**
+ * @swagger
+ * /api/v1/projects/{projectId}/change-turns/{turnId}/changes:
+ *   get:
+ *     summary: "UC-93: change ròng (before → value) của một lượt"
+ *     tags: [Spine]
+ *     security:
+ *       - BearerAuth: []
+ *     responses:
+ *       200:
+ *         description: "[{ seq, op, path, before, value, at }]"
+ *       403:
+ *         description: ORG_ROLE_FORBIDDEN (Viewer)
+ *       404:
+ *         description: PROJECT_NOT_FOUND · CHANGE_TURN_NOT_FOUND
+ */
+router.get("/:projectId/change-turns/:turnId/changes", authMiddleware, requireRole("lead", "analyst"), changesController.listChangeTurnChanges)
 
 /**
  * @swagger

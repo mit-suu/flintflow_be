@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest"
 import { spineSchema } from "../../spine/spine.schema.js"
 import type { FunctionInteraction, Spine } from "../../spine/spine.types.js"
 import { renderKind } from "./index.js"
+import { renderedDiagramHash } from "../../spine/source-hash.js"
 import { DIAGRAM_LABELS } from "./labels.js"
 import { controllerName, hasComponentSequence, isComponentSequenceSource, needsSequence, renderSequence, sequenceSource } from "./sequence.renderer.js"
 
@@ -39,6 +40,19 @@ describe("renderSequence - chọn function cần sơ đồ", () => {
       ["FN001", "FN010", "FN024", "FN028", "FN084", "FN086"].map((id) => ["sequence", "puml", "function", id, `function:${id}`])
     )
     expect(renderKind(FIXTURE, "sequence", null).map((p) => p.owner_id)).toEqual(parts.map((p) => p.owner_id))
+  })
+
+  it("FLF-511: dự án upload mà file không có sequence ⇒ function của file không có hình; function thêm sau import có; file có sequence ⇒ như cũ", () => {
+    const all = FIXTURE.functions.map((f) => f.id)
+    expect(renderSequence(FIXTURE, undefined, DIAGRAM_LABELS.en, { fileFunctionIds: all, fileDiagramKinds: [] })).toEqual([])
+    const added = renderSequence(FIXTURE, undefined, DIAGRAM_LABELS.en, { fileFunctionIds: all.filter((id) => id !== "FN010"), fileDiagramKinds: [] })
+    expect(added.map((p) => p.owner_id)).toEqual(["FN010"])
+    const withSequence = renderSequence(FIXTURE, undefined, DIAGRAM_LABELS.en, { fileFunctionIds: all, fileDiagramKinds: ["sequence"] })
+    expect(withSequence.map((p) => p.owner_id)).toEqual(renderSequence(FIXTURE).map((p) => p.owner_id))
+    // Hình vẽ trước bản sửa (hash không có `from_file`) thành stale ⇒ lượt vẽ lại gỡ; file có sequence ⇒ hash như cũ
+    const d = { kind: "sequence" as const, owner_id: "FN001" }
+    expect(renderedDiagramHash(FIXTURE, d, undefined, { fileFunctionIds: all, fileDiagramKinds: [] })).not.toBe(renderedDiagramHash(FIXTURE, d))
+    expect(renderedDiagramHash(FIXTURE, d, undefined, { fileFunctionIds: all, fileDiagramKinds: ["sequence"] })).toBe(renderedDiagramHash(FIXTURE, d))
   })
 
   it("function không có interactions (Spine cũ) ⇒ không có hình", () => {

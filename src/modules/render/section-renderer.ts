@@ -361,7 +361,7 @@ const productOverview = (spine: Spine, ctx: SectionRenderContext): Block[] => {
     const say = sentencesFor(lang)
     blocks.push(heading("External Systems", 2), bulletList(nonHuman.map((a) => say.externalSystem(a.name, enumLabel(lang, "actor_kind", a.kind), a.description)), pathsOf("actors", nonHuman)))
   }
-  if (!represented?.has("slot:context")) blocks.push(...diagramImages(spine, "context", undefined, ctx, "Figure - System Context Diagram"))
+  if (!represented?.has("slot:context")) blocks.push(...diagramImages(spine, "context", undefined, ctx, "Context Diagram"))
   return blocks
 }
 
@@ -416,7 +416,19 @@ const actorsTable = (spine: Spine, ctx: SectionRenderContext): Block[] => [
 ]
 
 /** Chú thích hình SVG lấy từ `<title>` do renderer ghi: tên feature (use case) hoặc "Actor Hierarchy". */
-const svgCaption = (d: Spine["diagrams"][number]): string | null => (d.format === "svg" ? svgTitleOf(d.source) : null)
+/**
+ * Tên hình đầy đủ từ `<title>` của SVG (đã theo ngôn ngữ tài liệu, kèm `(i/n)` / tên chủ thể): tiêu đề ngắn của hình vẽ đổi về tên
+ * loại sơ đồ đầy đủ như Report 3 (`Use Cases - Admin` ⇒ `Use Case Diagram - Admin`, `Screens flow` ⇒ `Screen Flow Diagram`).
+ */
+const SVG_TITLE_TO_FIGURE: readonly (readonly [RegExp, string])[] = [
+  [/^Use Cases - /, "Use Case Diagram - "],
+  [/^Screens flow/, "Screen Flow Diagram"],
+  [/^Luồng màn hình/, "Sơ đồ luồng màn hình"]
+]
+const svgCaption = (d: Spine["diagrams"][number]): string | null => {
+  const title = d.format === "svg" ? svgTitleOf(d.source) : null
+  return title ? SVG_TITLE_TO_FIGURE.reduce((t, [re, full]) => t.replace(re, full), title) : null
+}
 
 const useCaseDiagram = (spine: Spine, ctx: SectionRenderContext): Block[] =>
   diagramImages(spine, "usecase", undefined, ctx, "Use Case Diagram", svgCaption, (d) => d.section !== ACTOR_HIERARCHY_SECTION)
@@ -456,7 +468,7 @@ const SCREEN_FLOW_DESCRIPTION = {
 
 /** Mỗi hình luồng màn (thường một hình cho cả hệ thống) kèm chú thích (`<title>` của SVG) và đoạn chú giải bên dưới. */
 const screensFlow = (spine: Spine, ctx: SectionRenderContext): Block[] =>
-  diagramImages(spine, "screen_flow", undefined, ctx, "Screens Flow Diagram", svgCaption).flatMap((image): Block[] => [
+  diagramImages(spine, "screen_flow", undefined, ctx, "Screen Flow Diagram", svgCaption).flatMap((image): Block[] => [
     image,
     p(SCREEN_FLOW_DESCRIPTION[isVietnamese(ctx.language) ? "vi" : "en"])
   ])
@@ -778,7 +790,7 @@ const legacyFunctionDetail = (spine: Spine, functionId: string, ctx: SectionRend
 
   const owningScreen = fn.screen_id ? spine.screens.find((s) => s.id === fn.screen_id) : undefined
   if (owningScreen && owningScreen.primary_function_id === fn.id) {
-    blocks.push(...screenLayoutImages(spine, owningScreen.id, ctx, `Screen Layout - ${owningScreen.name}`))
+    blocks.push(...screenLayoutImages(spine, owningScreen.id, ctx, sentencesFor(ctx.language).screenLayoutCaption(owningScreen.name)))
   }
   return blocks
 }
@@ -875,7 +887,7 @@ export const generatedDiagramBlocks = (
   if (kind === "sequence" || kind === "activity") return ownerId ? functionDiagramBlocks(spine, ownerId, kind, ctx) : []
   if (kind === "deployment") return deploymentBlocks(spine, ctx)
   const labels = diagramLabelsFor(ctx.language)
-  const caption = kind === "context" ? "Figure - System Context Diagram" : kind === "usecase" ? "Use Case Diagram" : kind === "screen_flow" ? labels.screensFlowTitle() : labels.erdTitle
+  const caption = kind === "context" ? "Context Diagram" : kind === "usecase" ? "Use Case Diagram" : kind === "screen_flow" ? labelFor(ctx.language, "Screen Flow Diagram") : labels.erdTitle
   return diagramImages(spine, kind, undefined, ctx, caption, svgCaption, filter ?? ((d) => kind !== "usecase" || d.section !== ACTOR_HIERARCHY_SECTION))
 }
 
@@ -1465,7 +1477,7 @@ const slotBlocks = (spine: Spine, slotId: string, ctx: SectionRenderContext): Bl
       return rules.length ? [bulletList(rules.map((r) => r.statement))] : []
     }
     case "slot:context":
-      return [...externalSystems(spine, ctx), ...diagramImages(spine, "context", undefined, ctx, "Figure - System Context Diagram")]
+      return [...externalSystems(spine, ctx), ...diagramImages(spine, "context", undefined, ctx, "Context Diagram")]
     case "slot:features": {
       const features = spine.features.filter((f) => !isTemplateSlotName(f.name))
       if (features.length === 0) return []

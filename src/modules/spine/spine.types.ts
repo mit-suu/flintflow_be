@@ -652,6 +652,11 @@ export interface Flag {
   target_id?: string | null
   /** FLF-449: tên lens của cờ AI (`rule_id = "ai_review"`); null / thiếu với mọi cờ khác. */
   lens?: string | null
+  /**
+   * FLF-528: câu trích đã kiểm của cờ AI thuộc lens mâu thuẫn (cờ đỏ: `[phía này, phía kia]`; vàng: một câu). Nhận diện cờ giữa
+   * các lượt chạy và cho biết một phía đã sửa (câu trích không còn trong tài liệu). Cờ khác / dữ liệu cũ: thiếu.
+   */
+  quotes?: string[] | null
   message: string
   remediation_step: string
   opened_at_version: number

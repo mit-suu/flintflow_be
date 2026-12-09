@@ -51,7 +51,7 @@ describe("Flow 4 mode 1 theo tổ chức", () => {
 
     const [notice] = await waitForNotices(seeded.userId)
     expect(notice).toMatchObject({
-      link: "/home/billing",
+      link: `/home/billing?returnTo=${encodeURIComponent(`/projects/${projectId}`)}`,
       meta: { project_id: projectId, project_name: "Lumen import" }
     })
     expect(notice.meta).not.toHaveProperty("section_heading")

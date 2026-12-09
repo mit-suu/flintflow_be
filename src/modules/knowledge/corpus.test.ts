@@ -10,9 +10,10 @@ describe("loadCorpus - skill (assets/skills)", () => {
   const bySource = new Map(docs.map((d) => [d.source, d]))
 
   it("đọc mọi SKILL.md trừ skill đánh dấu `knowledge_index: false` (knowledge-answer)", () => {
-    // 56 = 57 skill (thêm renderer/sequence; FLF-365: 3 skill mục IEEE 29148; FLF-516: requirement-statements, constraints-and-compliance, requirements-organization; FLF-395: skeleton-generic-names, template-migration-resolve;
-    // FLF-390: renderer/activity, renderer/deployment; FLF-492: cr-record-summary; FLF-453: import-review-existing) trừ knowledge-answer
-    expect(docs).toHaveLength(56)
+    // 57 = 58 skill (thêm renderer/sequence; FLF-365: 3 skill mục IEEE 29148; FLF-516: requirement-statements, constraints-and-compliance, requirements-organization; FLF-395: skeleton-generic-names, template-migration-resolve;
+    // FLF-390: renderer/activity, renderer/deployment; FLF-492: cr-record-summary; FLF-453: import-review-existing;
+    // FLF-528: review-conflicts) trừ knowledge-answer
+    expect(docs).toHaveLength(57)
     expect(bySource.has("knowledge-answer")).toBe(false)
     expect(docs.every((d) => d.source_kind === "internal_skill" && d.status === "verified" && d.corpus === "skills")).toBe(true)
     expect(docs.every((d) => d.doc_id === d.source)).toBe(true)

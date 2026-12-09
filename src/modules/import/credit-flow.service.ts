@@ -6,13 +6,27 @@
  *   để thành viên thực hiện tự mở lại dự án và bấm tiếp tục.
  */
 
+import mongoose from "mongoose"
 import { notify } from "../notification/notification.service.js"
+import { Notification } from "../notification/notification.model.js"
 import { Project } from "../project/project.model.js"
 import { quotedSectionLabel } from "../spine/human-labels.js"
 import { Membership } from "../organization/membership.model.js"
 import { TemplateProfile } from "./template-profile.model.js"
 
 export const TOPUP_NEEDED = "credit_topup_needed"
+
+/** FLF-537: cùng dự án + cùng bước đã báo trong khoảng này thì không báo lại (một bước gãy nhiều lần không dội thông báo). */
+export const TOPUP_NOTICE_DEDUP_MS = 30 * 60 * 1000
+
+/** Trang nạp mở từ thông báo: quay lại đúng dự án (đường dẫn do server dựng từ id đã kiểm, FE vẫn kiểm lại). */
+export const billingLinkFor = (projectId: string | null, needed?: number | null): string => {
+  const params = new URLSearchParams()
+  if (needed && Number.isInteger(needed) && needed > 0 && needed <= 100_000) params.set("need", String(needed))
+  if (projectId && mongoose.isValidObjectId(projectId)) params.set("returnTo", `/projects/${projectId}`)
+  const query = params.toString()
+  return `/home/billing${query ? `?${query}` : ""}`
+}
 
 /**
  * Tên bước cho câu thông báo — không in mã step (`I-4:fixed:5.5`, `C-4:CR-001`). `headingOf` tra tiêu đề mục trong file
@@ -58,6 +72,13 @@ export const notifyTopUpNeeded = async (projectId: string, stepId: string): Prom
       organizationId?: unknown
     } | null
     if (!project) return
+    const recent = await Notification.exists({
+      type: TOPUP_NEEDED,
+      "meta.project_id": projectId,
+      "meta.step_id": stepId,
+      createdAt: { $gt: new Date(Date.now() - TOPUP_NOTICE_DEDUP_MS) }
+    })
+    if (recent) return
     const organizationId = project.organizationId ? String(project.organizationId) : null
     const recipients = organizationId
       ? (await Membership.find({ organizationId, role: "lead" }).select("userId").lean()).map((m) => String(m.userId))
@@ -72,7 +93,7 @@ export const notifyTopUpNeeded = async (projectId: string, stepId: string): Prom
         type: TOPUP_NEEDED,
         title: "Hết credit - bước AI đang dừng",
         body: `Dự án "${project.name ?? projectId}" dừng ở ${step} vì không đủ credit. Nạp thêm để chạy tiếp - sau khi nạp thêm credit, thành viên thực hiện mở lại dự án và bấm tiếp tục.`,
-        link: "/home/billing",
+        link: billingLinkFor(projectId),
         ...(organizationId ? { organizationId } : {}),
         meta: {
           project_id: projectId,

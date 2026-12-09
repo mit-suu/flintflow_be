@@ -226,7 +226,7 @@ export const uploadImport = async (
     })
   }
 
-  const result = await preflightDocx(file.buffer)
+  const result = await preflightDocx(file.buffer, { requireSrsSignal: true })
   // FLF-457: bản DRAFT của chính dự án khi đã có nội dung đang soạn (chưa baseline) ⇒ chỉ báo khác biệt, không đọc lại từ đầu
   if (result.stamp?.project_id === projectId && current && (["baselining", "incomplete", "reviewing", "drafting"] as ImportStatus[]).includes(current.status)) {
     throw new Mode1Error("IMPORT_INVALID_STATE", "File này tải về từ chính dự án - hãy dùng chức năng tải lại để xem khác biệt với nội dung đang soạn", {

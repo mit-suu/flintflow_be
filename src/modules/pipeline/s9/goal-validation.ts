@@ -62,7 +62,8 @@ const GOALS_SECTION = "fixed:1"
 
 const stripRecord = ({ projectId: _projectId, ...spine }: SpineRecord): Spine => spine
 
-export type ReviewExecutor = (input: AiActionInput, projectId: string, userId: string) => Promise<AiActionResult<ReviewOutput>>
+/** `actionType`: S-9.2 gọi hai skill (mâu thuẫn + câu chữ) qua cùng một executor; thiếu ⇒ `REVIEW`. */
+export type ReviewExecutor = (input: AiActionInput, projectId: string, userId: string, actionType?: ActionType) => Promise<AiActionResult<ReviewOutput>>
 
 const defaultExecutor: ReviewExecutor = (input, projectId, userId) => executeAiAction<ReviewOutput>(ActionType.REVIEW, input, projectId, userId)
 
