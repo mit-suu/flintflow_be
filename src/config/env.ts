@@ -184,6 +184,8 @@ const envSchema = z.object({
     .string()
     .default("true")
     .transform((v) => !(v === "false" || v === "0")),
+  /** Số lượt gọi model chạy cùng lúc trong một lượt S-9.2 / S-8.4 (các lô và hai lần gọi mỗi lô). 429 nhiều ⇒ hạ xuống. */
+  AI_REVIEW_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(4),
   /** S-8.4 Rà nhất quán bằng AI (trùng nghĩa, thuật ngữ lệch, thiếu chỗ liệt kê). */
   CONSISTENCY_LLM_ENABLED: z
     .string()
