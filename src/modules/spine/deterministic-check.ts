@@ -87,6 +87,8 @@ export const RULES: readonly RuleDef[] = Object.freeze([
   rule("derived_from_changed_assumption", "yellow", true),
   rule("function_without_uc", "yellow", true),
   rule("original_diagram_stale", "yellow", true),
+  // Ảnh use case gốc chưa vẽ đủ use case của mô tả: nhắc, không tự vẽ thêm (bản import giữ đúng file)
+  rule("original_diagram_incomplete", "yellow", true),
   // Đoạn nguyên văn của file gốc nhắc tới tên / mã phần tử đã đổi tên hay bị xoá (chỉ khi hồ sơ luật mang đoạn): tham chiếu gãy ⇒ đỏ.
   // Lối sửa: change request đổi tên sửa luôn chữ trong đoạn nguyên văn
   rule("original_text_mentions_changed", "red", false),
@@ -612,11 +614,12 @@ const originalDiagramStale = (spine: Spine): FlagCandidate[] =>
 /**
  * Ảnh use case gốc (FLF-511, chỗ có `members`) không thể hiện use case có trong mô tả — vd file mang ảnh cũ hơn bảng use case.
  * FlintFlow không tự vẽ thêm hình khi chưa có change request (bản 0.1 giữ đúng file): chỉ nhắc vàng, người dùng tạo CR nếu cần
- * vẽ bổ sung. Cùng luật `original_diagram_stale` (ảnh gốc không khớp dữ liệu); một cờ cho cả bộ ảnh, đặt ở chỗ use case cuối cùng.
+ * vẽ bổ sung. Luật riêng `original_diagram_incomplete` — khác `original_diagram_stale` (ảnh lệch dữ liệu của chính nó); một cờ cho
+ * cả bộ ảnh, đặt ở chỗ use case cuối cùng. Chỉ khi còn ít nhất một ảnh gốc: chỗ đã bị CR bỏ ảnh thì FlintFlow vẽ lại, không còn gì để nhắc.
  */
 const originalUseCasesMissing = (spine: Spine, stale: readonly FlagCandidate[]): FlagCandidate[] => {
   const slots = originalSlots(spine).filter((s) => s.role === "usecase" && s.members !== null)
-  if (slots.length === 0) return []
+  if (!slots.some((s) => s.imageRef)) return []
   const covered = new Set(slots.flatMap((s) => s.members ?? []))
   const missing = spine.use_cases.filter((u) => !covered.has(u.id))
   const target = slots[slots.length - 1].customId
@@ -625,7 +628,7 @@ const originalUseCasesMissing = (spine: Spine, stale: readonly FlagCandidate[]):
   const more = missing.length > 3 ? ` và ${missing.length - 3} use case khác` : ""
   return [{
     level: "yellow",
-    rule_id: "original_diagram_stale",
+    rule_id: "original_diagram_incomplete",
     section_id: ORIGINAL_DIAGRAM_SECTION.usecase,
     target_id: target,
     message: `${ORIGINAL_DIAGRAM_LABELS.usecase} (hình gốc của tài liệu) chưa thể hiện ${missing.length} use case có trong mô tả: ${shown}${more} - tạo change request nếu cần vẽ bổ sung`,

@@ -39,8 +39,8 @@ describe("RULES", () => {
     // FLF-225: orphan_entity, unresolved_many_to_many (ERD); actor_generalization_invalid, actor_generalization_children_unlisted; screen_actor_ambiguous đã bỏ cùng làn của luồng màn;
     // FLF-370: actor_generalization_missing; FLF-365: verification_orphan; FLF-366: original_text_mentions_changed; đổi mẫu: mục thiếu dùng chung template_section_empty (đỏ) + section_reference_after_migration (vàng)
     // FLF-418: sequence_component_missing
-    // FLF-428: screen_no_actor
-    expect(RULES.filter((r) => r.level === "yellow")).toHaveLength(38)
+    // FLF-428: screen_no_actor; original_diagram_incomplete (ảnh use case gốc chưa vẽ đủ use case — nhắc, không tự vẽ thêm)
+    expect(RULES.filter((r) => r.level === "yellow")).toHaveLength(39)
     expect([...NON_WAIVABLE_RULES].sort()).toEqual(RULES.filter((r) => r.level === "red").map((r) => r.rule_id).sort())
     expect(RULES.filter((r) => r.level === "yellow").every((r) => r.waivable)).toBe(true)
   })
@@ -1695,7 +1695,7 @@ describe("ảnh use case gốc không thể hiện use case của mô tả (FLF-
       s.custom_sections = [{ id: "CS06", heading: "2.2.1 Diagram(s)", level: 3, source: "import", blocks: groups.map((g) => slot(g)) }]
       for (const b of s.custom_sections[0].blocks) if (b.diagram) b.diagram.source_hash = originalDiagramHash(s, "usecase", null, { members: b.diagram.members ?? [], role: "usecase" })
     })
-  const missingFlags = (s: Spine) => byRule(runDeterministicCheck(s), "original_diagram_stale").filter((f) => f.message.includes("chưa thể hiện"))
+  const missingFlags = (s: Spine) => byRule(runDeterministicCheck(s), "original_diagram_incomplete")
 
   it("use case ngoài mọi ảnh ⇒ một cờ vàng ở 2.2.1, gọi tên use case (không mã), mời tạo change request", () => {
     const all = FIXTURE.use_cases
@@ -1705,6 +1705,15 @@ describe("ảnh use case gốc không thể hiện use case của mô tả (FLF-
     expect(flags[0].message).toContain(`chưa thể hiện 2 use case có trong mô tả: "${all[0].name}", "${all[1].name}"`)
     expect(flags[0].message).not.toContain(all[0].id)
     expect(flags[0].message).toContain("tạo change request")
+    // Luật riêng: không đụng cờ "Hình gốc lệch dữ liệu" (ảnh vẫn khớp dữ liệu của chính nó)
+    expect(byRule(runDeterministicCheck(withSlots([[all[2].id], all.slice(3).map((u) => u.id)])), "original_diagram_stale")).toEqual([])
+  })
+
+  it("CR đã bỏ hết ảnh gốc (chỗ chỉ còn là nơi đặt hình vẽ lại) ⇒ không cảnh báo", () => {
+    const all = FIXTURE.use_cases
+    const redrawn = withSlots([[all[2].id]])
+    for (const b of redrawn.custom_sections[0].blocks) b.image_ref = null
+    expect(missingFlags(redrawn)).toEqual([])
   })
 
   it("mọi use case đều có trong ảnh / file không có ảnh mang members ⇒ không cảnh báo", () => {
