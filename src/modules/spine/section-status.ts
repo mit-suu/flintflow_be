@@ -17,6 +17,7 @@
 import type { Change, Spine } from "./spine.types.js"
 import { listSections, sectionsOfPath, stepsOf } from "./section-registry.js"
 import { isRegisteredStep, loadStepRegistry, parseStepId } from "../pipeline/step-registry.js"
+import { blockingFlags } from "./flag-blocking.js"
 
 export type SectionStatus = "derived" | "stale" | "accepted" | "draft"
 
@@ -182,9 +183,8 @@ export interface Readiness {
   stale: number
 }
 
-/** Cờ đỏ đang chặn baseline: mọi cờ đỏ chưa đóng — waive / giữ nguyên không làm nó hết chặn (BR-04, FLF-329). */
-export const countRedOpen = (spine: Spine): number =>
-  spine.flags.filter((f) => f.level === "red" && f.resolved_at === null).length
+/** Cờ đỏ đang chặn baseline (`flag-blocking.ts`): cờ đỏ Code giữ nguyên vẫn chặn, cờ đỏ AI giữ nguyên kèm lý do thì không (BR-04). */
+export const countRedOpen = (spine: Spine): number => blockingFlags(spine.flags).length
 
 /** `% = count(accepted) / count(section bắt buộc, trừ derived)` — hiển thị, không phải điều kiện chốt. */
 export const readiness = (spine: Spine, changes: ChangeLike[], states = computeSectionStates(spine, changes)): Readiness => {

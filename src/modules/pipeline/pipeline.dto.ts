@@ -744,6 +744,16 @@ export const waiveResponseSchema = flagSchema
 export const keepRequestSchema = z.strictObject({ reason: z.string().trim().min(WAIVE_REASON_MIN_LENGTH) })
 export const keepResponseSchema = flagSchema
 
+/** POST /projects/:id/flags/:flagId/acknowledge — Lead xác nhận một cờ nghi sai nghiệp vụ (không có bản xác nhận tất cả). */
+export const acknowledgeRequestSchema = z.strictObject({ note: z.string().max(1000).nullable().optional() })
+export const acknowledgementSchema = z.object({
+  flag_id: z.string(),
+  user_id: z.string(),
+  note: z.string().nullable(),
+  message: z.string(),
+  at: z.string()
+})
+
 /** POST /projects/:id/flags/recompute */
 export const recomputeFlagsRequestSchema = z.strictObject({ at_baseline: z.boolean().optional() })
 

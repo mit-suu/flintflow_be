@@ -58,7 +58,8 @@ import {
 } from "./section-renderer.js"
 import { missingImageFindings, omittedTemplateSectionFindings, runConsistencyPass, type ConsistencyFinding } from "./consistency-pass.js"
 import { DIAGRAM_PLACEHOLDER_PNG, pendingImageCaption } from "./diagram-placeholder.js"
-import { GROUP_HEADINGS, assembleTextFor, isVietnamese, type DocumentLanguage } from "./labels.js"
+import { FLAG_TEXT, GROUP_HEADINGS, assembleTextFor, isVietnamese, type DocumentLanguage } from "./labels.js"
+import { acknowledgedForDocument } from "../spine/flag-acknowledgement.service.js"
 import { loadRenderContext } from "../diagram/render-context.js"
 import { localizeSpine, localizedDiagramSources, renderView, type LocalizedSpine } from "./localized-spine.js"
 import { translationUnits, type TranslationUnit } from "../translation/translation-units.js"
@@ -89,6 +90,7 @@ import { draftVersionLabel } from "./draft-version.js"
 import { latestDocVersionLabel } from "../doc-version/doc-version.service.js"
 import { ApiError } from "../../shared/utils/api-error.js"
 import { withoutTemplateMigration } from "../doc-version/template-migration-change.js"
+import { blockingFlags, isKeptAiRedFlag, isSuspectedBusinessFlag } from "../spine/flag-blocking.js"
 
 export const NO_WORKING_DRAFT = "NO_WORKING_DRAFT"
 
@@ -558,8 +560,12 @@ const buildFlagRow = (spine: Spine, flag: Flag, numbers: Map<string, string>, ti
   }
   const row: FlagRow = { id: flag.id, rule_id: flag.rule_id, section: `${number} ${heading}`.trim(), message: flag.message }
   if (flag.waived_by_user) row.waive_reason = flag.waive_reason
+  else if (isKeptAiRedFlag(flag)) row.waive_reason = flag.kept_reason
   return row
 }
+
+/** Cờ nghi sai nghiệp vụ Lead đã xác nhận cho bản ký: id cờ ⇒ ghi chú (null = không ghi chú). */
+export type AcknowledgedFlags = ReadonlyMap<string, string | null>
 
 type StatusChanges = Parameters<typeof computeSectionStates>[1]
 
@@ -572,16 +578,26 @@ const buildFlagsAppendix = (
   titles?: Map<string, string>,
   language?: string,
   /** FLF-265: bản xem đã dịch — tên mục feature / function của dòng cờ in theo bản này; cờ, số hiệu, độ cũ vẫn theo `spine`. */
-  localized?: LocalizedSpine
+  localized?: LocalizedSpine,
+  acknowledged: AcknowledgedFlags = new Map()
 ): FlagsAppendix => {
   const headings = localized ? renderView(localized) : spine
-  const waived = spine.flags.filter((f) => f.waived_by_user).map((f) => buildFlagRow(headings, f, numbers, titles, language))
+  // Danh sách thứ hai (business-flow §2): cờ waive còn mở, cờ đỏ do AI đã giữ nguyên kèm lý do, cờ nghi sai nghiệp vụ Lead đã
+  // xác nhận. Cờ đã đóng và nghi sai chưa ai xác nhận không in vào tài liệu khách ký.
+  const ackText = FLAG_TEXT[language === "vi" ? "vi" : "en"].acknowledged
+  const waived = spine.flags
+    .filter((f) => f.resolved_at === null && (f.waived_by_user || isKeptAiRedFlag(f) || (isSuspectedBusinessFlag(f) && acknowledged.has(f.id))))
+    .map((f) => {
+      const row = buildFlagRow(headings, f, numbers, titles, language)
+      if (!f.waived_by_user && !isKeptAiRedFlag(f)) row.waive_reason = acknowledged.get(f.id) ?? ackText
+      return row
+    })
   if (source === "baseline") {
     // srs-spine.md §6: bản baseline chỉ cần in danh sách waive — không có cờ đỏ mở (điều kiện ký baseline).
     return { redOpen: [], staleCount: 0, waived }
   }
-  // FLF-329: cờ đỏ giữ nguyên / waive cũ vẫn là cờ đỏ mở — vẫn in vào phụ lục và vẫn chặn
-  const redOpen = spine.flags.filter((f) => f.level === "red" && f.resolved_at === null)
+  // FLF-329: cờ đỏ do Code giữ nguyên / waive cũ vẫn là cờ đỏ mở — vẫn in vào phụ lục và vẫn chặn; cờ đỏ AI đã giữ sang danh sách thứ hai
+  const redOpen = blockingFlags(spine.flags)
   // T15 review T4: dùng lại `states` đã tính một lần ở buildDocument thay vì computeSectionStates lần nữa.
   return { redOpen: redOpen.map((f) => buildFlagRow(headings, f, numbers, titles, language)), staleCount: readiness(spine, changes, states).stale, waived }
 }
@@ -822,6 +838,8 @@ interface BuildDocumentInput {
    * (`deps.resolveTranslations`); đơn vị chưa dịch giữ chữ gốc. Không đặt ⇒ không dịch.
    */
   sourceLanguage?: DocumentLanguage
+  /** Bản ký: cờ nghi sai nghiệp vụ Lead đã xác nhận (lưu ngoài Spine) để in vào phụ lục. Không đặt ⇒ không in nhóm này. */
+  acknowledged?: AcknowledgedFlags
 }
 
 interface BuiltDocument {
@@ -970,7 +988,7 @@ async function buildDocumentParts(input: BuildDocumentInput, deps: AssembleDeps)
         }
       )
     ],
-    flagsAppendix: buildFlagsAppendix(spine, input.statusChanges, numbers, source, states, titles, language, translated?.localized)
+    flagsAppendix: buildFlagsAppendix(spine, input.statusChanges, numbers, source, states, titles, language, translated?.localized, input.acknowledged)
   }
   if (source === "draft") refDoc.watermark = "DRAFT"
   // Không có layout file người dùng ⇒ mẫu FPT (FLF-214: style heading con của §3.x.y)
@@ -1367,7 +1385,8 @@ const getBaselineDocument = async (
       recordChanges,
       source: "baseline",
       version: String(baseline.version),
-      template: await (deps.loadTemplate ?? loadTemplateLayout)(projectId)
+      template: await (deps.loadTemplate ?? loadTemplateLayout)(projectId),
+      acknowledged: await acknowledgedForDocument(projectId, spine, String(baseline.version))
     },
     { ...deps, resolveInCharge }
   )
@@ -1607,6 +1626,7 @@ const getTranslatedBaselineDocument = async (
       source: "baseline",
       version: String(baseline.version),
       template,
+      acknowledged: await acknowledgedForDocument(projectId, spine, String(baseline.version)),
       language: languages.locale,
       sourceLanguage: languages.source
     },
@@ -1720,7 +1740,9 @@ export async function renderSpineDocument(
       version: opts.version,
       template: await (merged.loadTemplate ?? loadTemplateLayout)(projectId),
       ...(opts.releasing ? { releasing: opts.releasing } : {}),
-      ...(opts.languages ? { language: opts.languages.locale, sourceLanguage: opts.languages.source } : {})
+      ...(opts.languages ? { language: opts.languages.locale, sourceLanguage: opts.languages.source } : {}),
+      // Bản phát hành đang dựng: xác nhận của phiên duyệt chưa được dùng (dùng ngay sau khi ghi version)
+      ...(opts.releasing ? { acknowledged: await acknowledgedForDocument(projectId, spine, opts.version, true) } : {})
     },
     { ...merged, resolveInCharge }
   )

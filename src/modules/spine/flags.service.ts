@@ -27,6 +27,8 @@ import { loadRenderContext } from "../diagram/render-context.js"
 import { MODEL_OWNED_RULES, NON_WAIVABLE_RULES, RULES, flagKey, runDeterministicCheck, type FlagCandidate, type RuleProfile } from "./deterministic-check.js"
 import { WAIVE_REASON_MIN_LENGTH } from "./spine.schema.js"
 import { sectionsOfPath } from "./section-registry.js"
+import { isKeptAiRedFlag } from "./flag-blocking.js"
+import { conflictQuoteSources, conflictSideChanged } from "./conflict-quotes.js"
 import { ApiError } from "../../shared/utils/api-error.js"
 
 export const FLAG_NOT_FOUND = "FLAG_NOT_FOUND"
@@ -100,11 +102,53 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&
  * `permissions[screen_id=S3,role_id=R04,action=create]`); cờ không có `target_id` thì xét field mà mục
  * của cờ sở hữu. Ghi `flags[]` không bao giờ tính — đó chính là lần waive.
  */
-const touchesFlag = (spine: Spine, flag: Flag, change: Change): boolean => {
+export const touchesFlag = (spine: Spine, flag: Flag, change: Change): boolean => {
   if (change.path === "$") return true
   if (change.path.startsWith("flags[")) return false
   if (flag.target_id) return new RegExp(`[\\[,][A-Za-z_]+=${escapeRegExp(flag.target_id)}[,\\]]`).test(change.path)
   return sectionsOfPath(spine, change.path, change).owner.includes(flag.section_id)
+}
+
+/**
+ * "Chạm" một cờ AI: như `touchesFlag` trên `target_id`, cộng theo lens vì cờ chỉ lưu một đích còn mâu thuẫn có hai phía
+ * (`LENS_COUNTER_PATHS`: phía kia thường nằm ở bản luật, quyết định hoặc giả định). Gần đúng có chủ đích
+ * (schema cờ đóng băng): sửa một quyết định bất kỳ có thể tính là chạm cờ `decision_conflict` khác, nhưng cờ đỏ AI chỉ đóng khi
+ * lượt kiểm sau không báo lại, và lý do giữ nguyên hết hiệu lực chỉ bắt người dùng xem lại.
+ */
+const LENS_COUNTER_PATHS: Readonly<Record<string, readonly string[]>> = {
+  decision_conflict: ["decisions["],
+  assumption_conflict: ["assumptions["],
+  requirement_conflict: ["business_rules[", "nfrs[", "permissions[", "common_requirements[", "use_cases["],
+  fr_nfr_conflict: ["nfrs["]
+}
+
+export const touchesFlagForLens = (spine: Spine, flag: Flag, change: Change): boolean => {
+  if (touchesFlag(spine, flag, change)) return true
+  if (change.path.startsWith("flags[")) return false
+  return (LENS_COUNTER_PATHS[flag.lens ?? ""] ?? []).some((prefix) => change.path.startsWith(prefix))
+}
+
+/** seq của lần "Giữ nguyên + lý do" gần nhất: dòng `flags[id=…].kept_reason` khác null trong `changes[]`. */
+const keptAtSeq = (changes: readonly Change[], flagId: string): number | null => {
+  const path = flagPath(flagId, "kept_reason")
+  let seq: number | null = null
+  for (const c of changes) if (c.path === path && typeof c.value === "string" && (seq === null || c.seq > seq)) seq = c.seq
+  return seq
+}
+
+/**
+ * Cờ đỏ do AI đã giữ nguyên mà một phía bị sửa ⇒ lý do hết hiệu lực, cờ chặn lại (business-flow §2). Lead không duyệt một lý do
+ * viết cho nội dung đã khác. Cờ lưu câu trích: một phía đã sửa = câu trích không còn trong `sources` (nội dung hiện tại). Cờ cũ
+ * không lưu câu trích: change sau lúc giữ chạm cờ; không có `changes[]` thì không tính (không đoán theo version).
+ */
+export const keptReasonLapsed = (spine: Spine, flag: Flag, changes: readonly Change[] | undefined, sources?: readonly string[]): boolean => {
+  if (!isKeptAiRedFlag(flag)) return false
+  const byQuote = conflictSideChanged(flag, sources ?? conflictQuoteSources(spine))
+  if (byQuote !== null) return byQuote
+  if (!changes) return false
+  const since = keptAtSeq(changes, flag.id)
+  if (since === null) return false
+  return changes.some((c) => c.seq > since && touchesFlagForLens(spine, flag, c))
 }
 
 /** Waiver hết hạn? Có `changes[]` thì chỉ khi đối tượng của cờ đổi sau lúc waive; không thì theo version. */
@@ -189,6 +233,22 @@ export const planFlagOps = (
     if (MODEL_OWNED_RULES.has(flag.rule_id)) continue
     plan.ops.push({ op: "set", path: flagPath(flag.id, "resolved_at"), value: at, reason: `Đóng cờ ${flag.rule_id}: điều kiện không còn` })
     plan.resolved.push(flag.id)
+    touched.add(flag.id)
+  }
+
+  // Lý do giữ nguyên cờ đỏ do AI hết hiệu lực: mọi cổng ký gọi `recompute` nên lượt nào cũng xét, kể cả khi AI không chạy lại.
+  // Duyệt thẳng `spine.flags` (không qua `open`: khoá `flagKey` không có lens, hai cờ AI cùng đích sẽ đè nhau)
+  const keptAiRed = spine.flags.filter((f) => f.resolved_at === null && isKeptAiRedFlag(f))
+  const sources = keptAiRed.some((f) => (f.quotes ?? []).length > 0) ? conflictQuoteSources(spine) : []
+  for (const flag of keptAiRed) {
+    if (!keptReasonLapsed(spine, flag, options.changes, sources)) continue
+    const reason = "Lý do giữ nguyên hết hiệu lực: một phía của mâu thuẫn đã đổi"
+    plan.ops.push(
+      { op: "set", path: flagPath(flag.id, "kept_reason"), value: null, reason },
+      { op: "set", path: flagPath(flag.id, "kept_by"), value: null, reason },
+      { op: "set", path: flagPath(flag.id, "kept_at"), value: null, reason }
+    )
+    plan.reopened.push(flag.id)
     touched.add(flag.id)
   }
 
@@ -310,7 +370,8 @@ export const waive = async (projectId: string, flagId: string, reason: string, u
 
 /**
  * "Giữ nguyên + lý do" (FLF-329, business-flow §2 "Ba mức cờ"): ghi lý do, người và thời điểm lên cờ; cờ **không đóng**,
- * `waived_by_user` không đổi — cờ đỏ vẫn chặn baseline / gửi gói / phát hành. Dùng được cho cả cờ vàng (ghi chú), mọi chế độ.
+ * `waived_by_user` không đổi. Cờ đỏ do Code vẫn chặn baseline / gửi gói / phát hành; cờ đỏ do AI (mâu thuẫn nghiệp vụ) thì hết
+ * chặn, Lead thấy lý do khi duyệt, và lý do hết hiệu lực khi một phía bị sửa (`keptReasonLapsed`). Dùng được cho cả cờ vàng.
  */
 export const keep = async (projectId: string, flagId: string, reason: string, userId: string): Promise<Flag> => {
   await assertNoMigrationRunning(projectId)

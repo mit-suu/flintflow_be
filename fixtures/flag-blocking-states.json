@@ -1,0 +1,40 @@
+{
+  "description": "Bảng trạng thái cờ dùng chung cho test BE (flag-blocking.test.ts) và FE (flag-rules.test.ts). Sửa ở đây thì chép sang flintflow_fe/app/projects/[id]/_components/__fixtures__/flag-blocking-states.json.",
+  "states": [
+    {
+      "name": "code red open",
+      "flag": { "level": "red", "rule_id": "dead_reference", "lens": null, "resolved_at": null, "kept_reason": null },
+      "blocking": true, "kept_ai_red": false, "suspected": false
+    },
+    {
+      "name": "code red kept",
+      "flag": { "level": "red", "rule_id": "dead_reference", "lens": null, "resolved_at": null, "kept_reason": "Khách yêu cầu giữ nguyên tên cũ trong bản này" },
+      "blocking": true, "kept_ai_red": false, "suspected": false
+    },
+    {
+      "name": "ai red open",
+      "flag": { "level": "red", "rule_id": "ai_review", "lens": "decision_conflict", "resolved_at": null, "kept_reason": null },
+      "blocking": true, "kept_ai_red": false, "suspected": false
+    },
+    {
+      "name": "ai red kept",
+      "flag": { "level": "red", "rule_id": "ai_review", "lens": "decision_conflict", "resolved_at": null, "kept_reason": "Quyết định đã đổi trong buổi họp 02/12, không phải mâu thuẫn" },
+      "blocking": false, "kept_ai_red": true, "suspected": false
+    },
+    {
+      "name": "red resolved",
+      "flag": { "level": "red", "rule_id": "ai_review", "lens": "requirement_conflict", "resolved_at": "2026-12-04T10:00:00.000Z", "kept_reason": null },
+      "blocking": false, "kept_ai_red": false, "suspected": false
+    },
+    {
+      "name": "yellow wording",
+      "flag": { "level": "yellow", "rule_id": "ai_review", "lens": "ambiguity", "resolved_at": null, "kept_reason": null },
+      "blocking": false, "kept_ai_red": false, "suspected": false
+    },
+    {
+      "name": "yellow suspected business error",
+      "flag": { "level": "yellow", "rule_id": "ai_review", "lens": "security_risk", "resolved_at": null, "kept_reason": null },
+      "blocking": false, "kept_ai_red": false, "suspected": true
+    }
+  ]
+}

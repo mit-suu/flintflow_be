@@ -21,7 +21,8 @@ import type { SpineRecord } from "./spine.types.js"
 // `current_step` trong `progress` là step tới lượt theo step-registry (tính ở tầng pipeline, không phải con trỏ Spine)
 import { buildPipelineProgressReport } from "../pipeline/pipeline-progress.js"
 import { nextStep } from "../pipeline/step-registry.js"
-import { flagsQuerySchema, keepRequestSchema, recomputeFlagsRequestSchema, waiveRequestSchema } from "../pipeline/pipeline.dto.js"
+import { acknowledgeRequestSchema, flagsQuerySchema, keepRequestSchema, recomputeFlagsRequestSchema, waiveRequestSchema } from "../pipeline/pipeline.dto.js"
+import * as acknowledgementService from "./flag-acknowledgement.service.js"
 import { getProjectById } from "../project/project.service.js"
 import { requireOrgId } from "../../shared/auth/org-request.js"
 import { sendSuccess } from "../../shared/types/api-response.js"
@@ -105,6 +106,21 @@ export const keepFlag = catchAsync(async (req: Request, res: Response) => {
   const body = parse(keepRequestSchema, req.body)
   const flag = await flagsService.keep(projectId, req.params.flagId as string, body.reason, userId)
   return sendSuccess(res, 200, flag)
+})
+
+/** Lead xác nhận đã đọc một cờ nghi sai nghiệp vụ trước khi duyệt (business-flow §2). Route gắn `requireRole("lead")`. */
+export const acknowledgeFlag = catchAsync(async (req: Request, res: Response) => {
+  const { projectId, userId } = await context(req)
+  const body = parse(acknowledgeRequestSchema, req.body ?? {})
+  const ack = await acknowledgementService.acknowledge(projectId, req.params.flagId as string, userId, body.note ?? null)
+  return sendSuccess(res, 200, ack)
+})
+
+/** Xác nhận còn hiệu lực của phiên duyệt hiện tại (FE đánh dấu cờ đã xác nhận). */
+export const listAcknowledgements = catchAsync(async (req: Request, res: Response) => {
+  const { projectId, spine } = await context(req)
+  const valid = await acknowledgementService.validAcknowledgements(projectId, spine)
+  return sendSuccess(res, 200, [...valid.values()])
 })
 
 /** Cờ Cần xem của đoạn nghi chữ hướng dẫn (BF §3.1.1): Giữ nguyên = đoạn là nội dung, không hỏi lý do, đóng cờ. */
