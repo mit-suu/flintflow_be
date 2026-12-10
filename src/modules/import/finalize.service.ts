@@ -414,6 +414,11 @@ export const finalizeImport = async (projectId: string, userId: string, body: Fi
   // FLF-463 (§3.1.2 "Mục bỏ chữ"): mục Bỏ chữ tính là còn trống (`emptied`) ⇒ còn ít nhất một mục Bỏ chữ thì không ra bản gốc 0.1,
   // đi đường file còn thiếu — kể cả khi đã yêu cầu hoàn thiện
   if (structureGate && structure.missing.length > 0 && (droppedKeys.size > 0 || !doc.complete_requested)) {
+    // FLF-545: chụp phần tử của file lúc này (chưa rà soát AI, chưa Luồng 2) — sơ đồ chỉ áp luật "không vẽ thêm hình file
+    // không có" cho đúng các phần tử này; phần AI soạn sau đó vẽ đủ như dự án thường
+    const fromFile = await loadSpine(projectId)
+    const idsOf = (items: readonly { id: string }[]) => items.map((x) => x.id).sort()
+    doc.file_element_ids = { use_cases: idsOf(fromFile.use_cases), entities: idsOf(fromFile.entities), functions: idsOf(fromFile.functions) }
     await transitionImport(doc, "incomplete")
     // D4: file thiếu cấu trúc đích không có bản gốc 0.1. Giữ khung (chế độ 3) lẫn bổ sung theo mẫu chuẩn (chế độ 4, FLF-416) ⇒
     // sang Luồng 2 soạn phần thiếu ngay, không chờ bấm
