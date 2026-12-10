@@ -48,6 +48,13 @@ export interface FinalizeCheckpoint {
   record_of_changes: FinalizeRequest["record_of_changes"] | null
 }
 
+/** FLF-545: id phần tử của file upload — xem `IImportedDocument.file_element_ids`. */
+export interface FileElementIds {
+  use_cases: string[]
+  entities: string[]
+  functions: string[]
+}
+
 export interface IImportedDocument extends Document {
   projectId: mongoose.Types.ObjectId
   file_ref: string | null
@@ -99,6 +106,12 @@ export interface IImportedDocument extends Document {
   complete_requested: boolean
   /** Màn đọc khung: mục mà I-5 cuối khác bản sơ bộ lúc upload (rỗng ⇒ khớp; null ⇒ chưa finalize / import trước màn đọc khung). */
   structure_changes: StructureChange[] | null
+  /**
+   * FLF-545: id phần tử có sẵn trong file (use case / entity / function), chụp lúc finalize dừng ở `incomplete` (chế độ 3/4,
+   * trước bước rà soát AI và Luồng 2) — phần AI soạn sau đó không bị coi là của file khi vẽ sơ đồ. `null` = chưa chụp
+   * (chế độ 1, import đang chạy, hoặc dự án chế độ 3/4 từ trước khi có field).
+   */
+  file_element_ids: FileElementIds | null
   created_by: mongoose.Types.ObjectId
   createdAt: Date
   updatedAt: Date
@@ -181,6 +194,10 @@ const importedDocumentSchema = new Schema<IImportedDocument>(
     },
     complete_requested: { type: Boolean, default: false },
     structure_changes: { type: Schema.Types.Mixed, default: null },
+    file_element_ids: {
+      type: new Schema({ use_cases: { type: [String], default: [] }, entities: { type: [String], default: [] }, functions: { type: [String], default: [] } }, opts),
+      default: null
+    },
     intent: { type: String, enum: [...TEMPLATE_INTENTS, null], default: null },
     org_template_id: { type: Schema.Types.ObjectId, ref: "OrgTemplate", default: null },
     org_template_version: { type: Number, default: null, min: 1 },

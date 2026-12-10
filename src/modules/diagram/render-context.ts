@@ -14,6 +14,7 @@ import { Spine } from "../spine/spine.model.js"
 import { Baseline } from "../spine/baseline.model.js"
 import { fileDiagramKinds } from "../spine/original-diagram.js"
 import type { Spine as SpineDoc } from "../spine/spine.types.js"
+import { IMPORT_STATUSES } from "../import/import.state.js"
 
 /** Phần tử có sẵn trong file upload: use case + entity + function. */
 interface FileIds {
@@ -29,9 +30,32 @@ type IdList = { id: string }[] | undefined
 const idsOf = (items: IdList): string[] => (items ?? []).map((x) => x.id).sort()
 
 /**
+ * Import chưa qua finalize (chế độ 1 vẽ hình trước lúc tạo 0.1, hoặc chế độ 3/4 đổi nhãn đọc lại từ `incomplete`): Spine lúc này
+ * chỉ có phần tử của file — đổi nhãn bị chặn từ `reviewing` / `drafting` trở đi. `preflight_rejected` là trạng thái cuối, không tính.
+ */
+const RUNNING_IMPORT = new Set<string>(IMPORT_STATUSES.slice(0, IMPORT_STATUSES.indexOf("incomplete")).filter((s) => s !== "preflight_rejected"))
+
+/**
+ * Quyết định phần tử của file khi chưa có snapshot `imported` (hàm thuần, FLF-545). Thứ tự: import còn đang chạy ⇒ Spine hiện
+ * tại (kể cả khi đã có danh sách cũ: đổi nhãn có thể đọc thêm phần tử của file) ⇒ danh sách chụp lúc file vào `incomplete`
+ * (chế độ 3/4) ⇒ còn lại (dự án không import, dự án chế độ 3/4 từ trước khi có danh sách) ⇒ `undefined` = không lọc. Không suy
+ * từ Spine hiện tại sau Luồng 2: phần AI soạn không phải của file.
+ */
+export const fileIdsFrom = (input: {
+  importDoc: { status?: string | null; file_element_ids?: { use_cases?: string[]; entities?: string[]; functions?: string[] } | null } | null
+  spine: { use_cases?: IdList; entities?: IdList; functions?: IdList }
+}): FileIds | undefined => {
+  const { importDoc, spine } = input
+  if (!importDoc) return undefined
+  if (importDoc.status && RUNNING_IMPORT.has(importDoc.status)) return { useCases: idsOf(spine.use_cases), entities: idsOf(spine.entities), functions: idsOf(spine.functions) }
+  const saved = importDoc.file_element_ids
+  if (saved) return { useCases: [...(saved.use_cases ?? [])].sort(), entities: [...(saved.entities ?? [])].sort(), functions: [...(saved.functions ?? [])].sort() }
+  return undefined
+}
+
+/**
  * Use case + entity + function có sẵn trong file upload (`RenderContext.fileUseCaseIds` / `fileEntityIds` / `fileFunctionIds`): có baseline `imported` ⇒ của
- * snapshot đó; chưa có (đang import, sơ đồ vẽ trước lúc tạo 0.1) mà dự án có file import ⇒ mọi phần tử hiện có; dự án không
- * import ⇒ không có.
+ * snapshot đó; chưa có ⇒ theo `fileIdsFrom` với lần import mới nhất của dự án.
  */
 const fileIdsOf = async (projectId: string): Promise<FileIds | undefined> => {
   const spine = (await Spine.findOne({ projectId }, { baselines: 1, "use_cases.id": 1, "entities.id": 1, "functions.id": 1 }).lean()) as
@@ -53,8 +77,10 @@ const fileIdsOf = async (projectId: string): Promise<FileIds | undefined> => {
   }
   // Nạp khi cần: model kéo theo `project.model.js` (TEMPLATE_INTENTS) — module nạp render-context không phải đều có nó (mock test)
   const { ImportedDocument } = await import("../import/imported-document.model.js")
-  if (!(await ImportedDocument.exists({ projectId }))) return undefined
-  return { useCases: idsOf(spine.use_cases), entities: idsOf(spine.entities), functions: idsOf(spine.functions) }
+  const importDoc = (await ImportedDocument.findOne({ projectId, status: { $ne: "preflight_rejected" } }, { status: 1, file_element_ids: 1 }).sort({ createdAt: -1, _id: -1 }).lean()) as Parameters<
+    typeof fileIdsFrom
+  >[0]["importDoc"]
+  return fileIdsFrom({ importDoc, spine })
 }
 
 /** Loại sơ đồ mỗi chủ một hình mà file upload đã có (`RenderContext.fileDiagramKinds`) — theo ảnh gốc nhận diện lúc import. */
