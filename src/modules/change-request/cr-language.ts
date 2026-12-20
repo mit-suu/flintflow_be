@@ -13,6 +13,7 @@ import { TemplateProfile } from "../import/template-profile.model.js"
 import { sourceLanguageOf } from "../project/document-language.js"
 import { Project } from "../project/project.model.js"
 import type { Spine } from "../spine/spine.types.js"
+import { roundReplies } from "./change-request.model.js"
 import { plainValues } from "./cr-context.js"
 
 /** Lượng chữ của Spine đem đoán ngôn ngữ. */
@@ -47,8 +48,8 @@ export const crReplyLanguage = (requesterText: string, accountLocale: UserLocale
   resolveReplyLanguage(detectMessageLanguage(requesterText), accountLocale)
 
 /** Chữ người yêu cầu đã viết cho CR (tiêu đề, mô tả, lệnh gộp, câu trả lời) - nguồn đoán ngôn ngữ chat. */
-export const crRequesterText = (cr: { title: string; description: string; amendments?: { text: string }[]; clarifications: { answers: string[] }[] }): string =>
-  [cr.title, cr.description, ...(cr.amendments ?? []).map((a) => a.text), ...cr.clarifications.flatMap((c) => c.answers)].join("\n")
+export const crRequesterText = (cr: { title: string; description: string; amendments?: { text: string }[]; clarifications: { answers: string[]; free_reply?: string }[] }): string =>
+  [cr.title, cr.description, ...(cr.amendments ?? []).map((a) => a.text), ...cr.clarifications.flatMap(roundReplies)].join("\n")
 
 /** C-4: tên ngôn ngữ chat cho `explanation` (câu AI nói với người yêu cầu), khác ngôn ngữ tài liệu của `reason` / nội dung. */
 export const chatLanguageText = (language: UserLocale): string => LANGUAGE_NAME[language]

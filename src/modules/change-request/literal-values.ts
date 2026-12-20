@@ -7,7 +7,7 @@
  */
 
 import { foldDiacritics } from "../../shared/search/bm25.js"
-import type { IChangeRequest } from "./change-request.model.js"
+import { roundReplies, type IChangeRequest } from "./change-request.model.js"
 
 export interface Literal {
   raw: string
@@ -96,7 +96,7 @@ export const crLiteralText = (cr: Pick<IChangeRequest, "title" | "description" |
     cr.title,
     cr.description,
     ...(cr.amendments ?? []).map((a) => a.text),
-    ...(cr.clarifications ?? []).flatMap((c) => c.answers),
+    ...(cr.clarifications ?? []).flatMap(roundReplies),
     ...(cr.targets?.keywords ?? []).filter((k) => /\d/.test(k))
   ]
     .map((s) => (s ?? "").trim())

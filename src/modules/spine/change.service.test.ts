@@ -1804,6 +1804,17 @@ describe("sửa qua chat trước baseline: mức duyệt quyết định thẻ 
     expect(String(autoPass.record.mock.calls[0][1])).toMatch(/^chat:/)
   })
 
+  it("người dùng đã bấm Dừng trong lúc dựng bản xem trước ⇒ không tự ghi, bản xem trước vẫn giữ (FLF-546)", async () => {
+    await seed(withProject({ review_mode: "balanced" }))
+    deps.changeExecutor = vi.fn(async () => aiResult({ ops: [rename] }))
+    const stop = new AbortController()
+    stop.abort()
+    const result = await previewAndMaybeApply(PROJECT, USER, { base_version: 1, instruction: "đổi tên actor A01 thành Product Owner" }, {}, deps, stop.signal)
+    expect(result.auto_applied).toBeUndefined()
+    expect(result.preview_id).toBeTypeOf("string")
+    expect(await writtenChanges()).toBe(0)
+  })
+
   it("Spine cũ không có review_mode ⇒ coi như Cuối giai đoạn (tự ghi)", async () => {
     expect((await run(FIXTURE, [rename])).auto_applied).toBe(true)
   })
