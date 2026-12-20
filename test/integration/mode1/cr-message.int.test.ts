@@ -1,23 +1,53 @@
 /**
- * FLF-375 (business-flow nguyên tắc 9): tin nhắn trong lúc CR mở — câu hỏi được trả lời và KHÔNG thành yêu cầu bổ sung
- * của CR; lệnh sửa vẫn gộp vào CR như trước.
+ * FLF-375 (business-flow nguyên tắc 9) + FLF-546: tin nhắn trong lúc CR mở. Một lượt AI chat đọc ý định (mock trả cờ như
+ * model thật): câu hỏi được trả lời và KHÔNG thành yêu cầu bổ sung; lệnh sửa (`edit_request`) gộp vào CR; lúc CR đang chờ
+ * trả lời, câu trả lời / đổi ý / câu mơ hồ (`clarify_reply`) thành câu trả lời tự do của vòng hỏi rồi chạy lại C-2.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest"
 
 vi.mock("../../../src/shared/ai/providers/llm.router.js", async () => (await import("../../helpers/mock-llm.js")).mockLlmRouterModule())
 
-import { PERF_TARGETS, crToReady, importedProject, prompts, promptsOf, resetCrMock } from "../../helpers/mode1-cr-p4.js"
+import { PERF_TARGETS, crToReady, detail, importedProject, newCr, prompts, promptsOf, resetCrMock } from "../../helpers/mode1-cr-p4.js"
 import { fakeCrClarify, fakeCrPropose } from "../../helpers/mode1.js"
 import { ChangeRequest } from "../../../src/modules/change-request/change-request.model.js"
 
 const QUESTION = "không vẽ lại hình à?"
 const REPLY = "Có - sơ đồ use case sẽ được vẽ lại."
-/** Tin không có động từ sửa, AI chat muốn hỏi lại ⇒ thật ra là nội dung cần sửa. */
-const NEEDS_ASK = "job đêm thiếu ngưỡng đo được"
+const EDIT = "Đổi luôn ngưỡng thành 800 ms"
+/** Lệnh không mở bằng động từ sửa quen: chỉ AI nhận ra được. */
+const SOFT_EDIT = "tôi nghĩ nên gộp 2 bảng này"
+const ASKS_BACK = "job đêm thiếu ngưỡng đo được"
+const REDRAW = "vẽ lại sơ đồ thôi, sơ đồ hiện tại xấu"
+const VAGUE = "ok"
+const WITHDRAW = "thôi không sửa nữa"
+const BROKEN = "câu làm AI lỗi"
 
-beforeEach(() =>
-  resetCrMock((p) => fakeCrClarify(PERF_TARGETS)(p) ?? fakeCrPropose(p) ?? (p.includes(QUESTION) ? JSON.stringify({ reply: REPLY, questions: [] }) : p.includes(NEEDS_ASK) && p.includes("Open change request") ? JSON.stringify({ reply: "Mình cần biết ngưỡng.", questions: [{ question: "Ngưỡng bao nhiêu?", options: [{ label: "60 giây" }] }] }) : undefined))
-)
+const json = (v: unknown) => JSON.stringify(v)
+const chatPrompt = (text: string) => prompts.filter((p) => p.includes("Open change request") && !p.includes("# CR ") && p.includes(text)).at(-1)
+
+/** AI chat giả: đọc tin user trong prompt CHAT của CR, trả cờ ý định như model thật sẽ trả. */
+const fakeCrChat = (p: string): string | undefined => {
+  if (!p.includes("Open change request") || p.includes("# CR ")) return undefined
+  const has = (t: string) => p.includes(`**Tin nhắn mới nhất từ người dùng:**\n${t}`)
+  if (has(QUESTION)) return json({ reply: REPLY, questions: [] })
+  if (has(EDIT) || has(SOFT_EDIT) || has("Chỉ 30 giây thôi")) return json({ reply: "Mình dựng bản sửa.", questions: [], edit_request: true })
+  if (has(ASKS_BACK)) return json({ reply: "Mình cần biết ngưỡng.", questions: [{ question: "Ngưỡng bao nhiêu?", options: [{ label: "60 giây" }] }] })
+  if (has(REDRAW) || has(VAGUE) || has(WITHDRAW)) return json({ reply: "Mình đọc lại yêu cầu theo ý bạn.", questions: [], clarify_reply: true })
+  if (has(BROKEN)) return json({ reply: "", questions: [] })
+  return undefined
+}
+
+/** C-2 giả cho CR mơ hồ: vòng đầu hỏi 2 câu; câu trả lời tự do rõ ⇒ đi tiếp, mơ hồ ⇒ hỏi lại, rút lại ⇒ withdraw. */
+const fakeAmbiguousClarify = (p: string): string | undefined => {
+  if (!p.includes("# CR Clarify")) return undefined
+  const freeReply = (t: string) => p.includes(`instead of per question): "${t}"`)
+  if (freeReply(REDRAW)) return json({ ambiguous: false, questions: [], targets: PERF_TARGETS })
+  if (freeReply(WITHDRAW)) return json({ ambiguous: false, questions: [], withdraw: true, targets: PERF_TARGETS })
+  if (freeReply(VAGUE)) return json({ ambiguous: true, questions: ["Bạn muốn đổi phần nào của sơ đồ?"], targets: { entity_paths: [], keywords: [] } })
+  return json({ ambiguous: true, questions: ["What to change?", "Which part?"], targets: { entity_paths: [], keywords: [] } })
+}
+
+beforeEach(() => resetCrMock((p) => fakeCrClarify(PERF_TARGETS)(p) ?? fakeCrPropose(p) ?? fakeCrChat(p)))
 
 describe("POST /change-requests/:crId/messages", () => {
   it("câu hỏi ⇒ AI trả lời kèm tóm tắt CR; không thêm yêu cầu bổ sung, CR giữ nguyên trạng thái", async () => {
@@ -32,33 +62,45 @@ describe("POST /change-requests/:crId/messages", () => {
     // FLF-529: cặp hỏi-đáp lưu theo CR và trả về trong chi tiết CR ⇒ tải lại trang vẫn thấy
     expect(doc.side_messages.map((m) => ({ question: m.question, reply: m.reply }))).toEqual([{ question: QUESTION, reply: REPLY }])
     expect(res.body.data.change_request.side_messages).toMatchObject([{ question: QUESTION, reply: REPLY }])
-    const prompt = prompts.filter((p) => p.includes(QUESTION)).at(-1)!
+    const prompt = chatPrompt(QUESTION)!
     expect(prompt).toContain(`Open change request ${crId}`)
+    // Không chờ trả lời ⇒ mục câu đang hỏi không hiện; mục CR luôn hiện
+    expect(prompt).toContain("Đang mở một yêu cầu thay đổi")
+    expect(prompt).not.toContain("đang chờ người dùng trả lời các câu hỏi làm rõ")
   })
 
-  it("lệnh sửa ⇒ gộp vào CR như /amend (quay lại làm rõ)", async () => {
+  it.each([EDIT, SOFT_EDIT])("AI nhận là lệnh sửa (%s) ⇒ gộp vào CR như /amend", async (text) => {
     const { c, projectId } = await importedProject()
     const { crId, cr } = await crToReady(c)
-    const res = await c.post(`${cr}/messages`, { text: "Đổi luôn ngưỡng thành 800 ms" })
+    const res = await c.post(`${cr}/messages`, { text })
     expect(res.status, JSON.stringify(res.body.error)).toBe(200)
     expect(res.body.data.message).toEqual({ kind: "amended" })
     const doc = (await ChangeRequest.findOne({ projectId, cr_id: crId }).lean())!
-    expect(doc.amendments.map((a) => a.text)).toEqual(["Đổi luôn ngưỡng thành 800 ms"])
+    expect(doc.amendments.map((a) => a.text)).toEqual([text])
   })
 
-  it("AI chat muốn hỏi lại ⇒ gộp vào CR để bước Làm rõ hỏi (không có hai người cùng hỏi)", async () => {
+  it("AI chat muốn hỏi lại (không phải lệnh sửa) ⇒ trả lời, câu hỏi in thành danh sách; không tự gộp vào CR", async () => {
     const { c, projectId } = await importedProject()
     const { crId, cr } = await crToReady(c)
-    const res = await c.post(`${cr}/messages`, { text: NEEDS_ASK })
+    const res = await c.post(`${cr}/messages`, { text: ASKS_BACK })
     expect(res.status, JSON.stringify(res.body.error)).toBe(200)
-    expect(res.body.data.message).toEqual({ kind: "amended" })
+    expect(res.body.data.message).toEqual({ kind: "answer", reply: "Mình cần biết ngưỡng.\n\n1. Ngưỡng bao nhiêu?" })
+    expect((await ChangeRequest.findOne({ projectId, cr_id: crId }).lean())!.amendments).toEqual([])
+  })
+
+  it("AI không trả lời được ⇒ 502, không có luật từ khoá dự phòng (CR không đổi)", async () => {
+    const { c, projectId } = await importedProject()
+    const { crId, cr } = await crToReady(c)
+    const res = await c.post(`${cr}/messages`, { text: BROKEN })
+    expect(res.status).toBe(502)
     const doc = (await ChangeRequest.findOne({ projectId, cr_id: crId }).lean())!
-    expect(doc.amendments.map((a) => a.text)).toEqual([NEEDS_ASK])
+    expect(doc.amendments).toEqual([])
+    expect(doc.status).toBe("ready_to_submit")
   })
 })
 
 describe("POST /change-requests/:crId/messages kèm phần đang chọn (location_id)", () => {
-  it("câu không phải câu hỏi (kể cả không có động từ sửa) ⇒ soạn lại đúng phần đó, không thành yêu cầu bổ sung", async () => {
+  it("AI nhận là hướng sửa (kể cả không có động từ sửa) ⇒ soạn lại đúng phần đó, không thành yêu cầu bổ sung", async () => {
     const { c, projectId } = await importedProject()
     const { crId, cr, verified } = await crToReady(c)
     const loc = verified.locations.find((l) => l.conclusion === "edit")!
@@ -80,6 +122,74 @@ describe("POST /change-requests/:crId/messages kèm phần đang chọn (locatio
     expect(res.body.data.message).toEqual({ kind: "answer", reply: REPLY })
     expect(promptsOf("# CR Propose").length).toBe(before)
     expect((await ChangeRequest.findOne({ projectId, cr_id: crId }).lean())!.status).toBe("ready_to_submit")
+  })
+})
+
+describe("FLF-546: gõ tự do lúc AI đang hỏi (awaiting_answers)", () => {
+  beforeEach(() => resetCrMock((p) => fakeAmbiguousClarify(p) ?? fakeCrPropose(p) ?? fakeCrChat(p)))
+
+  /** CR mơ hồ đang chờ trả lời 2 câu (như ảnh lỗi). */
+  const waitingCr = async () => {
+    const { c, projectId } = await importedProject()
+    const crId = await newCr(c, "ERD", "AMBIGUOUS-CR: trong mục 3.1.6 ERD")
+    expect(detail(await c.post(`/change-requests/${crId}/clarify`)).pending_questions).toHaveLength(2)
+    const load = async () => (await ChangeRequest.findOne({ projectId, cr_id: crId }).lean())!
+    return { c, crId, load, send: (text: string) => c.post(`/change-requests/${crId}/messages`, { text }) }
+  }
+
+  it("đổi ý (đúng câu trong ảnh lỗi) ⇒ câu trả lời tự do của vòng đang chờ, C-2 đọc nó và đi tiếp; vòng hỏi giữ trong lịch sử", async () => {
+    const { send, load } = await waitingCr()
+    const res = await send(REDRAW)
+    expect(res.status, JSON.stringify(res.body.error)).toBe(200)
+    expect(res.body.data.message).toEqual({ kind: "clarified" })
+    expect(res.body.data.change_request.clarifications[0]).toMatchObject({ answers: [], free_reply: REDRAW })
+    const doc = await load()
+    expect(doc.status).toBe("impact_review")
+    expect(doc.amendments).toEqual([])
+    expect(doc.clarifications).toHaveLength(1)
+    expect(promptsOf("# CR Clarify").at(-1)).toContain(`Free reply (the user answered in their own words instead of per question): "${REDRAW}"`)
+    // AI chat thấy đúng các câu đang hỏi
+    expect(chatPrompt(REDRAW)).toContain("1. What to change?\n2. Which part?")
+  })
+
+  it("câu mơ hồ ⇒ C-2 hỏi lại một vòng mới, vòng cũ còn nguyên với chữ đã gõ", async () => {
+    const { send, load } = await waitingCr()
+    const res = await send(VAGUE)
+    expect(res.body.data.message).toEqual({ kind: "clarified" })
+    expect(res.body.data.pending_questions).toEqual(["Bạn muốn đổi phần nào của sơ đồ?"])
+    expect(res.body.data.change_request.clarify_round).toMatchObject({ n: 2, max: 3 })
+    const doc = await load()
+    expect(doc.status).toBe("awaiting_answers")
+    expect(doc.clarifications.map((r) => r.free_reply ?? null)).toEqual([VAGUE, null])
+  })
+
+  it("câu hỏi lúc đang chờ ⇒ chỉ được trả lời; vòng hỏi + bộ đếm vòng không đổi", async () => {
+    const { send, load } = await waitingCr()
+    const res = await send(QUESTION)
+    expect(res.body.data.message).toEqual({ kind: "answer", reply: REPLY })
+    expect(res.body.data.pending_questions).toHaveLength(2)
+    expect(res.body.data.change_request.clarify_round).toMatchObject({ n: 1 })
+    const doc = await load()
+    expect(doc.status).toBe("awaiting_answers")
+    expect(doc.clarifications).toHaveLength(1)
+    expect(doc.clarifications[0].free_reply).toBeUndefined()
+  })
+
+  it("lời rút lại gõ tự do ⇒ hỏi huỷ CR (withdraw_suggested), không tự huỷ", async () => {
+    const { send, load } = await waitingCr()
+    const res = await send(WITHDRAW)
+    expect(res.body.data.message).toEqual({ kind: "clarified" })
+    expect(res.body.data.change_request.withdraw_suggested).toBe(true)
+    expect((await load()).status).not.toBe("cancelled")
+  })
+
+  it("AI nhận là lệnh sửa lúc đang chờ ⇒ cũng là câu trả lời tự do (đổi ý thay vòng hỏi), không thành lệnh gộp", async () => {
+    const { send, load } = await waitingCr()
+    const res = await send(EDIT)
+    expect(res.body.data.message).toEqual({ kind: "clarified" })
+    const doc = await load()
+    expect(doc.amendments).toEqual([])
+    expect(doc.clarifications[0].free_reply).toBe(EDIT)
   })
 })
 

@@ -29,7 +29,7 @@ import { userOpSchema, type Op } from "../spine/op.types.js"
 import * as spineRepository from "../spine/spine.repository.js"
 import { ApiError } from "../../shared/utils/api-error.js"
 import type { Spine } from "../spine/spine.types.js"
-import type { IChangeRequest } from "./change-request.model.js"
+import { roundReplies, type IChangeRequest } from "./change-request.model.js"
 import { assertCrStatus, submitCr, transitionCr } from "./change-request.service.js"
 import { recordAutoPass } from "../pipeline/auto-pass.service.js"
 import { MAX_CLARIFY_ROUNDS, MAX_REDO_PER_LOCATION } from "./change-request.state.js"
@@ -359,7 +359,7 @@ export const checkRequestDone = (cr: RequestCr, spine: Spine, after: Spine | nul
   const request = structuralRequest(cr)
   if (!request || !after || !locations.length) return out
   const label = request.collection === "screens" ? "màn hình" : "chức năng"
-  const text = [cr.title, cr.description, ...(cr.amendments ?? []).map((a) => a.text), ...cr.clarifications.flatMap((c) => c.answers)].join(" ").toLowerCase()
+  const text = [cr.title, cr.description, ...(cr.amendments ?? []).map((a) => a.text), ...cr.clarifications.flatMap(roundReplies)].join(" ").toLowerCase()
   const push = (locId: string, message: string) => out.set(locId, [...(out.get(locId) ?? []), { rule: "request_not_done", message }])
   if (request.intent === "remove") {
     for (const path of targetElementsOf(cr, request.collection)) {

@@ -30,7 +30,18 @@ export interface CrClarification {
    * khác cùng phần tử là cùng quyết định, không hỏi lại dù diễn đạt khác. Câu mơ hồ `[]`; CR cũ không có.
    */
   contradiction_refs?: string[][]
+  /**
+   * FLF-546: người dùng gõ tự do trong ô chat thay cho trả lời từng câu (đổi ý, trả lời gộp, câu mơ hồ). Có thì `answers` để
+   * `[]`; vòng vẫn tính là đã trả lời, C-2 đọc chữ này để quyết đi tiếp hay hỏi lại.
+   */
+  free_reply?: string
 }
+
+/** Vòng hỏi đã được trả lời (bấm / gõ từng câu, hoặc gõ tự do trong ô chat). */
+export const roundAnswered = (c: Pick<CrClarification, "answers" | "free_reply">): boolean => c.answers.length > 0 || !!c.free_reply?.trim()
+
+/** Mọi chữ người yêu cầu đã trả lời trong một vòng hỏi (câu trả lời từng câu + câu trả lời tự do). */
+export const roundReplies = (c: Pick<CrClarification, "answers" | "free_reply">): string[] => (c.free_reply?.trim() ? [...c.answers, c.free_reply] : c.answers)
 
 /**
  * Tài liệu bổ sung (mode 1 v3 phase 7): dữ kiện người dùng đưa vào để AI viết nội dung (3.1 hoặc khi trả lời 3.3).
@@ -172,7 +183,8 @@ const changeRequestSchema = new Schema<IChangeRequest>(
             suggestions: { type: [[String]], default: [] },
             warning_questions: { type: [Number], default: [] },
             kinds: { type: [String], default: [] },
-            contradiction_refs: { type: [[String]], default: [] }
+            contradiction_refs: { type: [[String]], default: [] },
+            free_reply: { type: String, maxlength: 5000 }
           },
           opts
         )
