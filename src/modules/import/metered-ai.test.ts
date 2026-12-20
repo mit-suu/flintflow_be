@@ -76,6 +76,12 @@ describe("withMeteredAi - từng loại gọi", () => {
     expect(exec).toHaveBeenCalledWith(ActionType.IMPORT_EXTRACT_DIAGRAM, { promptVariables: { block_id: "B0002" } }, PROJECT, USER, { images })
   })
 
+  it("replyLanguage đi xuống executeAiAction cùng promptVariables (câu nhận xét theo ngôn ngữ giao diện)", async () => {
+    exec.mockResolvedValueOnce(aiOk({ findings: [] }))
+    await withMeteredAi({ projectId: PROJECT, userId: USER, stepId: "I-1.11" }, ActionType.IMPORT_SEMANTIC_CHECK, { blocks: "x" }, { replyLanguage: "vi" })
+    expect(exec).toHaveBeenCalledWith(ActionType.IMPORT_SEMANTIC_CHECK, { promptVariables: { blocks: "x" }, replyLanguage: "vi" }, PROJECT, USER, {})
+  })
+
   it("logId rỗng ⇒ finalize ghi logId null", async () => {
     exec.mockResolvedValueOnce(aiOk({}, { promptTokens: 1, completionTokens: 2 }, 0, ""))
     await withMeteredAi({ projectId: PROJECT, userId: USER, stepId: "C-2:CR-001" }, ActionType.CR_CLARIFY, {})
