@@ -12,6 +12,7 @@ import { executeAiAction } from "../../shared/ai/ai-action.service.js"
 import { isOverloadError, isTransientError } from "../../shared/ai/retry.service.js"
 import { AiActionError, type ActionType } from "../../shared/ai/ai-action.types.js"
 import type { LlmImage } from "../../shared/ai/providers/provider.types.js"
+import type { ReplyLanguage } from "../../shared/i18n/reply-language.js"
 import { finalizeCall, releaseCall, reserveCall } from "../pipeline/meter.service.js"
 import { notifyTopUpNeeded } from "./credit-flow.service.js"
 import { clientErrorMessage } from "../../shared/utils/client-error.js"
@@ -79,13 +80,14 @@ export const withMeteredAi = async <T>(
   promptVariables: Record<string, unknown>,
   /**
    * `images`: ảnh kèm prompt (phase 5, `IMPORT_EXTRACT_DIAGRAM`). `notifyTopUp: false`: hết credit không tự báo nạp — caller
-   * chạy nhiều lượt song song báo một lần (FLF-392, I-4).
+   * chạy nhiều lượt song song báo một lần (FLF-392, I-4). `replyLanguage`: ngôn ngữ câu người dùng đọc (vd `flags[].message`),
+   * nối khối Reply language cuối prompt.
    */
-  opts: { images?: LlmImage[]; notifyTopUp?: boolean } = {}
+  opts: { images?: LlmImage[]; notifyTopUp?: boolean; replyLanguage?: ReplyLanguage } = {}
 ): Promise<MeteredResult<T>> => {
   const usageId = await reserveCall(ctx.projectId, ctx.userId, ctx.stepId, actionType)
   try {
-    const res = await executeAiAction<T>(actionType, { promptVariables }, ctx.projectId, ctx.userId, opts.images?.length ? { images: opts.images } : {})
+    const res = await executeAiAction<T>(actionType, { promptVariables, ...(opts.replyLanguage ? { replyLanguage: opts.replyLanguage } : {}) }, ctx.projectId, ctx.userId, opts.images?.length ? { images: opts.images } : {})
     await finalizeCall(usageId, {
       call_kind: actionType,
       attempt: 1,

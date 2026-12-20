@@ -37,7 +37,8 @@ import { ChangeLocation, type IChangeLocation, type VerifyViolation } from "./ch
 import { askedQuestions, contradictionRounds, elementCodes, newContradictions, normalizeRefs, priorDecision, type NewContradiction } from "./clarify.service.js"
 import { answersText, crHeader, glossaryText, plainValues, relatedElements, relatedPassages, truncate } from "./cr-context.js"
 import { regroup } from "./group.service.js"
-import { crDocumentLanguage, foreignTexts, isForeignText, wrongLanguageMessage } from "./cr-language.js"
+import { crDocumentLanguage, crReplyLanguage, crRequesterText, foreignTexts, isForeignText, wrongLanguageMessage } from "./cr-language.js"
+import { accountLocaleOf } from "../user/account-locale.js"
 import type { UserLocale } from "../../shared/i18n/locale.js"
 import { refreshDiagramLocations } from "./diagram-location.js"
 import { fixDuplicateIds } from "./propose.service.js"
@@ -624,7 +625,7 @@ export const runVerify = async (cr: IChangeRequest, userId: string): Promise<voi
       edits: consistencyEditsText(changed, (sectionId) => titleOfSection(spine, sectionId)),
       scope: scopeText(spine, changed, `${cr.title}\n${crHeader(cr).description}\n${answersText(cr)}`),
       glossary: glossaryText(spine)
-    })
+    }, { replyLanguage: crReplyLanguage(crRequesterText(cr), await accountLocaleOf(userId)) })
     if (!result.ok) {
       cr.paused = { reason: result.reason, at: new Date() }
       await cr.save()

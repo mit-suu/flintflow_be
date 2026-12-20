@@ -25,6 +25,8 @@ import { Usage } from "../spine/usage.model.js"
 import { IMPORTED_DOC_VERSIONS } from "../doc-version/versioning.js"
 import { DocBlock } from "./doc-block.model.js"
 import { chunkBlocks, isTemplateOnlyProject, userStopRequested } from "./extract.service.js"
+import { accountLocaleOf } from "../user/account-locale.js"
+import { resolveReplyLanguage } from "../../shared/i18n/reply-language.js"
 import { idKey } from "./extracted-entities.js"
 import { FieldAnchor } from "./field-anchor.model.js"
 import type { MentionEntity } from "./import.constants.js"
@@ -413,6 +415,8 @@ const runSemanticCheck = async (
   const scope = elementSections(anchors, new Map(sectioned.map((b) => [b.block_id, b.section_id ?? null])))
   const glossary = glossaryText(spine)
   const hasGoals = hasGoalSection(spine)
+  // Câu nhận xét theo ngôn ngữ giao diện của người chạy kiểm tra, không theo ngôn ngữ tài liệu (chữ trích giữ nguyên văn)
+  const replyLanguage = resolveReplyLanguage(await accountLocaleOf(userId))
 
   // map: các lô chưa xong, tối đa `IMPORT_CHECK_CONCURRENCY` lượt cùng lúc
   const pending = semanticBatches(blocks, SEMANTIC_BATCH_CHARS, checkScope).filter((b) => !done.has(b.step_id))
@@ -429,7 +433,7 @@ const runSemanticCheck = async (
       glossary,
       // FLF-454: phân tích "tính năng không phục vụ mục tiêu" / "mục tiêu thiếu KPI" chỉ khi tài liệu có mục tiêu
       goal_analyses: hasGoals
-    })
+    }, { replyLanguage })
   })
   // Đo thời gian bước kiểm tra theo lô (không log nội dung tài liệu)
   console.info(`[I-1.11] import ${importId}: kiểm tra theo lô xong sau ${Date.now() - mapStarted} ms, ${pending.length} lô, ${pending.length} lượt AI, song song ${parallelBatches()}`)
@@ -456,7 +460,7 @@ const runSemanticCheck = async (
     projection: crossProjection(now, scope.sectionOf),
     glossary,
     raised: raisedText(now)
-  })
+  }, { replyLanguage })
   console.info(`[I-1.11] import ${importId}: kiểm chéo xong sau ${Date.now() - crossStarted} ms, 1 lượt AI`)
   if (!cross.ok) return cross
   await applyFindings(projectId, cross.data.findings, "AI cross-section check (1.11)")

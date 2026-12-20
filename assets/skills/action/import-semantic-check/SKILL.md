@@ -1,7 +1,7 @@
 ---
 skill_id: import-semantic-check
 kind: action
-version: 1.3.0
+version: 1.4.0
 description: Mode 1 node 1.11 - semantic review of an imported SRS → yellow findings only
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -52,8 +52,8 @@ repeat them.
 
 1. Findings are always yellow - there is no `level` field.
 2. `section_id` = the registry id shown next to the block; `block_ids` = the blocks that show the problem.
-3. `message` is in the document's language: quote the phrase, name the element, say what would fix it - one or two
-   sentences.
+3. `message` is in the reply language (the `## Reply language` section at the end of this prompt, Vietnamese when it is absent): quote the phrase, name the element, say what would fix it - one or two
+   sentences. Quoted document text stays verbatim, never translated; new wording you propose for the document is in the document's language. Say where each side is by its heading exactly as the document prints it (`Use Case Descriptions`, the `Function description` of function X), never a vague summary such as "the use cases, screens and function descriptions".
 4. Be specific or stay silent. At most 30 findings, most important first. No finding is a valid answer.
    You see one batch of the document: judge only what these blocks and this projection show. Problems that span
    sections are reviewed separately.

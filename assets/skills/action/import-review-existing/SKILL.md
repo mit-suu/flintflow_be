@@ -1,7 +1,7 @@
 ---
 skill_id: import-review-existing
 kind: action
-version: 1.1.0
+version: 1.2.0
 description: FLF-453 - review of existing content before Flow 2 (mode 3/4, business-flow §3.1.2) → yellow findings only
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -60,8 +60,8 @@ content, the user's words or a settled decision; common industry habit alone is 
 
 1. Findings are always yellow - there is no `level` field.
 2. `section_id` = the registry id shown next to the block; `block_ids` = the blocks that show the problem.
-3. `message` is in the document's language: quote the phrase, name the element, then end with `Đề xuất:` followed by
-   the concrete fix as one instruction the user can accept as is (what to write in place of what). Keep the label
+3. `message` is in the reply language (the `## Reply language` section at the end of this prompt, Vietnamese when it is absent): quote the phrase, name the element, then end with `Đề xuất:` followed by
+   the concrete fix as one instruction the user can accept as is (what to write in place of what). Quoted document text stays verbatim, never translated; new wording you propose for the document is in the document's language. Say where each side is by its heading exactly as the document prints it (`Use Case Descriptions`, the `Function description` of function X), never a vague summary such as "the use cases, screens and function descriptions". Keep the label
    `Đề xuất:` exactly. One or two sentences before it (longer only for `business_logic_suspicion` with options, per the
    format above: its `Phương án A:` … `Phương án D:` / `Khuyến nghị:` labels are also kept exactly).
 4. Be specific or stay silent. At most 30 findings, most important first. No finding is a valid answer.
