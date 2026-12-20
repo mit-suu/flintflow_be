@@ -356,3 +356,11 @@ describe("FLF-511: crProposeSchema.diagram_targets", () => {
     expect(out.locations).toHaveLength(1)
   })
 })
+
+describe("CHAT giữ cờ rẽ luồng (FLF-546)", () => {
+  it("edit_request / clarify_reply không bị zod lọc mất", () => {
+    const out = parseResponse<{ edit_request?: boolean; clarify_reply?: boolean }>(JSON.stringify({ reply: "ok", questions: [], edit_request: true, clarify_reply: true }), ActionType.CHAT)
+    expect(out.edit_request).toBe(true)
+    expect(out.clarify_reply).toBe(true)
+  })
+})

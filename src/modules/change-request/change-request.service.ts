@@ -15,7 +15,7 @@ import { toIso } from "../import/mode1.http.js"
 import { crDocumentLanguage } from "./cr-language.js"
 import { clipMaterialText, formatCrId, formatMaterialId, type CrSourceKind } from "./change-request.constants.js"
 import type { ChangeRequestDetail, CreateChangeRequest, PendingSection } from "./change-request.dto.js"
-import { ChangeRequest, CrCounter, type CrClarification, type CrSeed, type IChangeRequest } from "./change-request.model.js"
+import { ChangeRequest, CrCounter, roundAnswered, type CrClarification, type CrSeed, type IChangeRequest } from "./change-request.model.js"
 import { DocVersion } from "../doc-version/doc-version.model.js"
 import { CR_OPEN_STATUSES, CR_STATUSES, MAX_CLARIFY_ROUNDS, CR_STATUS_LABELS, assertTransition, isTerminal, type CrStatus } from "./change-request.state.js"
 import { seedFromFlags } from "./flag-seed.js"
@@ -90,7 +90,8 @@ const toCrDto = (cr: IChangeRequest): ChangeRequestDetail["change_request"] => (
     questions: [...c.questions],
     answers: [...c.answers],
     suggestions: c.questions.map((_, i) => [...(c.suggestions?.[i] ?? [])]),
-    kinds: c.kinds?.length ? [...c.kinds] : []
+    kinds: c.kinds?.length ? [...c.kinds] : [],
+    ...(c.free_reply ? { free_reply: c.free_reply } : {})
   })),
   clarify_round: clarifyRoundOf(cr),
   base_doc_version: cr.base_doc_version,
@@ -121,7 +122,7 @@ const toCrDto = (cr: IChangeRequest): ChangeRequestDetail["change_request"] => (
 export const pendingQuestions = (cr: IChangeRequest): string[] => {
   if (cr.status !== "awaiting_answers") return []
   const last = cr.clarifications[cr.clarifications.length - 1]
-  return last && last.answers.length === 0 ? [...last.questions] : []
+  return last && !roundAnswered(last) ? [...last.questions] : []
 }
 
 const parseJson = (text: string | null | undefined): unknown => {

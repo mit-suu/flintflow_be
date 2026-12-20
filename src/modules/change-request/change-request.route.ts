@@ -372,7 +372,7 @@ router.post("/:projectId/change-requests/:crId/amend", authMiddleware, crControl
  * @swagger
  * /api/v1/projects/{projectId}/change-requests/{crId}/messages:
  *   post:
- *     summary: "Tin nhắn trong lúc CR mở (FLF-375): lệnh sửa ⇒ gộp vào CR như /amend; câu hỏi ⇒ AI trả lời từ SRS + trạng thái CR"
+ *     summary: "Tin nhắn trong lúc CR mở (FLF-375, FLF-546): AI chat đọc ý định - trả lời vòng hỏi đang chờ ⇒ lưu câu trả lời tự do + chạy lại C-2; lệnh sửa ⇒ gộp vào CR như /amend; câu hỏi ⇒ AI trả lời từ SRS + trạng thái CR"
  *     tags: [Change requests (mode 1)]
  *     security:
  *       - BearerAuth: []
@@ -385,8 +385,8 @@ router.post("/:projectId/change-requests/:crId/amend", authMiddleware, crControl
  *         application/json:
  *           schema: { type: object, required: [text], properties: { text: { type: string }, language: { type: string, enum: [vi, en] }, location_id: { type: string, description: "Phần đề xuất đang chọn: lệnh sửa ⇒ soạn lại đúng phần đó" } } }
  *     responses:
- *       200: { description: "CrDetail + message { kind: amended } | { kind: redrafted, location_id } | { kind: answer, reply } (AI muốn hỏi lại ⇒ gộp vào CR: amended)" }
- *       409: { description: CR_INVALID_TRANSITION (lệnh sửa khi CR không gộp được) }
+ *       200: { description: "CrDetail + message { kind: clarified } | { kind: amended } | { kind: redrafted, location_id } | { kind: answer, reply }" }
+ *       502: { description: AI lỗi / không đủ credit - gửi lại (không có luật từ khoá dự phòng) }
  */
 router.post("/:projectId/change-requests/:crId/messages", authMiddleware, crController.message)
 

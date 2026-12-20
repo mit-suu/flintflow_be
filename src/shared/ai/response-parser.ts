@@ -75,7 +75,11 @@ export const chatSchema = z.object({
   reply: z.string(),
   questions: z.array(chatQuestionItemSchema).optional().default([]),
   suggestedQuestions: z.array(z.string()).optional(),
-  decision_updates: decisionUpdatesSchema
+  decision_updates: decisionUpdatesSchema,
+  /** Tin user là yêu cầu sửa tài liệu (`chat.md` mục 5a). Thiếu ở schema thì zod bỏ cờ, code rẽ luồng không bao giờ thấy. */
+  edit_request: z.boolean().optional(),
+  /** FLF-546: tin user trong CR đang chờ là câu trả lời / đổi ý / câu mơ hồ cho các câu đang hỏi (`chat.md` mục 5e). */
+  clarify_reply: z.boolean().optional()
 })
 
 // Task 2b: schema cho action SUMMARIZE_DOCUMENT

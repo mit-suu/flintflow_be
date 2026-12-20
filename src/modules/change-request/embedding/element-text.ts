@@ -141,7 +141,7 @@ export const crQueryText = (cr: Pick<IChangeRequest, "title" | "description" | "
     cr.title,
     cr.description,
     ...(cr.amendments ?? []).map((a) => a.text),
-    ...(cr.clarifications ?? []).flatMap((c) => c.questions.map((q, i) => (c.answers[i] ? `${q} ${c.answers[i]}` : "")).filter(Boolean)),
+    ...(cr.clarifications ?? []).flatMap((c) => [...c.questions.map((q, i) => (c.answers[i] ? `${q} ${c.answers[i]}` : "")).filter(Boolean), c.free_reply ?? ""]),
     cr.targets?.keywords?.length ? `Keywords: ${cr.targets.keywords.join(", ")}` : ""
   ]
     .map((s) => s.trim())
