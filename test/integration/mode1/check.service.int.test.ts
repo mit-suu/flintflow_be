@@ -195,3 +195,26 @@ describe("check - AI semantic (1.11)", () => {
     expect(new Set(ai.map((f) => `${f.section_id}|${f.message}`)).size).toBe(ai.length)
   })
 })
+
+describe("check - ngôn ngữ câu nhận xét của AI (1.11)", () => {
+  it.each([
+    ["en", "Reply language: **English**"],
+    ["vi", "Reply language: **Vietnamese (tiếng Việt)**"]
+  ] as const)("tài khoản %s ⇒ prompt kiểm theo lô và kiểm chéo đều kết thúc bằng khối Reply language của tài khoản", async (locale, directive) => {
+    const { User } = await import("../../../src/modules/user/user.model.js")
+    const { projectId, userId, importId } = await importAtBaselining()
+    await User.updateOne({ _id: userId }, { $set: { locale } })
+    const prompts: string[] = []
+    mockOverrides.next = (prompt) => {
+      if (prompt.includes("# Import Semantic Check") || prompt.includes("# Import Cross-Section Check")) prompts.push(prompt)
+      return semanticRed(prompt)
+    }
+    const v = (await spineRepository.get(projectId))!.spine_version
+    await finalizeImport(projectId, userId, { import_id: importId, base_version: v })
+    expect(prompts.map((p) => (p.includes("# Import Cross-Section Check") ? "cross" : "batch")).sort()).toEqual(["batch", "cross"])
+    for (const p of prompts) {
+      expect(p).toContain(directive)
+      expect(p.lastIndexOf("## Reply language")).toBeGreaterThan(p.lastIndexOf("`message` is in the reply language"))
+    }
+  })
+})
