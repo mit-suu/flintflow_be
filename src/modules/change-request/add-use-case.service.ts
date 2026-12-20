@@ -29,7 +29,7 @@ import { crStructuralIntent, structuralRequest } from "./structural-intent.js"
 import { linkFunctionsToUseCases } from "./function-use-case-link.js"
 import type { ChangeInstructionOutput } from "../../shared/ai/response-parser.js"
 import type { AiActionResult } from "../../shared/ai/ai-action.types.js"
-import type { IChangeRequest } from "./change-request.model.js"
+import { roundReplies, type IChangeRequest } from "./change-request.model.js"
 import { ChangeLocation, type IChangeLocation } from "./change-location.model.js"
 import { formatLocationId } from "./cr-impact.service.js"
 import { answersText } from "./cr-context.js"
@@ -48,7 +48,7 @@ const VERB_OF: Readonly<Record<UseCaseIntent, string>> = { add: "thêm", remove:
 
 /** Chữ người yêu cầu viết (tiêu đề, mô tả, lệnh gộp thêm, câu trả lời làm rõ). */
 const requesterText = (cr: Pick<IChangeRequest, "title" | "description" | "amendments" | "clarifications">): string =>
-  [cr.title, cr.description, ...(cr.amendments ?? []).map((a) => a.text), ...cr.clarifications.flatMap((c) => c.answers)].join("\n")
+  [cr.title, cr.description, ...(cr.amendments ?? []).map((a) => a.text), ...cr.clarifications.flatMap(roundReplies)].join("\n")
 
 type CrTextKey = "title" | "description" | "amendments" | "clarifications"
 type CrText = Pick<IChangeRequest, CrTextKey>

@@ -1979,10 +1979,12 @@ export const previewAndMaybeApply = async (
   userId: string,
   body: ChangeBody,
   init: repository.SpineInit = {},
-  deps: Partial<ChangeDeps> = {}
+  deps: Partial<ChangeDeps> = {},
+  signal?: AbortSignal
 ): Promise<ChangePreviewResult> => {
   const { auto_apply_ok: auto, ...result } = await preview(projectId, userId, body, init, deps)
-  if (!auto || !result.preview_id || !result.ok) return result
+  // Người dùng đã bấm Dừng trong lúc dựng bản xem trước ⇒ không tự ghi (bản xem trước vẫn giữ, chưa áp)
+  if (!auto || !result.preview_id || !result.ok || signal?.aborted) return result
   const previewId = result.preview_id
   const kept = previewStore.get(previewId)
   try {

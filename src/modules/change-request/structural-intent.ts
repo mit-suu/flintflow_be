@@ -9,7 +9,7 @@
  */
 
 import { affirmedIndex, type UseCaseIntent } from "../spine/use-case-propagation.js"
-import type { IChangeRequest } from "./change-request.model.js"
+import { roundReplies, type IChangeRequest } from "./change-request.model.js"
 
 export type StructuralCollection = "functions" | "screens"
 
@@ -34,7 +34,7 @@ const FUNCTION_TARGET = /^(function:|feature:|functions\[)/
 type CrText = Pick<IChangeRequest, "title" | "description" | "amendments" | "clarifications">
 
 const requesterText = (cr: CrText): string =>
-  [cr.title, cr.description, ...(cr.amendments ?? []).map((a) => a.text), ...cr.clarifications.flatMap((c) => c.answers)].join("\n")
+  [cr.title, cr.description, ...(cr.amendments ?? []).map((a) => a.text), ...cr.clarifications.flatMap(roundReplies)].join("\n")
 
 /** Ý cấu trúc của CR; không phải thêm / xoá chức năng, màn ⇒ `null`. Động từ đứng trước thắng. */
 export const structuralRequest = (cr: CrText & Partial<Pick<IChangeRequest, "targets">>): StructuralRequest | null => {

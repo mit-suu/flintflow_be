@@ -4,13 +4,15 @@
  * `test/integration/mode1/clarify.int.test.ts`.
  */
 import { describe, expect, it } from "vitest"
-import { forcedQuestions, sourceRefSections } from "./clarify.service.js"
+import { forcedQuestions, sourceRefSections, unansweredContradictions } from "./clarify.service.js"
+import { pendingQuestions } from "./change-request.service.js"
+import { crRequesterText } from "./cr-language.js"
 import { createEmptySpine } from "../spine/spine.repository.js"
 import type { Spine } from "../spine/spine.types.js"
-import type { IChangeRequest } from "./change-request.model.js"
+import { roundAnswered, type IChangeRequest } from "./change-request.model.js"
 import { MAX_CLARIFY_ROUNDS, canAskMore } from "./change-request.state.js"
 import { CR_MATERIAL_MAX_CHARS, clipMaterialText } from "./change-request.constants.js"
-import { MATERIALS_PROMPT_CHARS, answersText, crHeader, crProjection, glossaryText, materialsText,
+import { MATERIALS_PROMPT_CHARS, answersText, crHeader, crQuery, crProjection, glossaryText, materialsText,
   relevantMaterialsText, missingInfoText, namedEntities, truncate } from "./cr-context.js"
 
 const spine = (): Spine => {
@@ -174,5 +176,26 @@ describe("C-2 câu hỏi bắt buộc (mâu thuẫn / cảnh báo) không lặp 
     const cr = { clarifications: Array.from({ length: MAX_CLARIFY_ROUNDS + 1 }, (_, i) => round([`Q${i}`])) } as unknown as Pick<IChangeRequest, "clarifications">
     const got = forcedQuestions(cr, out("Lại mâu thuẫn, diễn đạt khác?", "Cảnh báo mới?"), MAX_CLARIFY_ROUNDS + 1, "vi")
     expect(got.contradictions).toEqual([])
+  })
+})
+
+describe("FLF-546: câu trả lời tự do của vòng hỏi (free_reply)", () => {
+  const freeRound = { round: 1, questions: ["Đổi phần nào?", "Mức nào?"], answers: [], kinds: ["contradiction" as const, "ambiguous" as const], free_reply: "vẽ lại sơ đồ thôi" }
+
+  it("answersText in câu hỏi rồi chữ gõ một lần, không in từng câu là chưa biết", () => {
+    const text = answersText(cr({ clarifications: [freeRound] }))
+    expect(text).toContain("Q1.1: Đổi phần nào?")
+    expect(text).toContain("Q1.2: Mức nào?")
+    expect(text).toContain('Free reply (the user answered in their own words instead of per question): "vẽ lại sơ đồ thôi"')
+    expect(text).not.toContain("(no answer")
+  })
+
+  it("vòng trả lời tự do là đã trả lời: không còn câu chờ, câu mâu thuẫn không đổ vào dữ kiện thiếu, chữ gõ vào lời người yêu cầu", () => {
+    const c = cr({ status: "awaiting_answers", clarifications: [freeRound] } as Partial<IChangeRequest>)
+    expect(pendingQuestions(c)).toEqual([])
+    expect(unansweredContradictions(c)).toEqual([])
+    expect(roundAnswered(freeRound)).toBe(true)
+    expect(crRequesterText(c)).toContain("vẽ lại sơ đồ thôi")
+    expect(crQuery(c)).toContain("vẽ lại sơ đồ thôi")
   })
 })

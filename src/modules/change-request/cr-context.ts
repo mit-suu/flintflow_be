@@ -7,7 +7,7 @@ import { Bm25 } from "../../shared/search/bm25.js"
 import { chunkText } from "../../shared/search/md-chunks.js"
 import { foldText } from "../import/text-similarity.js"
 import type { CustomBlock, Spine } from "../spine/spine.types.js"
-import type { IChangeRequest } from "./change-request.model.js"
+import { roundReplies, type IChangeRequest } from "./change-request.model.js"
 import { listElements, sectionOfElement, valueText } from "./spine-location.js"
 
 const LIMIT = 8000
@@ -274,6 +274,8 @@ export const crHeader = (cr: IChangeRequest, spine?: Pick<Spine, "flags">) => ({
   ...(spine ? { flags: crFlagsText(cr, spine) } : {})
 })
 
+const FREE_REPLY_LABEL = "Free reply (the user answered in their own words instead of per question)"
+
 const NO_ANSWER_KEEP = "(no answer - keep the document as it is and skip this part of the CR; never ask this again)"
 
 /**
@@ -286,10 +288,13 @@ export const answersText = (cr: Pick<IChangeRequest, "clarifications">): string 
     // Mode 1 v3 phase 7: câu trả lời trống = người dùng chưa biết ⇒ model coi dữ kiện đó là thiếu
     // FLF-474: câu mâu thuẫn bỏ trống = giữ như cũ, không hỏi lại (câu mơ hồ bỏ trống vẫn là "chưa biết")
     .flatMap((c) =>
-      c.questions.map((q, i) => {
-        const keep = c.kinds?.[i] === "contradiction" && !(c.warning_questions ?? []).includes(i)
-        return `Q${c.round}.${i + 1}: ${q}\nA: ${c.answers[i]?.trim() || (keep ? NO_ANSWER_KEEP : "(no answer - unknown)")}`
-      })
+      // FLF-546: vòng trả lời tự do ⇒ in câu hỏi rồi đúng chữ người dùng gõ một lần (không in từng câu là "chưa biết")
+      c.free_reply?.trim()
+        ? [...c.questions.map((q, i) => `Q${c.round}.${i + 1}: ${q}`), `${FREE_REPLY_LABEL}: "${c.free_reply.trim()}"`]
+        : c.questions.map((q, i) => {
+            const keep = c.kinds?.[i] === "contradiction" && !(c.warning_questions ?? []).includes(i)
+            return `Q${c.round}.${i + 1}: ${q}\nA: ${c.answers[i]?.trim() || (keep ? NO_ANSWER_KEEP : "(no answer - unknown)")}`
+          })
     )
     .join("\n")
   if (!lines) return "(none)"
@@ -371,7 +376,7 @@ export const relevantMaterialsText = async (cr: Pick<IChangeRequest, "materials"
 
 /** Truy vấn BM25 của CR: tiêu đề, mô tả, lệnh gộp thêm, câu trả lời làm rõ + chữ thêm (chỗ đang sửa, hướng của BA). */
 export const crQuery = (cr: Pick<IChangeRequest, "title" | "description" | "amendments" | "clarifications">, ...extra: string[]): string =>
-  [cr.title, cr.description, ...(cr.amendments ?? []).map((a) => a.text), ...(cr.clarifications ?? []).flatMap((c) => c.answers ?? []), ...extra].filter(Boolean).join("\n")
+  [cr.title, cr.description, ...(cr.amendments ?? []).map((a) => a.text), ...(cr.clarifications ?? []).flatMap((c) => roundReplies({ answers: c.answers ?? [], free_reply: c.free_reply })), ...extra].filter(Boolean).join("\n")
 
 export const missingInfoText = (cr: Pick<IChangeRequest, "missing_info">): string =>
   cr.missing_info?.length ? cr.missing_info.map((f) => `- ${f}`).join("\n") : "(none)"

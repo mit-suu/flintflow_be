@@ -1122,7 +1122,7 @@ ready → applying → applied | cancelled | failed`.
     `found_by: keyword` nay giữ cả khi có vector.
 - Endpoint mới `POST …/change-requests/{crId}/messages` `{ text, language? }` ⇒ `CrDetail & { message }`: lệnh sửa ⇒ gộp vào
   CR như `/amend` (`{ kind: "amended" }`); câu hỏi ⇒ AI trả lời từ SRS + trạng thái CR (`{ kind: "answer", reply }`), không thành
-  `amendments` (BF nguyên tắc 9). Phân loại bằng cùng luật với chat thường.
+  `amendments` (BF nguyên tắc 9). Phân loại bằng cùng luật với chat thường (FLF-546: nay AI chat quyết, xem mục FLF-546 cuối file).
 - `CR_STATUS_LABELS.manual_fix` = "Cần bạn quyết" (trước "Cần sửa tay"). C-4 với CR lô use case (FLF-318) không còn tự gán
   `not_related` "Không thuộc lô thay đổi use case" cho chỗ ngoài lô — AI xem và đề xuất như mọi CR.
 - Render tài liệu upload (không đổi shape): phần tử thêm / sửa qua CR in **trong** bảng của file (cột theo tiêu đề cột của file,
@@ -1283,3 +1283,22 @@ Additive:
   Spine) + chỗ nhắc tên / mã của chúng. `path` cùng dạng `entity_path` của tài liệu dựng ⇒ FE bôi các chỗ đó khi bấm cờ và
   ghi "nhắc ở N chỗ". Cờ trỏ mục / khối ảnh và câu cờ không nhắc mã nào ⇒ `target: null`, `locations: []`.
   Cờ không có ⇒ `404 FLAG_NOT_FOUND`. Chỉ dự án import.
+
+## FLF-546 (2026-12-20) — tin gõ trong CR: AI đọc ý định thay luật từ khoá (thêm field + 1 giá trị `kind`)
+
+- `POST …/change-requests/{crId}/messages`: không còn luật từ khoá (`isChangeInstruction` / `isQuestion`). Mọi tin qua một lượt
+  AI chat (action `CHAT`, 2 credit) kèm tóm tắt CR và, khi CR `awaiting_answers`, các câu đang hỏi. AI trả cờ:
+  - `clarify_reply` (hoặc `edit_request`) lúc `awaiting_answers` ⇒ chữ gõ lưu nguyên vào vòng đang chờ (`free_reply`, `answers: []`)
+    rồi chạy lại C-2 như `/answers` (rõ ⇒ đi tiếp, mơ hồ ⇒ vòng hỏi mới trong trần 3 vòng, lời rút lại ⇒ `withdraw_suggested`)
+    ⇒ `message: { kind: "clarified" }` (**mới**);
+  - `edit_request` + `location_id` ⇒ `redrafted`; `edit_request` + CR nhận gộp ⇒ `amended`;
+  - còn lại ⇒ `{ kind: "answer", reply }` (lưu `side_messages`); vòng hỏi và bộ đếm vòng không đổi. AI chat muốn hỏi lại ⇒ câu hỏi
+    in thành danh sách đánh số cuối `reply`, **không** còn tự gộp vào CR.
+  - AI lỗi / trả lời rỗng / thiếu credit ⇒ lỗi trả về (`502 AI_PROVIDER_ERROR` khi AI không trả lời được); không có đường dự
+    phòng từ khoá.
+- `ChangeRequestDto.clarifications[].free_reply?: string` (**mới**): câu người dùng gõ tự do thay cho trả lời từng câu. Vòng có
+  `free_reply` là vòng đã trả lời (`pending_questions` rỗng). Client cũ bỏ qua field này.
+- `/answers`, `/amend` không đổi (đáp án trên thẻ câu hỏi vẫn đi `/answers`; `/amend` lúc `awaiting_answers` vẫn 409).
+- Schema output CHAT nhận `edit_request` / `clarify_reply` (trước đây zod lọc mất `edit_request`, cờ không tới code rẽ luồng).
+- Chat thường (SSE): bấm Dừng / Esc lúc đang dựng bản sửa (lệnh bắt bằng từ khoá hoặc AI báo `edit_request`) ⇒ ngắt lượt AI
+  dựng bản sửa, không tự ghi (kể cả khi mức duyệt cho phép), không lưu tin AI, không gửi `finish` (như dừng lời chat).

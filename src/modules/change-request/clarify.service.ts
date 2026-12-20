@@ -25,7 +25,7 @@ import type { Spine } from "../spine/spine.types.js"
 import { accountLocaleOf } from "../user/account-locale.js"
 import type { UserLocale } from "../../shared/i18n/locale.js"
 import { approvedBatch } from "./add-use-case.service.js"
-import type { IChangeRequest } from "./change-request.model.js"
+import { roundReplies, type IChangeRequest } from "./change-request.model.js"
 import { assertCrStatus, transitionCr } from "./change-request.service.js"
 import { AMENDABLE_CR_STATUSES, MAX_CLARIFY_ROUNDS, canAskMore } from "./change-request.state.js"
 import { answersText, crHeader, crProjection, crQuery, relevantMaterialsText, truncate } from "./cr-context.js"
@@ -60,7 +60,7 @@ export const sourceRefSections = (ref: string | null | undefined, headings: read
   ref && headings.some((h) => h.section_id === ref) && !/^(group:|unmapped$)/.test(ref) ? [ref] : []
 
 const requesterText = (cr: IChangeRequest): string =>
-  [cr.title, cr.description, ...(cr.amendments ?? []).map((a) => a.text), ...cr.clarifications.flatMap((c) => c.answers)].join("\n")
+  [cr.title, cr.description, ...(cr.amendments ?? []).map((a) => a.text), ...cr.clarifications.flatMap(roundReplies)].join("\n")
 
 /**
  * Lựa chọn mặc định cho câu hỏi mâu thuẫn (FLF-367) khi model không gợi ý, theo ngôn ngữ hỏi người yêu cầu; người dùng
@@ -318,7 +318,8 @@ export const runClarify = async (cr: IChangeRequest, userId: string): Promise<vo
   }
   const out = result.data
   // Câu trả lời vừa gửi là lời rút lại ⇒ FE hỏi huỷ CR (chỉ khi lượt này có câu trả lời; không bao giờ tự huỷ)
-  const answeredNow = (cr.clarifications[cr.clarifications.length - 1]?.answers ?? []).some((a) => a.trim() !== "")
+  const lastRound = cr.clarifications[cr.clarifications.length - 1]
+  const answeredNow = !!lastRound && (lastRound.answers.some((a) => a.trim() !== "") || !!lastRound.free_reply?.trim())
   cr.withdraw_suggested = answeredNow && out.withdraw === true
   // Cảnh báo ở vòng trước đã được trả lời là làm tiếp (bấm "Vẫn làm", hoặc model đọc lời tự gõ) ⇒ ghi lại cho C-3 / C-4
   if (!cr.proceed_after_warning && (pickedProceed(cr) || out.warning_accepted === true)) cr.proceed_after_warning = true
@@ -386,6 +387,22 @@ export const answerClarification = async (cr: IChangeRequest, userId: string, an
     throw new ApiError(400, `Cần ${last?.questions.length ?? 0} câu trả lời theo đúng thứ tự câu hỏi`, "VALIDATION_ERROR")
   }
   last.answers = answers
+  cr.markModified("clarifications")
+  await transitionCr(cr, "clarifying")
+  await runClarify(cr, userId)
+}
+
+/**
+ * FLF-546: người dùng gõ tự do trong ô chat lúc AI đang hỏi (trả lời gộp, đổi ý, câu mơ hồ) ⇒ lưu nguyên chữ vào vòng đang chờ
+ * (`free_reply`, `answers` để `[]`) rồi chạy lại C-2 như `/answers`: rõ thì đi tiếp, thiếu / mơ hồ thì hỏi lại (trần 3 vòng
+ * giữ nguyên), lời rút lại ⇒ `withdraw_suggested`. Vòng hỏi giữ trong lịch sử nên câu mâu thuẫn đã hỏi không bị hỏi lại.
+ */
+export const freeReplyClarification = async (cr: IChangeRequest, userId: string, text: string): Promise<void> => {
+  assertCrStatus(cr, ["awaiting_answers"], "clarifying")
+  const last = cr.clarifications[cr.clarifications.length - 1]
+  if (!last) throw new ApiError(409, "CR không có câu hỏi đang chờ trả lời", "CR_INVALID_TRANSITION")
+  last.answers = []
+  last.free_reply = text.trim().slice(0, 5000)
   cr.markModified("clarifications")
   await transitionCr(cr, "clarifying")
   await runClarify(cr, userId)
