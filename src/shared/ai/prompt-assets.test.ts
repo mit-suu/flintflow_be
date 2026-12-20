@@ -288,6 +288,17 @@ describe("FLF-449 N3: skill hành động nạp reference khai ở prompt_refere
     expect(template).toContain("Đề xuất: xoá đoạn này")
   })
 
+  it.each([ActionType.IMPORT_SEMANTIC_CHECK, ActionType.IMPORT_CROSS_CHECK, ActionType.IMPORT_REVIEW_EXISTING, ActionType.CR_CONSISTENCY])(
+    "%s: câu nhận xét theo ngôn ngữ trả lời, chữ trích giữ nguyên văn, gọi chỗ sai bằng heading như tài liệu in",
+    async (action) => {
+      const { template } = await getPromptTemplate(action)
+      expect(template).not.toMatch(/message`? (is )?in the document's language/)
+      expect(template).toContain("in the reply language (the `## Reply language` section at the end of this prompt")
+      expect(template).toContain("Quoted document text stays verbatim, never translated")
+      expect(template).toContain("by its heading exactly as the document prints it")
+    }
+  )
+
   it("draft-to-ops: chữ hướng dẫn của mẫu không bao giờ thành nội dung; đoạn hướng dẫn lạc trong chữ đang viết lại thì bỏ", async () => {
     const { template } = await getPromptTemplate(ActionType.DRAFT)
     expect(template).toContain("is template guidance, never content")
