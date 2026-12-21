@@ -46,6 +46,11 @@ export interface IProject extends Document {
   /** Mode 1: bản sao rút gọn `ImportedDocument.status` để hiện danh sách (UC-14, UC-19); mode khác luôn `null`. */
   import_state: ImportStatus | null
   /**
+   * Mode 1: đã đọc khung xong, chờ người dùng bấm Bắt đầu (`import_state` lúc này đã là `extracting`). Để thẻ dự án ở danh
+   * sách ghi "Chờ bắt đầu" thay vì "Đang đọc nội dung". Bản ghi cũ không có ⇒ `false`.
+   */
+  import_awaiting_start: boolean
+  /**
    * FLF-318: dự án tạo SRS (`fpt`) đã được Lead ký baseline và chuyển sang `mode = import` (quản lý thay đổi qua CR).
    * `null` = dự án import thật hoặc chưa chuyển. Chữ trong Spine vẫn là tiếng Anh như mode 2 (`document-language.ts`).
    */
@@ -159,6 +164,10 @@ const projectSchema = new Schema<IProject>(
       type: String,
       enum: [...IMPORT_STATUSES, null],
       default: null
+    },
+    import_awaiting_start: {
+      type: Boolean,
+      default: false
     },
     converted_from: {
       type: String,

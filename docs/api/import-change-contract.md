@@ -1313,3 +1313,9 @@ Additive:
   vòng đang chờ, hoặc sau vòng đã qua). Cặp lưu trước bản này không có ⇒ FE để cuối luồng như trước.
 - `ChangeRequestDto.amendments[].after_round: number` (**mới trong DTO**, BE đã lưu từ phase 8): số vòng làm rõ đã có lúc gộp lệnh.
 - Schema output CHAT nhận thêm `withdraw`.
+
+## 2026-12-21 — thẻ dự án biết import đang chờ Bắt đầu (thêm field)
+
+- `Project.import_awaiting_start: boolean` (**mới**, mặc định `false`, có trong `GET /projects` và `GET /projects/:id`): `true` từ lúc
+  đọc khung xong (`import_state` đã là `extracting`) tới lúc người dùng bấm Bắt đầu (`POST …/import/extract`). Danh sách dự án chỉ có
+  `import_state` nên trước đây thẻ ghi "Đang đọc nội dung" dù chưa bấm Bắt đầu. Dự án cũ không có field ⇒ `false` (giữ nhãn cũ).
