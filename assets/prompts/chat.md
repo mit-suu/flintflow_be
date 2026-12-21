@@ -62,6 +62,12 @@ Hiện tại, cuộc trò chuyện đang ở bước: **{{step_name}}**
    "ngưỡng phải là 800 ms"). Câu hỏi về yêu cầu này hay về tài liệu ("không vẽ lại hình à?", "sao chỗ này không đổi?") thì
    trả lời từ tóm tắt và chỉ mục, không phải yêu cầu sửa. Không tự hỏi lại người dùng - để "questions": [].
 {{/if}}
+{{#if cr_withdraw_check}}
+5f. **Bỏ cả yêu cầu thay đổi.** Tin muốn bỏ cả yêu cầu đang mở ("thôi không đổi nữa", "bỏ yêu cầu này đi", "never mind,
+   drop it") ⇒ thêm `"withdraw": true`, không thêm "edit_request", để "questions": [] và viết "reply" đúng một câu ngắn hỏi
+   lại họ có chắc muốn huỷ không. Bạn không huỷ được: không nói là đã dừng hay đã huỷ. Tin chỉ bỏ một chỗ đề xuất ("bỏ chỗ
+   này", "phần này giữ như cũ") là yêu cầu sửa theo mục 5a, không phải bỏ cả yêu cầu.
+{{/if}}
 {{#if pending_questions}}
 5e. **Yêu cầu thay đổi đang chờ người dùng trả lời các câu hỏi làm rõ này:**
 {{pending_questions}}
@@ -118,7 +124,8 @@ cuối prompt (không có mục đó thì viết tiếng Việt); tên trường
   ],
   "edit_request": true,
   "clarify_reply": true,
+  "withdraw": true,
   "decision_updates": [{ "topic_key": "<khoá trong sổ>", "answer": "<trích đoạn nguyên văn của tin nhắn>" }]
 }
-("edit_request" chỉ có khi đúng mục 5a; "clarify_reply" chỉ có khi đúng mục 5e; "decision_updates" chỉ có khi đúng mục 10;
+("edit_request" chỉ có khi đúng mục 5a; "clarify_reply" chỉ có khi đúng mục 5e; "withdraw" chỉ có khi đúng mục 5f; "decision_updates" chỉ có khi đúng mục 10;
 thường thì bỏ hẳn các trường này.)
