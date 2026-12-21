@@ -5,6 +5,7 @@
  *   - Câu trả lời / đổi ý / câu mơ hồ cho vòng hỏi đang chờ (`clarify_reply`) ⇒ lưu làm câu trả lời tự do, chạy lại C-2.
  *   - Lệnh sửa (`edit_request`) ⇒ soạn lại phần đề xuất đang chọn, hoặc gộp vào CR như `/amend`.
  *   - Câu hỏi ("không vẽ lại hình à?") ⇒ AI **trả lời** từ dữ liệu SRS + trạng thái CR, KHÔNG thành yêu cầu bổ sung của CR.
+ *   - Muốn bỏ cả yêu cầu khi không có vòng hỏi đang chờ (`withdraw`) ⇒ FE hỏi lại có huỷ CR không (không bao giờ tự huỷ).
  */
 
 import { stripRecord } from "../import/check.service.js"
@@ -16,7 +17,7 @@ import { detectMessageLanguage, type ReplyLanguage } from "../../shared/i18n/rep
 import { ApiError } from "../../shared/utils/api-error.js"
 import { ChangeLocation } from "./change-location.model.js"
 import { roundAnswered, type IChangeRequest } from "./change-request.model.js"
-import { chatAskedForClarifyReply, chatAskedForEdit } from "../project/chat-session.service.js"
+import { chatAskedForClarifyReply, chatAskedForEdit, chatAskedForWithdraw } from "../project/chat-session.service.js"
 import { amendCr, freeReplyClarification } from "./clarify.service.js"
 import { AMENDABLE_CR_STATUSES } from "./change-request.state.js"
 import { draftInOwnerStep } from "./propose.service.js"
@@ -28,6 +29,7 @@ export type CrMessageOutcome =
   | { kind: "clarified" }
   | { kind: "redrafted"; location_id: string }
   | { kind: "answer"; reply: string }
+  | { kind: "withdraw" }
 
 const CONCLUSION_TEXT: Readonly<Record<string, string>> = { edit: "will change", comment: "comment only", not_related: "not changed" }
 
@@ -107,7 +109,9 @@ export const handleCrMessage = async (
         // CR chưa nộp: hướng sửa gộp được vào CR (hoặc thành câu trả lời của vòng đang chờ); CR đang duyệt thì chỉ trả lời
         edit_in_chat: pending || AMENDABLE_CR_STATUSES.includes(cr.status) ? "yes" : "no",
         in_change_request: "yes",
-        pending_questions: pending
+        pending_questions: pending,
+        // Đang chờ trả lời thì lời rút lại là câu trả lời tự do (mục 5e, C-2 đọc); ngoài vòng hỏi thì AI báo `withdraw` (mục 5f)
+        cr_withdraw_check: pending ? "" : "yes"
       },
       replyLanguage
     },
@@ -122,6 +126,8 @@ export const handleCrMessage = async (
     await freeReplyClarification(cr, userId, text)
     return { kind: "clarified" }
   }
+  // Ngoài vòng hỏi (đã có đề xuất, đang soạn…) mà người dùng muốn bỏ cả yêu cầu ⇒ FE hỏi "Huỷ CR?"; không tự huỷ, không lưu gì
+  if (chatAskedForWithdraw(result.data)) return { kind: "withdraw" }
   if (editRequest && locationId) {
     await draftInOwnerStep(cr, userId, locationId, text)
     return { kind: "redrafted", location_id: locationId }
@@ -135,7 +141,9 @@ export const handleCrMessage = async (
   const asks = chatQuestions(result.data?.questions)
   const answer = asks.length ? [reply.trim(), "", ...asks.map((q, i) => `${i + 1}. ${q.question}`)].join("\n") : reply
   // FLF-529: lưu cặp hỏi-đáp vào CR - tải lại trang / mở lại CR vẫn thấy, không chỉ nằm trong bộ nhớ trình duyệt
-  cr.side_messages = [...(cr.side_messages ?? []), { question: text.trim().slice(0, 5000), reply: answer.slice(0, 20000), at: new Date() }]
+  // Ghi vị trí so với vòng làm rõ (đang chờ trả lời hay đã qua) để luồng tin xếp đúng thứ tự khi tải lại
+  const side = { question: text.trim().slice(0, 5000), reply: answer.slice(0, 20000), at: new Date(), after_round: cr.clarifications.length, while_asking: !!pending }
+  cr.side_messages = [...(cr.side_messages ?? []), side]
   cr.markModified("side_messages")
   await cr.save()
   return { kind: "answer", reply: answer }

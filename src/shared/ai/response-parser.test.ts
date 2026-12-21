@@ -363,4 +363,9 @@ describe("CHAT giữ cờ rẽ luồng (FLF-546)", () => {
     expect(out.edit_request).toBe(true)
     expect(out.clarify_reply).toBe(true)
   })
+
+  it("withdraw (bỏ cả yêu cầu thay đổi) không bị zod lọc mất", () => {
+    const out = parseResponse<{ withdraw?: boolean }>(JSON.stringify({ reply: "Chắc chưa?", questions: [], withdraw: true }), ActionType.CHAT)
+    expect(out.withdraw).toBe(true)
+  })
 })

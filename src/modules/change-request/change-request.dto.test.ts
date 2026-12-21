@@ -113,8 +113,8 @@ describe("change-request DTO - response", () => {
         materials: [{ material_id: "M01", kind: "file", name: "bien-ban.docx", text: "Phản hồi ≤ 2 s", truncated: false, round: 1, added_at: AT }],
         missing_info: [],
         withdraw_suggested: false,
-        amendments: [{ text: "Thêm cả app mobile", at: AT }],
-    side_messages: [{ question: "Có cần vẽ lại hình không?", reply: "Không cần.", at: AT }],
+        amendments: [{ text: "Thêm cả app mobile", at: AT, after_round: 1 }],
+    side_messages: [{ question: "Có cần vẽ lại hình không?", reply: "Không cần.", at: AT, after_round: 1, while_asking: false }],
         created_at: AT,
         updated_at: AT
       },
