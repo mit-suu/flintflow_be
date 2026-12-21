@@ -113,8 +113,13 @@ const toCrDto = (cr: IChangeRequest): ChangeRequestDetail["change_request"] => (
   })),
   missing_info: [...(cr.missing_info ?? [])],
   withdraw_suggested: cr.withdraw_suggested ?? false,
-  amendments: (cr.amendments ?? []).map((a) => ({ text: a.text, at: toIso(a.at)! })),
-  side_messages: (cr.side_messages ?? []).map((m) => ({ question: m.question, reply: m.reply, at: toIso(m.at)! })),
+  amendments: (cr.amendments ?? []).map((a) => ({ text: a.text, at: toIso(a.at)!, after_round: a.after_round ?? 0 })),
+  side_messages: (cr.side_messages ?? []).map((m) => ({
+    question: m.question,
+    reply: m.reply,
+    at: toIso(m.at)!,
+    ...(typeof m.after_round === "number" ? { after_round: m.after_round, while_asking: m.while_asking === true } : {})
+  })),
   created_at: toIso(cr.createdAt)!,
   updated_at: toIso(cr.updatedAt)!
 })
