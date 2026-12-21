@@ -29,7 +29,7 @@ import { userOpSchema, type Op } from "../spine/op.types.js"
 import * as spineRepository from "../spine/spine.repository.js"
 import { ApiError } from "../../shared/utils/api-error.js"
 import type { Spine } from "../spine/spine.types.js"
-import type { IChangeRequest } from "./change-request.model.js"
+import { roundReplies, type IChangeRequest } from "./change-request.model.js"
 import { assertCrStatus, submitCr, transitionCr } from "./change-request.service.js"
 import { recordAutoPass } from "../pipeline/auto-pass.service.js"
 import { MAX_CLARIFY_ROUNDS, MAX_REDO_PER_LOCATION } from "./change-request.state.js"
@@ -37,7 +37,8 @@ import { ChangeLocation, type IChangeLocation, type VerifyViolation } from "./ch
 import { askedQuestions, contradictionRounds, elementCodes, newContradictions, normalizeRefs, priorDecision, type NewContradiction } from "./clarify.service.js"
 import { answersText, crHeader, glossaryText, plainValues, relatedElements, relatedPassages, truncate } from "./cr-context.js"
 import { regroup } from "./group.service.js"
-import { crDocumentLanguage, foreignTexts, isForeignText, wrongLanguageMessage } from "./cr-language.js"
+import { crDocumentLanguage, crReplyLanguage, crRequesterText, foreignTexts, isForeignText, wrongLanguageMessage } from "./cr-language.js"
+import { accountLocaleOf } from "../user/account-locale.js"
 import type { UserLocale } from "../../shared/i18n/locale.js"
 import { refreshDiagramLocations } from "./diagram-location.js"
 import { fixDuplicateIds } from "./propose.service.js"
@@ -359,7 +360,7 @@ export const checkRequestDone = (cr: RequestCr, spine: Spine, after: Spine | nul
   const request = structuralRequest(cr)
   if (!request || !after || !locations.length) return out
   const label = request.collection === "screens" ? "màn hình" : "chức năng"
-  const text = [cr.title, cr.description, ...(cr.amendments ?? []).map((a) => a.text), ...cr.clarifications.flatMap((c) => c.answers)].join(" ").toLowerCase()
+  const text = [cr.title, cr.description, ...(cr.amendments ?? []).map((a) => a.text), ...cr.clarifications.flatMap(roundReplies)].join(" ").toLowerCase()
   const push = (locId: string, message: string) => out.set(locId, [...(out.get(locId) ?? []), { rule: "request_not_done", message }])
   if (request.intent === "remove") {
     for (const path of targetElementsOf(cr, request.collection)) {
@@ -624,7 +625,7 @@ export const runVerify = async (cr: IChangeRequest, userId: string): Promise<voi
       edits: consistencyEditsText(changed, (sectionId) => titleOfSection(spine, sectionId)),
       scope: scopeText(spine, changed, `${cr.title}\n${crHeader(cr).description}\n${answersText(cr)}`),
       glossary: glossaryText(spine)
-    })
+    }, { replyLanguage: crReplyLanguage(crRequesterText(cr), await accountLocaleOf(userId)) })
     if (!result.ok) {
       cr.paused = { reason: result.reason, at: new Date() }
       await cr.save()

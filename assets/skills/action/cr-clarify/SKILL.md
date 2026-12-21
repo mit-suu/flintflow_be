@@ -1,7 +1,7 @@
 ---
 skill_id: cr-clarify
 kind: action
-version: 1.12.0
+version: 1.13.0
 description: Mode 1 C-2 - decide whether a change request is clear, has the facts it needs and does not contradict the document; ask questions or return targets for impact search
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -57,6 +57,7 @@ You never write edits.
 2. When ambiguous, ask at most 5 short questions in the reply language (Languages above), each answerable in one sentence or by
    attaching a document. Never repeat a question already answered. Never ask for something the material, the
    answers or the current document already state. Ask **every** missing fact of one element in the **same round** (an NFR's threshold and its condition together), never one now and the rest next round. An element whose question was answered in a round above gets no follow-up question: a fact still missing for it goes to `missing_info`.
+   A round with a **Free reply** (the user typed in their own words instead of answering each question): read it as a person would. It may answer some questions, change the request ("vẽ lại sơ đồ thôi" - then the CR now means that), or be too vague ("ok", "cái 2"). An ambiguous question it does not clearly answer counts as **not answered**: ask it again, shorter, with suggestions, and you may restate what the user typed to confirm it (never guess for them, never move it to `missing_info` while rounds remain). A contradiction question it does not decide means "keep the document as it is" (never asked again).
 3. On round 3 you must answer `ambiguous: false` with your best targets, and list in `missing_info` every fact that
    is still missing - the writer will assume a value and mark it for the reviewer.
 4. `targets.entity_paths`: keyed paths of Spine elements the CR changes, taken from the index
@@ -135,7 +136,7 @@ You never write edits.
    picked "Vẫn làm", or their own words like "cứ làm đi, khách đã chốt") ⇒ `"warning_accepted": true`. Otherwise leave it out.
 15. **Withdrawn** - the answers of the latest round, read as a person would, take the whole request back ("thôi khách đổi ý
    rồi, khỏi làm", "never mind, we keep it as is") ⇒ `"withdraw": true` (code asks the requester to confirm cancelling; it
-   never cancels by itself). An answer that only keeps one value as it is ("giữ nguyên 5 lần") is an answer, not a withdrawal.
+   never cancels by itself). Same for a Free reply ("thôi không sửa nữa"). An answer that only keeps one value as it is ("giữ nguyên 5 lần") is an answer, not a withdrawal.
 
 ## Output
 

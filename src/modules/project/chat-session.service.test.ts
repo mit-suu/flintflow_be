@@ -669,6 +669,24 @@ describe("FLF-260 - chat trả lời theo ngôn ngữ user đang viết", () => 
     expect(res.events).toEqual([])
   })
 
+  it("SSE: dừng lúc đang dựng bản sửa (AI nhận là lệnh sửa) ⇒ signal tới bước sửa, không ghi tin AI, không gửi finish (FLF-546)", async () => {
+    const id = await plainSession()
+    const stop = new AbortController()
+    aiMocks.executeAiActionStream.mockResolvedValue({ data: { reply: "Mình dựng bản sửa.", questions: [], edit_request: true }, tokensUsed: {}, cost: 0 })
+    changeMocks.preview.mockImplementation(async () => {
+      stop.abort()
+      return { ok: true, preview_id: "pv-1", changes: [{ path: "actors[id=A01].name" }], base_version: 1 }
+    })
+    const res = sseResponse()
+
+    await sendMessageStream(PROJECT, id, "Thêm giúp nút xuất Excel được không?", "overview", USER, res as unknown as Response, undefined, { signal: stop.signal })
+
+    expect(changeMocks.preview.mock.calls[0][5]).toBe(stop.signal)
+    const messages = stored(id).messages as Array<{ role: string }>
+    expect(messages[messages.length - 1].role).toBe("user")
+    expect(res.events).toEqual([])
+  })
+
   it("SSE: dừng sát lúc model vừa trả xong ⇒ vẫn không ghi tin AI", async () => {
     const id = await plainSession()
     const stop = new AbortController()

@@ -1,7 +1,7 @@
 ---
 skill_id: cr-consistency
 kind: action
-version: 2.3.0
+version: 2.4.0
 description: Mode 1 C-5 (node 3.8) - consistency check limited to the scope a change request touches → contradictions go back to the user, other findings are yellow
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -49,7 +49,7 @@ the asked work is done; every other finding is a yellow note for the reviewer. S
 ## Rules
 
 1. First ask: does the set of edits do what the CR title and description ask? If the main request is not done, raise one
-   `request_not_met` (message in the document's language: what is asked and what is missing) - it is the most important finding.
+   `request_not_met` (message per rule 5: what is asked and what is missing) - it is the most important finding.
    Then, only the given scope; do not review the whole document. Raise only real problems a reviewer would act on - wording
    or naming style, and the language of a label, is not a finding.
 2. A note already shown (above) is not raised again, reworded or not. Raise a new note only for a problem the current
@@ -58,8 +58,9 @@ the asked work is done; every other finding is a yellow note for the reviewer. S
    contradiction the answers already settled (e.g. "keep it as it is") is never raised again.
 4. `section_id` = the section shown next to the element with the problem (the reviewer sees the note there);
    `block_ids` = `[]`.
-5. `message` in the document's language, quoting both sides of the problem and naming where each side is (section
-   heading or document code) - for a `contradiction` it is shown to the requester as the question. At most 5 findings.
+5. `message` in the reply language (the `## Reply language` section at the end of this prompt, Vietnamese when it is absent),
+   quoting both sides of the problem and naming where each side is (section heading or document code); for a
+   `contradiction` it is shown to the requester as the question. At most 5 findings. Quoted document text stays verbatim, never translated; new wording you propose for the document is in the document's language. Say where each side is by its heading exactly as the document prints it (`Use Case Descriptions`, the `Function description` of function X), never a vague summary such as "the use cases, screens and function descriptions".
 6. `message`: User-facing text never quotes internal ids: no section ids (`fixed:2.2.1`, `feature:@B0012`), element paths (`actors[id=A02].name`), block ids (`B0012`) or location ids (`L001`). Name a section by its heading and an element by its name or document code (`UC-01` is fine).
 7. The CR description is the requester's wording when the CR was opened; another CR may have changed the draft since. The
    proposal is written on the current draft (`before` is today's value). A gap between the description and the current

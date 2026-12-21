@@ -36,7 +36,7 @@ import { claimUserMessage } from "./user-message-dedupe.js"
 const shapeChatReply = (data: unknown): unknown => {
   if (typeof data !== "object" || data === null || Array.isArray(data)) return data
   // `edit_request` chỉ là tín hiệu rẽ luồng, `decision_updates` đã ghi vào sổ (FLF-472) — không lưu vào tin
-  const { edit_request: _editRequest, decision_updates: _decisionUpdates, ...reply } = data as Record<string, unknown>
+  const { edit_request: _editRequest, clarify_reply: _clarifyReply, decision_updates: _decisionUpdates, ...reply } = data as Record<string, unknown>
   // FLF-355: một lượt một loại câu — nhóm khác loại lưu kèm tin, tin user kế tiếp nhận nó (`askDeferredQuestions`)
   const { now, later } = currentBatch(shapeChatQuestions(reply.questions))
   return { ...reply, questions: now, ...(later.length > 0 ? { deferred_questions: later } : {}) }
@@ -48,6 +48,13 @@ const shapeChatReply = (data: unknown): unknown => {
  */
 export const chatAskedForEdit = (data: unknown): boolean =>
   typeof data === "object" && data !== null && (data as { edit_request?: unknown }).edit_request === true
+
+/**
+ * FLF-546: lượt CHAT trong CR đang chờ trả lời báo tin user là câu trả lời / đổi ý / câu mơ hồ cho các câu đang hỏi
+ * (`"clarify_reply": true`, `assets/prompts/chat.md` mục 5e) chứ không phải câu hỏi. Chỉ nhận đúng `true`.
+ */
+export const chatAskedForClarifyReply = (data: unknown): boolean =>
+  typeof data === "object" && data !== null && (data as { clarify_reply?: unknown }).clarify_reply === true
 
 /**
  * FLF-472 (phần 5b): lượt chat thường mà tin user SỬA một điều đã chốt trong sổ quyết định ("GHN và GHTK cũng nối API nhé").
@@ -183,9 +190,11 @@ const tryChangeFlow = async (
   step: string,
   userId: string,
   replyLanguage: ReplyLanguage = "vi",
-  force = false
+  force = false,
+  signal?: AbortSignal
 ): Promise<{ message: IChatMessage; preview: changeService.ChangePreviewResult | null } | null> => {
   if (!force && !changeService.isChangeInstruction(content)) return null
+  if (isStopped(signal)) return null
 
   const record = await spineRepository.get(projectId)
   if (!record) return null
@@ -197,7 +206,7 @@ const tryChangeFlow = async (
     const chatHistory = formatChatContext(session.messages.slice(0, -1), record)
     const rounds = clarificationRounds(session.messages)
     // Mức duyệt cho phép (và không dính cổng cứng) ⇒ tự ghi sau xem trước; không thì trả bản xem trước chờ xác nhận
-    const preview = await changeService.previewAndMaybeApply(projectId, userId, {
+    const body: changeService.ChangeBody = {
       instruction: content,
       base_version: record.spine_version,
       chat_history: chatHistory,
@@ -206,15 +215,22 @@ const tryChangeFlow = async (
       ...(rounds > 0 ? { clarification_rounds: rounds } : {}),
       // P08 (T7): trả lời câu hỏi làm rõ ⇒ kèm yêu cầu gốc + câu đã hỏi
       ...(rounds > 0 ? { pending_request: pendingChangeRequest(session.messages.slice(0, -1)) } : {})
-    })
+    }
+    // Nút Dừng / Esc (đường stream): ngắt cả lượt AI dựng bản sửa, và không tự ghi khi đã dừng
+    const preview = signal
+      ? await changeService.previewAndMaybeApply(projectId, userId, body, {}, { changeExecutor: (actionType, input, pid, uid) => executeAiAction(actionType, input, pid, uid, { signal }) }, signal)
+      : await changeService.previewAndMaybeApply(projectId, userId, body)
     payload = previewPayload(preview, replyLanguage)
     if (preview.ok && (preview.preview_id || preview.auto_applied) && preview.changes.length > 0) shown = preview
   } catch (err) {
+    if (isStopped(signal)) return null
     // Lệnh sửa lỗi (hết credit, xung đột version…) không được làm hỏng phiên chat
     if (!(err instanceof ApiError)) console.error("[chat-session] change preview failed:", err)
     payload = { kind: "change_error", reply: changeErrorReply(err) }
   }
 
+  // Dừng sau khi bản xem trước đã dựng xong ⇒ không ghi tin dở vào phiên (như lời chat bị dừng)
+  if (isStopped(signal)) return null
   const aiMsg: IChatMessage = { role: "ai", content: JSON.stringify(payload), step, createdAt: new Date() }
   session.messages.push(aiMsg)
   await session.save()
@@ -574,7 +590,8 @@ const streamChatTurn = async (
   }
 
   // 1c. T17: lệnh sửa từ session không pipeline đi vào change flow — trả một sự kiện rồi đóng luồng
-  const changeMsg = await tryChangeFlow(session, projectId, content, step, userId, replyLanguage)
+  const changeMsg = await tryChangeFlow(session, projectId, content, step, userId, replyLanguage, false, options.signal)
+  if (isStopped(options.signal)) return
   if (changeMsg) {
     writeChangeFinish(res, session, changeMsg)
     return
@@ -645,7 +662,8 @@ const streamChatTurn = async (
     // 6b. Model nhận ra lệnh sửa mà luật nhận lệnh bỏ sót ⇒ change flow; `finish` mang tin sửa thay cho câu chat ngắn
     // vừa stream (FE thay cả phiên bằng bản trong `finish`, chữ stream không lưu)
     if (promptVariables.edit_in_chat === "yes" && chatAskedForEdit(aiResult.data)) {
-      const rerouted = await tryChangeFlow(session, projectId, content, step, userId, replyLanguage, true)
+      const rerouted = await tryChangeFlow(session, projectId, content, step, userId, replyLanguage, true, options.signal)
+      if (isStopped(options.signal)) return
       if (rerouted) {
         writeChangeFinish(res, session, rerouted)
         return

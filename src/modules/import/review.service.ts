@@ -24,6 +24,8 @@ import { IMPORTED_DOC_VERSIONS } from "../doc-version/versioning.js"
 import { DocBlock } from "./doc-block.model.js"
 import { type CheckBlock, type Finding, findingOpsInOrder, parallelBatches, runLimited, semanticBatches, semanticProjection, stripRecord } from "./check.service.js"
 import { userStopRequested } from "./extract.service.js"
+import { accountLocaleOf } from "../user/account-locale.js"
+import { resolveReplyLanguage } from "../../shared/i18n/reply-language.js"
 import { enterFlow2, type Flow2Result } from "./flow2.service.js"
 import type { IImportedDocument } from "./imported-document.model.js"
 import { USER_KEPT_GUIDANCE } from "./import.constants.js"
@@ -192,6 +194,8 @@ const runReviewBatches = async (
   const done = new Set<string>(await Usage.find({ projectId, step_id: { $regex: doneRe }, state: "deducted" }).distinct("step_id"))
   const blocks = await reviewBlocks(projectId, sectionIds)
   const spine = await loadSpine(projectId)
+  // Câu nhận xét theo ngôn ngữ giao diện của người chạy rà soát; chữ trích và chữ đề xuất ghi vào tài liệu theo tài liệu
+  const replyLanguage = resolveReplyLanguage(await accountLocaleOf(userId))
   const batches = semanticBatches(blocks)
     .map((b, i) => ({ ...b, step_id: stepFor(i + 1) }))
     .filter((b) => !done.has(b.step_id))
@@ -204,7 +208,7 @@ const runReviewBatches = async (
       projection: semanticProjection(spine),
       red_flags: redFlagsForPrompt(spine, batch.section_ids),
       blocks: batch.lines
-    })
+    }, { replyLanguage })
   })
   // Ghi hết kết quả thành công của mọi lô (lô song song khác đã trừ credit, resume sẽ bỏ qua vì `deducted`), rồi mới dừng
   let failure: Extract<(typeof results)[number], { ok: false }> | null = null

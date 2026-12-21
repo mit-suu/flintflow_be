@@ -73,7 +73,9 @@ export const changeRequestDtoSchema = z.object({
       /** Phase 7: đáp án AI gợi ý, song song `questions` (`[]` cho câu không có gợi ý). */
       suggestions: z.array(z.array(z.string())),
       /** FLF-474: loại từng câu, song song `questions` ("contradiction" bắt buộc trả lời, "ambiguous" bỏ qua được); CR cũ ⇒ `[]`. */
-      kinds: z.array(z.enum(["contradiction", "ambiguous"])).default([])
+      kinds: z.array(z.enum(["contradiction", "ambiguous"])).default([]),
+      /** FLF-546: câu người dùng gõ tự do trong ô chat thay cho trả lời từng câu (khi có thì `answers` = `[]`). */
+      free_reply: z.string().optional()
     })
   ),
   /** FLF-474: nhãn vòng làm rõ đang chờ trả lời — BE đếm đúng như `runClarify`; `extra` = vòng thêm sau trần 3 (câu mâu thuẫn). `null` khi không chờ. */
