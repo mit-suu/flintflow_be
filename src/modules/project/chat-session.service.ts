@@ -57,6 +57,13 @@ export const chatAskedForClarifyReply = (data: unknown): boolean =>
   typeof data === "object" && data !== null && (data as { clarify_reply?: unknown }).clarify_reply === true
 
 /**
+ * Lượt CHAT trong CR không có vòng hỏi đang chờ báo người dùng muốn bỏ cả yêu cầu thay đổi (`"withdraw": true`,
+ * `assets/prompts/chat.md` mục 5f). Chỉ nhận đúng `true`; người dùng vẫn phải xác nhận huỷ.
+ */
+export const chatAskedForWithdraw = (data: unknown): boolean =>
+  typeof data === "object" && data !== null && (data as { withdraw?: unknown }).withdraw === true
+
+/**
  * FLF-472 (phần 5b): lượt chat thường mà tin user SỬA một điều đã chốt trong sổ quyết định ("GHN và GHTK cũng nối API nhé").
  * Model báo `decision_updates`; server kiểm (chủ đề có trong sổ, đáp án là trích đoạn nguyên văn của tin, khác đáp án cũ) rồi
  * ghi bằng `decisionOps` — dòng cũ mang `superseded_by`, giữ lịch sử. Chỉ sổ quyết định: Spine đã soạn đổi theo đường lệnh sửa.

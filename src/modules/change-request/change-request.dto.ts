@@ -114,9 +114,15 @@ export const changeRequestDtoSchema = z.object({
    */
   withdraw_suggested: z.boolean(),
   /** Phase 8: lệnh sửa gộp thêm (chat) theo thứ tự. */
-  amendments: z.array(z.object({ text: z.string(), at: isoDateTime })),
-  /** FLF-529: câu hỏi giữa chừng + câu AI trả lời, theo thứ tự (không phải yêu cầu bổ sung). */
-  side_messages: z.array(z.object({ question: z.string(), reply: z.string(), at: isoDateTime })),
+  /** `after_round`: số vòng làm rõ đã có lúc gộp - FE đặt lệnh sau đúng vòng đó trong luồng tin. */
+  amendments: z.array(z.object({ text: z.string(), at: isoDateTime, after_round: z.number().int().min(0) })),
+  /**
+   * FLF-529: câu hỏi giữa chừng + câu AI trả lời, theo thứ tự (không phải yêu cầu bổ sung). `after_round` / `while_asking`:
+   * vị trí so với các vòng làm rõ (CR cũ không có ⇒ FE để cuối luồng như trước).
+   */
+  side_messages: z.array(
+    z.object({ question: z.string(), reply: z.string(), at: isoDateTime, after_round: z.number().int().min(0).optional(), while_asking: z.boolean().optional() })
+  ),
   created_at: isoDateTime,
   updated_at: isoDateTime
 })
