@@ -14,7 +14,7 @@
 
 import { defineJob, isJobActive, startJob, waitForJob } from "../../shared/queue/job-runner.js"
 import { ImportedDocument, type IImportedDocument } from "./imported-document.model.js"
-import { acceptLatest, applyDropText, assertImportStatus, assertStartAffordable, autoConfirmPendingMapping, requireImport } from "./import.service.js"
+import { acceptLatest, applyDropText, assertImportStatus, assertStartAffordable, autoConfirmPendingMapping, markImportStarted, requireImport } from "./import.service.js"
 import { runExtraction } from "./extract.service.js"
 import { startAutoFinalize } from "./finalize-jobs.js"
 import { Mode1Error } from "./mode1.errors.js"
@@ -100,6 +100,7 @@ export const startExtraction = async (projectId: string, userId: string, importI
     }
   )
   if (started) doc.paused = null
+  await markImportStarted(doc)
   return doc
 }
 

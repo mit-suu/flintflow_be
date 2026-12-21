@@ -464,6 +464,13 @@ const parseImport = async (doc: IImportedDocument, opts: { orgDefaultDrop: boole
 export const runParse = async (doc: IImportedDocument): Promise<void> => {
   await parseImport(doc, { orgDefaultDrop: true })
   await transitionImport(doc, "extracting")
+  // `extracting` chưa bấm Bắt đầu là điểm dừng chờ người dùng (FLF-343): danh sách dự án chỉ thấy `import_state` nên cần cờ này
+  await Project.updateOne({ _id: doc.projectId }, { import_awaiting_start: true })
+}
+
+/** Người dùng đã bấm Bắt đầu (lượt đọc nội dung đã xếp hàng) ⇒ thẻ dự án hết "Chờ bắt đầu". */
+export const markImportStarted = async (doc: Pick<IImportedDocument, "projectId">): Promise<void> => {
+  await Project.updateOne({ _id: doc.projectId }, { import_awaiting_start: false })
 }
 
 // ─── FLF-412 Bỏ chữ theo vùng (màn đọc khung) ─────────────────────
