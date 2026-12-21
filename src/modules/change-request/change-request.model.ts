@@ -68,6 +68,12 @@ export interface CrSideMessage {
   question: string
   reply: string
   at: Date
+  /**
+   * Vị trí trong luồng làm rõ để FE xếp đúng thứ tự: số vòng hỏi đã có lúc hỏi, và vòng cuối đang chờ trả lời hay không
+   * (đang chờ ⇒ cặp hỏi-đáp nằm giữa câu hỏi và câu trả lời của vòng đó). CR cũ không có.
+   */
+  after_round?: number
+  while_asking?: boolean
 }
 
 /** Lệnh sửa gộp thêm vào CR chưa nộp (mode 1 v3 phase 8 — chat). `after_round`: số vòng làm rõ đã có lúc gộp. */
@@ -242,7 +248,18 @@ const changeRequestSchema = new Schema<IChangeRequest>(
       default: []
     },
     side_messages: {
-      type: [new Schema({ question: { type: String, required: true, maxlength: 5000 }, reply: { type: String, required: true, maxlength: 20000 }, at: { type: Date, required: true } }, opts)],
+      type: [
+        new Schema(
+          {
+            question: { type: String, required: true, maxlength: 5000 },
+            reply: { type: String, required: true, maxlength: 20000 },
+            at: { type: Date, required: true },
+            after_round: { type: Number, min: 0 },
+            while_asking: { type: Boolean }
+          },
+          opts
+        )
+      ],
       default: []
     },
     base_doc_version: { type: String, required: true },

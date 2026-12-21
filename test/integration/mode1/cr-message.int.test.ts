@@ -21,6 +21,8 @@ const REDRAW = "vẽ lại sơ đồ thôi, sơ đồ hiện tại xấu"
 const VAGUE = "ok"
 const WITHDRAW = "thôi không sửa nữa"
 const BROKEN = "câu làm AI lỗi"
+/** Bỏ cả yêu cầu khi CR không còn vòng hỏi đang chờ (đã có đề xuất). */
+const DROP_ALL = "bỏ yêu cầu này đi"
 
 const json = (v: unknown) => JSON.stringify(v)
 const chatPrompt = (text: string) => prompts.filter((p) => p.includes("Open change request") && !p.includes("# CR ") && p.includes(text)).at(-1)
@@ -34,6 +36,7 @@ const fakeCrChat = (p: string): string | undefined => {
   if (has(ASKS_BACK)) return json({ reply: "Mình cần biết ngưỡng.", questions: [{ question: "Ngưỡng bao nhiêu?", options: [{ label: "60 giây" }] }] })
   if (has(REDRAW) || has(VAGUE) || has(WITHDRAW)) return json({ reply: "Mình đọc lại yêu cầu theo ý bạn.", questions: [], clarify_reply: true })
   if (has(BROKEN)) return json({ reply: "", questions: [] })
+  if (has(DROP_ALL)) return json({ reply: "Bạn chắc muốn huỷ yêu cầu này chứ?", questions: [], withdraw: true })
   return undefined
 }
 
@@ -62,11 +65,27 @@ describe("POST /change-requests/:crId/messages", () => {
     // FLF-529: cặp hỏi-đáp lưu theo CR và trả về trong chi tiết CR ⇒ tải lại trang vẫn thấy
     expect(doc.side_messages.map((m) => ({ question: m.question, reply: m.reply }))).toEqual([{ question: QUESTION, reply: REPLY }])
     expect(res.body.data.change_request.side_messages).toMatchObject([{ question: QUESTION, reply: REPLY }])
+    // Hỏi sau mọi vòng làm rõ, không có vòng đang chờ ⇒ FE xếp cặp này sau các vòng (không chen vào giữa vòng)
+    expect(res.body.data.change_request.side_messages[0]).toMatchObject({ after_round: doc.clarifications.length, while_asking: false })
     const prompt = chatPrompt(QUESTION)!
     expect(prompt).toContain(`Open change request ${crId}`)
     // Không chờ trả lời ⇒ mục câu đang hỏi không hiện; mục CR luôn hiện
     expect(prompt).toContain("Đang mở một yêu cầu thay đổi")
     expect(prompt).not.toContain("đang chờ người dùng trả lời các câu hỏi làm rõ")
+    // Ngoài vòng hỏi ⇒ AI được dặn nhận lời bỏ cả yêu cầu (`withdraw`)
+    expect(prompt).toContain("Bỏ cả yêu cầu thay đổi")
+  })
+
+  it("muốn bỏ cả yêu cầu khi đã có đề xuất ⇒ `withdraw` để FE hỏi huỷ; CR không đổi, không lưu cặp hỏi-đáp", async () => {
+    const { c, projectId } = await importedProject()
+    const { crId, cr } = await crToReady(c)
+    const res = await c.post(`${cr}/messages`, { text: DROP_ALL })
+    expect(res.status, JSON.stringify(res.body.error)).toBe(200)
+    expect(res.body.data.message).toEqual({ kind: "withdraw" })
+    const doc = (await ChangeRequest.findOne({ projectId, cr_id: crId }).lean())!
+    expect(doc.status).toBe("ready_to_submit")
+    expect(doc.side_messages).toEqual([])
+    expect(doc.amendments).toEqual([])
   })
 
   it.each([EDIT, SOFT_EDIT])("AI nhận là lệnh sửa (%s) ⇒ gộp vào CR như /amend", async (text) => {
@@ -173,6 +192,10 @@ describe("FLF-546: gõ tự do lúc AI đang hỏi (awaiting_answers)", () => {
     expect(doc.status).toBe("awaiting_answers")
     expect(doc.clarifications).toHaveLength(1)
     expect(doc.clarifications[0].free_reply).toBeUndefined()
+    // Hỏi lúc vòng 1 đang chờ ⇒ cặp hỏi-đáp nằm giữa câu hỏi và câu trả lời của vòng 1
+    expect(doc.side_messages.map((m) => ({ after_round: m.after_round, while_asking: m.while_asking }))).toEqual([{ after_round: 1, while_asking: true }])
+    // Đang chờ trả lời ⇒ lời rút lại là câu trả lời tự do (mục 5e), không có mục bỏ cả yêu cầu
+    expect(chatPrompt(QUESTION)).not.toContain("Bỏ cả yêu cầu thay đổi")
   })
 
   it("lời rút lại gõ tự do ⇒ hỏi huỷ CR (withdraw_suggested), không tự huỷ", async () => {

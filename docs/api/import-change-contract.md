@@ -350,7 +350,7 @@ Plan: `claude_plan/mode1-v3/phase-7-cr-thieu-thong-tin.md`. Không thêm cạnh 
 - **Loại câu và nhãn vòng (FLF-474, contract-change)**: `ChangeRequestDto.clarifications[].kinds: ("contradiction" | "ambiguous")[]` song song `questions` (`[]` với CR cũ); câu `contradiction` là câu hỏi mâu thuẫn / cảnh báo hỏi cả khi hết vòng, FE bắt trả lời, bỏ trống (dữ liệu cũ) = giữ như cũ và được ghi vào `missing_info`. `ChangeRequestDto.clarify_round: { n, max, extra } | null` — vòng đang chờ trả lời, BE đếm từ lần gộp lệnh gần nhất như `runClarify`; `extra` = vòng thêm sau trần 3; `null` khi không chờ. Câu mâu thuẫn so với câu đã hỏi theo độ trùng từ (không nguyên văn) nên không hỏi lặp; mã nội bộ của mục riêng / quy tắc / thông báo trong câu hỏi được thay bằng tên. Cả hai field có mặc định, FE đọc có fallback.
 - **3.2** (`cr-clarify` 1.1.0): ngoài "sửa ở đâu", kiểm thêm "đủ dữ kiện để viết nội dung mới chưa" ⇒ thiếu thì hỏi đúng dữ kiện. Output thêm `missing_info[]`; đi tiếp mà còn thiếu (vòng 3) ⇒ lưu **`ChangeRequestDto.missing_info[]`** (rỗng nếu đủ).
 - **3.2 rút lại** (`cr-clarify` 1.9.0): C-2 đọc câu trả lời vòng vừa gửi là lời rút lại cả yêu cầu ⇒ **`ChangeRequestDto.withdraw_suggested: true`** (còn lại `false`). Chỉ là gợi ý cho FE hỏi "Huỷ change request?"; BE không tự huỷ, CR vẫn đi tiếp như thường.
-- **Câu hỏi giữa chừng** (FLF-529): `POST …/message` trả `message.kind = "answer"` thì BE lưu cặp `{ question, reply, at }` vào **`ChangeRequestDto.side_messages[]`** (theo thứ tự, `[]` với CR cũ). Chỉ để khung chat hiện lại sau khi tải trang; không vào prompt của các bước CR, không phải yêu cầu bổ sung.
+- **Câu hỏi giữa chừng** (FLF-529): `POST …/message` trả `message.kind = "answer"` thì BE lưu cặp `{ question, reply, at }` vào **`ChangeRequestDto.side_messages[]`** (theo thứ tự, `[]` với CR cũ; vị trí trong luồng `after_round` / `while_asking` - mục 2026-12-21 cuối file). Chỉ để khung chat hiện lại sau khi tải trang; không vào prompt của các bước CR, không phải yêu cầu bổ sung.
 - **3.6 / 3.9** (`cr-propose` 2.1.0): dữ kiện phải tự giả định ⇒ **`ChangeLocationDto.proposal.assumptions[]`** (rỗng nếu mọi dữ kiện có trong CR / câu trả lời / tài liệu). PATCH vị trí bằng `spine_ops` / `new_value` hoặc kết luận `not_related` ⇒ `assumptions: []`.
 
 ### 4.12 Mode 1 v3 — CR chạy trong khung chat (phase 8 — contract-change, chờ 4/4)
@@ -1302,3 +1302,14 @@ Additive:
 - Schema output CHAT nhận `edit_request` / `clarify_reply` (trước đây zod lọc mất `edit_request`, cờ không tới code rẽ luồng).
 - Chat thường (SSE): bấm Dừng / Esc lúc đang dựng bản sửa (lệnh bắt bằng từ khoá hoặc AI báo `edit_request`) ⇒ ngắt lượt AI
   dựng bản sửa, không tự ghi (kể cả khi mức duyệt cho phép), không lưu tin AI, không gửi `finish` (như dừng lời chat).
+
+## 2026-12-21 — tin gõ trong CR: bỏ cả yêu cầu ngoài vòng hỏi, vị trí tin trong luồng (thêm field + 1 giá trị `kind`)
+
+- `POST …/change-requests/{crId}/messages`: CR **không** `awaiting_answers` mà AI chat báo `withdraw` (người dùng muốn bỏ cả yêu
+  cầu, `chat.md` mục 5f) ⇒ `message: { kind: "withdraw" }` (**mới**). BE không huỷ, không lưu cặp hỏi-đáp; FE hỏi "Huỷ CR?" (huỷ
+  vẫn qua `/cancel`). Lúc `awaiting_answers` lời rút lại vẫn là câu trả lời tự do (`clarified` + `withdraw_suggested`).
+- `ChangeRequestDto.side_messages[].after_round?: number`, `.while_asking?: boolean` (**mới**): số vòng làm rõ đã có lúc hỏi, và
+  vòng cuối khi đó đang chờ trả lời hay không ⇒ FE xếp cặp hỏi-đáp đúng chỗ trong luồng tin (giữa câu hỏi và câu trả lời của
+  vòng đang chờ, hoặc sau vòng đã qua). Cặp lưu trước bản này không có ⇒ FE để cuối luồng như trước.
+- `ChangeRequestDto.amendments[].after_round: number` (**mới trong DTO**, BE đã lưu từ phase 8): số vòng làm rõ đã có lúc gộp lệnh.
+- Schema output CHAT nhận thêm `withdraw`.

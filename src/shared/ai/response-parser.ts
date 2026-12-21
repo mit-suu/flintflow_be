@@ -79,7 +79,9 @@ export const chatSchema = z.object({
   /** Tin user là yêu cầu sửa tài liệu (`chat.md` mục 5a). Thiếu ở schema thì zod bỏ cờ, code rẽ luồng không bao giờ thấy. */
   edit_request: z.boolean().optional(),
   /** FLF-546: tin user trong CR đang chờ là câu trả lời / đổi ý / câu mơ hồ cho các câu đang hỏi (`chat.md` mục 5e). */
-  clarify_reply: z.boolean().optional()
+  clarify_reply: z.boolean().optional(),
+  /** Tin user trong CR (không có vòng hỏi đang chờ) muốn bỏ cả yêu cầu thay đổi (`chat.md` mục 5f) ⇒ FE hỏi huỷ. */
+  withdraw: z.boolean().optional()
 })
 
 // Task 2b: schema cho action SUMMARIZE_DOCUMENT
