@@ -1,7 +1,7 @@
 ---
 skill_id: cr-clarify
 kind: action
-version: 1.13.0
+version: 1.14.0
 description: Mode 1 C-2 - decide whether a change request is clear, has the facts it needs and does not contradict the document; ask questions or return targets for impact search
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -63,9 +63,9 @@ You never write edits.
 4. `targets.entity_paths`: keyed paths of Spine elements the CR changes, taken from the index
    (`use_cases[id=UC-01]`, `actors[id=A02]`, `functions[id=FR-3.2.1]`). Include elements that must change as a
    consequence (a deleted actor ⇒ its use cases). Do not list an actor or role as a target when the CR only adds a use
-   case for it or renames it: references by id stay valid, the search finds the prose that names it. When the change needs an element that does not exist yet (a new
-   entity / table, permission, screen, business rule…), also add that array's add path - `entities[]`,
-   `permissions[]`, `screens[]`, `business_rules[]` - plus the section id where it belongs (`fixed:3.1.5`).
+   case for it or renames it: references by id stay valid, the search finds the prose that names it. When the change needs an element that does not exist yet (a new entity / table, permission, screen, business rule…),
+   also add that array's add path - `entities[]`, `permissions[]`, `screens[]`, `business_rules[]`, `messages[]` - plus the section id where it belongs (`fixed:3.1.5`).
+   `adds_only`: always answer it when clear. `true` = the CR only adds new elements or table rows ("thêm một dòng vào bảng 5.3") and no existing one changes; `false` = anything existing is edited, removed or renamed.
 5. `targets.keywords`: words or phrases the **document** uses for the affected concept - names, synonyms, old and
    new wording (e.g. `"log out"`, `"sign out"`, `"session"`). They find prose that is not linked to any element.
    3–10 keywords, each at least 3 characters. A value the CR changes (an amount, a time limit, a threshold) must appear
@@ -142,7 +142,7 @@ You never write edits.
 
 JSON only. When asking: `{ "ambiguous": true, "questions": ["Mục Yêu cầu hiệu năng cần thời gian phản hồi tối đa bao nhiêu?"], "suggestions": [["≤ 2 giây cho 95% request", "≤ 3 giây cho mọi request", "≤ 1 giây cho màn tra cứu"]], "missing_info": [], "targets": { "entity_paths": [], "keywords": [] } }`
 
-When clear: `{ "ambiguous": false, "questions": [], "suggestions": [], "contradictions": [], "missing_info": [], "targets": { "entity_paths": ["use_cases[id=UC-04]"], "keywords": ["log out", "session"] } }`
+When clear: `{ "ambiguous": false, "questions": [], "suggestions": [], "contradictions": [], "missing_info": [], "adds_only": false, "targets": { "entity_paths": ["use_cases[id=UC-04]"], "keywords": ["log out", "session"] } }`
 
 When the request is unreasonable: `{ "ambiguous": false, "questions": [], "suggestions": [], "contradictions": [], "warnings": [{ "question": "Bỏ bước đăng nhập sẽ làm quy tắc BR-02 (đơn hàng phải do người dùng đã đăng nhập đặt) không còn đúng. Bạn vẫn muốn làm?", "suggestions": ["Vẫn làm", "Bỏ yêu cầu này"] }], "missing_info": [], "targets": { "entity_paths": ["use_cases[id=UC-01]"], "keywords": ["đăng nhập"] } }`
 

@@ -44,6 +44,7 @@ import { unlockPaths } from "./lock.service.js"
 import { keptOriginalAckOps } from "./diagram-location.js"
 import { unchangedSince } from "./spine-location.js"
 import { valueChanged } from "./verify.service.js"
+import { fixDuplicateIds, syncTableEdits } from "./propose.service.js"
 import { scheduleEmbeddingSync } from "./embedding/embedding-sync.service.js"
 
 /** Ghi các vị trí đã duyệt thành version minor mới. Trả version mới. */
@@ -58,6 +59,10 @@ export const writeApproved = async (cr: IChangeRequest, userId: string, approved
   const current = stripRecord(record)
   const edits = approved.filter((l) => l.conclusion === "edit" && l.proposal)
   for (const loc of edits) if (!unchangedSince(current, loc.path, loc.proposal!)) throw valueChanged(loc)
+
+  // FLF-552: đề xuất bảng thông báo vừa ghép với bản người khác sửa (`concurrent-edit`) ⇒ suy lại phần danh sách đi theo
+  await syncTableEdits(current, edits, projectId)
+  await fixDuplicateIds(current, edits, projectId)
 
   // 0. Chạy khô op Spine: op sai / phá bất biến bị chặn trước khi ghi gì
   const ops: Op[] = edits.flatMap((l) => (l.proposal!.spine_ops ?? []).map((raw) => userOpSchema.parse(raw)))
