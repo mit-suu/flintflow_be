@@ -524,7 +524,9 @@ export const findingsSchema = z.object({
         message: z.string().min(1),
         block_ids: z.array(blockIdRef).default([]),
         /** FLF-453: finding đề xuất cách sửa cho một cờ đỏ (`red_flags` của prompt rà soát) mang `ref` của cờ đó. */
-        target_id: z.string().min(1).nullish()
+        target_id: z.string().min(1).nullish(),
+        /** FLF-551: lựa chọn trả lời cho mâu thuẫn C-5 (`cr-consistency`); sai khuôn ⇒ bỏ, code gắn lựa chọn mặc định. */
+        suggestions: z.array(z.string().trim().min(1)).max(4).optional().catch(undefined)
       })
     )
     .max(30)
@@ -586,6 +588,15 @@ export const crClarifySchema = z
  * C-4: mọi vị trí được giao phải có kết luận + lý do; edit cần `spine_ops` (mode 1 v2 — FLF-186: vị trí là phần tử
  * Spine, tài liệu render lại từ Spine), comment cần comment_text. `new_text` cũ còn nhận nhưng bỏ qua.
  */
+/** FLF-551: sửa theo dòng của mục riêng dài — code ghép vào `blocks` gốc (`change-request/block-edits.ts`). */
+const rowIndex = z.number().int().min(0)
+export const blockEditSchema = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("set_cell"), block: rowIndex.min(1), row: rowIndex, column: z.string().min(1), old: z.string(), new: z.string() }),
+  z.object({ op: z.literal("add_row"), block: rowIndex.min(1), after_row: rowIndex, cells: z.array(z.string()).min(1) }),
+  z.object({ op: z.literal("remove_row"), block: rowIndex.min(1), row: rowIndex, old: z.string() }),
+  z.object({ op: z.literal("set_text"), block: rowIndex.min(1), old: z.string().min(1), new: z.string() })
+])
+
 export const crProposeSchema = z.object({
   /**
    * FLF-511: hình đích của phần tử MỚI (use case / actor) khi cách chia hình của file không rõ — `target` là khoá chỗ hình
@@ -605,6 +616,8 @@ export const crProposeSchema = z.object({
         new_text: z.string().optional(),
         comment_text: z.string().min(1).optional(),
         spine_ops: z.array(opSchema).default([]),
+        /** Mục riêng dài (LONG SECTION): các chỗ đổi theo dòng / cột thay cho `spine_ops`. */
+        block_edits: z.array(blockEditSchema).optional(),
         /** Mode 1 v3 phase 7: dữ kiện model tự giả định khi viết đề xuất này. */
         assumptions: z.array(z.string().min(1)).max(10).default([]),
         /** Câu AI nói với người yêu cầu trong chat (ngôn ngữ chat, khác `reason` viết theo ngôn ngữ tài liệu); thiếu / sai ⇒ bỏ qua. */
@@ -612,9 +625,9 @@ export const crProposeSchema = z.object({
         /** C-4: yêu cầu không hợp lý ở chỗ này ⇒ cảnh báo + lý do (kết luận `comment`, chưa soạn) cho tới khi BA chọn "Vẫn làm". */
         warning: z.object({ text: z.string().trim().min(1), reason: z.string().trim().min(1) }).nullable().optional()
       })
-      .refine((l) => l.conclusion !== "edit" || l.spine_ops.length > 0, { message: "edit cần spine_ops" })
+      .refine((l) => l.conclusion !== "edit" || l.spine_ops.length > 0 || !!l.block_edits?.length, { message: "edit cần spine_ops hoặc block_edits" })
       .refine((l) => l.conclusion !== "comment" || l.comment_text !== undefined, { message: "comment cần comment_text" })
-      .refine((l) => l.conclusion !== "not_related" || l.spine_ops.length === 0, { message: "not_related không được kèm op" })
+      .refine((l) => l.conclusion !== "not_related" || (l.spine_ops.length === 0 && !l.block_edits?.length), { message: "not_related không được kèm op" })
   )
 })
 

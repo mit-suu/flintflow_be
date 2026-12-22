@@ -34,6 +34,8 @@ export interface LocationProposal {
   explanation?: string | null
   /** FLF-375 (BF §3.2 màn 3 cột): thời điểm AI soạn đề xuất này. */
   proposed_at?: Date | null
+  /** FLF-551: sửa theo dòng của AI không ghép được vào mục (chữ cũ lệch…) ⇒ C-5 báo câu này, AI soạn lại. Không đưa ra API. */
+  edit_error?: string | null
 }
 
 /** Đề xuất AI người dùng vừa bỏ: giữ riêng để "Đưa lại" chép về y nguyên, không gọi AI. Không bước nào đọc nó để áp. */
@@ -145,7 +147,8 @@ const changeLocationSchema = new Schema<IChangeLocation>(
           spine_ops: { type: [Schema.Types.Mixed], default: [] },
           assumptions: { type: [String], default: [] },
           explanation: { type: String, default: null },
-          proposed_at: { type: Date, default: null }
+          proposed_at: { type: Date, default: null },
+          edit_error: { type: String, default: null }
         },
         opts
       ),
