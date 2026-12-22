@@ -45,7 +45,7 @@ import { fixDuplicateIds } from "./propose.service.js"
 import { elementPathOf, elementValue, isArrayPath, listElements, opElement, sectionOfElement, unchangedSince, valueText } from "./spine-location.js"
 import { structuralRequest } from "./structural-intent.js"
 import { emptiedUseCases, unlinkedNewFunctions } from "../spine/use-case-propagation.js"
-import { hasRemoveOp } from "./location-display.js"
+import { elementText, hasRemoveOp } from "./location-display.js"
 import { loadOutOfScopeSections, outOfScopeKind, type OutOfScopeKind } from "./out-of-scope.js"
 
 /**
@@ -138,7 +138,8 @@ export const checkLocation = (
   if (!unchangedSince(spine, loc.path, p)) return [...out, { rule: "value_changed", message: `${pathLabel(loc.path)} vừa được sửa ở chỗ khác - soạn lại trên nội dung hiện tại`, path: loc.path }]
   if (loc.conclusion === "edit") {
     if (scope === "comment") out.push({ rule: "out_of_scope_empty", message: `${pathLabel(loc.path)} nằm ngoài phạm vi và còn trống - chỉ ghi chú, không thêm nội dung`, path: loc.path })
-    if (!p.spine_ops.length) out.push({ rule: "edit_without_ops", message: "Kết luận là sửa nhưng chưa có nội dung sửa" })
+    if (p.edit_error) out.push({ rule: "block_edit_invalid", message: `Chưa ghép được đề xuất vào ${pathLabel(loc.path)}: ${p.edit_error}`, path: loc.path })
+    else if (!p.spine_ops.length) out.push({ rule: "edit_without_ops", message: "Kết luận là sửa nhưng chưa có nội dung sửa" })
     else if (p.new_text !== null && p.new_text === p.old_text) out.push({ rule: "edit_no_change", message: "Đề xuất không thay đổi gì ở phần tử này" })
     for (const el of opElements(loc)) {
       if (el !== loc.path && locks.get(el) !== cr.cr_id) out.push({ rule: "op_path_not_locked", message: `Đề xuất sửa cả ${pathLabel(el)} - phần này không thuộc các vị trí của change request`, path: el })
@@ -435,6 +436,36 @@ export const scopeText = (spine: Spine, changed: readonly Pick<IChangeLocation, 
 /** Trần chữ của danh sách thay đổi gửi AI kiểm cả CR — CR lớn vẫn phải đủ mọi chỗ, nếu không AI tưởng phần bị cắt "chưa làm". */
 export const CONSISTENCY_EDITS_LIMIT = 30_000
 
+/** Trần chữ trước / sau của một phần tử in nguyên; dài hơn ⇒ chỉ in dòng đã đổi. */
+const EDIT_TEXT_LIMIT = 1500
+const CHANGED_LINES_LIMIT = 12_000
+
+/** Dòng chữ của giá trị đã lưu: mục riêng ⇒ một dòng mỗi dòng bảng / đoạn; phần tử khác ⇒ từng dòng JSON. */
+const textLines = (json: string): string[] => {
+  try {
+    const value: unknown = JSON.parse(json)
+    if (value && typeof value === "object" && Array.isArray((value as { blocks?: unknown }).blocks)) return elementText(value).split("\n")
+  } catch {
+    // Không phải JSON ⇒ so theo dòng chữ
+  }
+  return json.split("\n")
+}
+
+/** Dòng chỉ có ở một phía (tính cả số lần lặp), giữ thứ tự: `- ` bản cũ rồi `+ ` bản mới. */
+export const changedLines = (before: string, after: string): string => {
+  const only = (own: readonly string[], other: readonly string[]): string[] => {
+    const left = new Map<string, number>()
+    for (const line of other) left.set(line, (left.get(line) ?? 0) + 1)
+    return own.filter((line) => {
+      const n = left.get(line) ?? 0
+      if (n > 0) left.set(line, n - 1)
+      return n === 0
+    })
+  }
+  const [b, a] = [textLines(before), textLines(after)]
+  return [...only(b, a).map((l) => `  - ${l.trim()}`), ...only(a, b).map((l) => `  + ${l.trim()}`)].join("\n")
+}
+
 /** Chỗ sửa chỉ vẽ lại hình (`custom_sections[…].blocks` mang `diagram`) — nội dung là JSON khối hình, AI không cần đọc. */
 const isFigureRedraw = (l: Pick<IChangeLocation, "proposal">): boolean =>
   (l.proposal?.spine_ops ?? []).some((o) => opPath(o).endsWith(".blocks") && JSON.stringify((o as { value?: unknown }).value ?? null).includes('"diagram"'))
@@ -454,7 +485,13 @@ export const consistencyEditsText = (
   const line = (l: (typeof changed)[number]): string => {
     if (l.conclusion !== "edit") return `[${l.location_id}][${l.path}] (comment) ${l.proposal?.comment_text}`
     if (isFigureRedraw(l)) return `[${l.location_id}][${l.path}] (${where(l)}) figure redrawn from the updated data (no text change)`
-    return `[${l.location_id}][${l.path}] (${where(l)})\n  before: ${truncate(l.proposal?.old_text ?? "", 1500)}\n  after: ${truncate(l.proposal?.new_text ?? "", 1500)}`
+    const before = l.proposal?.old_text ?? ""
+    const after = l.proposal?.new_text ?? ""
+    // FLF-551: phần tử dài mà cắt đầu thì chỗ đổi nằm sau không tới được AI (sửa đúng vẫn bị báo chưa làm) ⇒ chỉ gửi dòng đã đổi
+    if (l.proposal?.new_text && Math.max(before.length, after.length) > EDIT_TEXT_LIMIT) {
+      return `[${l.location_id}][${l.path}] (${where(l)}) long element, only the changed lines are shown (- before, + after)\n${truncate(changedLines(before, after), CHANGED_LINES_LIMIT)}`
+    }
+    return `[${l.location_id}][${l.path}] (${where(l)})\n  before: ${truncate(before, EDIT_TEXT_LIMIT)}\n  after: ${truncate(after, EDIT_TEXT_LIMIT)}`
   }
   const ordered = [...changed.filter((l) => !figure(l)), ...changed.filter(figure)]
   return truncate(ordered.map(line).join("\n"), limit)
@@ -474,8 +511,9 @@ export type ContradictionPlan = { kind: "ask"; question: NewContradiction } | { 
 export const planContradictions = (
   cr: Pick<IChangeRequest, "clarifications" | "amendments" | "flag_ids">,
   /** `refs`: mã nhắc trong nhận xét (khoá lưu lại khi hỏi); `at`: path vị trí bị nhận xét (chỉ để nhận ra hệ quả của quyết định cũ). */
-  found: readonly { question: string; refs: readonly string[]; at?: readonly string[] }[],
-  name: (text: string) => string = (t) => t
+  found: readonly { question: string; refs: readonly string[]; at?: readonly string[]; suggestions?: readonly string[] }[],
+  name: (text: string) => string = (t) => t,
+  language: UserLocale = "vi"
 ): ContradictionPlan[] => {
   // Gộp lệnh mới (amend) có thể đổi ý ⇒ chỉ quyết định từ sau lần gộp lệnh cuối mới còn hiệu lực
   const after = cr.amendments?.length ? cr.amendments[cr.amendments.length - 1].after_round : 0
@@ -493,7 +531,7 @@ export const planContradictions = (
   })
   // Câu mới: chống trùng giữa chính chúng (cùng luật C-2); câu bị gộp vào câu trước thì không hỏi lần nữa
   const freshList = [...fresh]
-  const kept = newContradictions(cr, freshList.map((i) => ({ question: found[i].question, suggestions: [], refs: found[i].refs })), "vi", { name, fromFlag: (cr.flag_ids ?? []).length > 0 })
+  const kept = newContradictions(cr, freshList.map((i) => ({ question: found[i].question, suggestions: found[i].suggestions ?? [], refs: found[i].refs })), language, { name, alwaysChoices: true })
   const byQuestion = new Map(kept.map((k) => [k.question, k]))
   for (const i of freshList) {
     const k = byQuestion.get(found[i].question.trim())
@@ -618,6 +656,7 @@ export const runVerify = async (cr: IChangeRequest, userId: string): Promise<voi
   if (codeOk && changed.some((l) => l.verify === null)) {
     // Vị trí vừa đề xuất lại bỏ nhận xét cũ (có thể đã sửa đúng chỗ đó); AI thấy mọi nhận xét cũ để không nêu lại
     for (const l of changed) if (l.verify === null) aiFlags.delete(l.location_id)
+    const replyLanguage = crReplyLanguage(crRequesterText(cr), await accountLocaleOf(userId))
     const result = await withMeteredAi<FindingsOutput>({ projectId: String(cr.projectId), userId, stepId: `C-5:${cr.cr_id}` }, ActionType.CR_CONSISTENCY, {
       ...crHeader(cr),
       answers: answersText(cr),
@@ -625,7 +664,7 @@ export const runVerify = async (cr: IChangeRequest, userId: string): Promise<voi
       edits: consistencyEditsText(changed, (sectionId) => titleOfSection(spine, sectionId)),
       scope: scopeText(spine, changed, `${cr.title}\n${crHeader(cr).description}\n${answersText(cr)}`),
       glossary: glossaryText(spine)
-    }, { replyLanguage: crReplyLanguage(crRequesterText(cr), await accountLocaleOf(userId)) })
+    }, { replyLanguage })
     if (!result.ok) {
       cr.paused = { reason: result.reason, at: new Date() }
       await cr.save()
@@ -640,11 +679,12 @@ export const runVerify = async (cr: IChangeRequest, userId: string): Promise<voi
     const contradictionFindings = result.data.findings.filter((f) => f.rule === "contradiction")
     const plans = planContradictions(
       cr,
-      contradictionFindings.map((f) => ({ question: humanizeText(f.message), refs: elementCodes(f.message),
+      contradictionFindings.map((f) => ({ question: humanizeText(f.message), refs: elementCodes(f.message), suggestions: (f.suggestions ?? []).map(humanizeText),
         at: hitsOf(f.section_id).flatMap((l) => (l.path.includes("[id=") ? [l.path] : []))
       })),
       // FLF-474: so với câu đã lưu (đã đổi mã sang tên) theo độ trùng từ, không nguyên văn
-      (text) => nameElementIds(text, spine, internalElementNames(spine))
+      (text) => nameElementIds(text, spine, internalElementNames(spine)),
+      replyLanguage
     )
     const toAsk = plans.flatMap((p) => (p.kind === "ask" ? [p.question] : []))
     if (toAsk.length) {

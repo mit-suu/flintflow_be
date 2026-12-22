@@ -1,7 +1,7 @@
 ---
 skill_id: cr-propose
 kind: action
-version: 2.14.0
+version: 2.15.0
 description: Mode 1 C-4 - for every affected Spine element conclude edit | comment | not_related and propose the Spine ops
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -51,7 +51,7 @@ and keep every other field exactly as it is - each changed field is a revision t
 2. `edit` ⇒ `spine_ops` changes **this location's element** (the path given, or a field under it). Paths by key,
    never by index: `{ "op": "set", "path": "actors[id=A02].name", "value": "Student" }`,
    `{ "op": "set", "path": "nfrs[id=NFR-01].threshold", "value": "1 s" }`. Text fields keep the document's language,
-   numbering and codes. A free-form section (`custom_sections[id=…]`) changes by setting its `blocks` array.
+   numbering and codes. A free-form section (`custom_sections[id=…]`) changes by setting its `blocks` array, unless it is marked LONG SECTION (rule 20).
    Never change an `id`. New elements are added only from a whole-array location (rule 3), never from here.
 3. A location whose path is a whole array (`other_requirements[]`, `entities[]`) is where **new elements** are added.
    **EMPTY SECTION** = the section has no elements yet; **ADD NEW** = it has some (listed as the value, so you can
@@ -127,11 +127,10 @@ and keep every other field exactly as it is - each changed field is a revision t
 18. **Passage that mentions a removed element** (found by `mention`, about an element the CR removes): rewrite or drop
     exactly that sentence so the document no longer refers to it (set that element's text or the `blocks` of that
     `custom_sections` element, changing only that sentence). The sentence does not mention it any more after the edit ⇒ done.
-19. **Changing a value.** The CR changes a value (a number, a duration, an amount): change **every place in this element**
-    that states the old value with the same meaning (normal and abnormal flows, validations, interactions, guards, description),
-    not only the one the reason mentions. Leave a place unchanged only when the number means something else, and say so in `reason`.
+19. **Changing a value.** The CR changes a value (a number, a duration, an amount): change **every place in this element** that states the old value with the same meaning (normal and abnormal flows, validations, interactions, guards, description), not only the one the reason mentions. Leave a place unchanged only when the number means something else, and say so in `reason`.
+20. **LONG SECTION.** A location marked LONG SECTION prints its content as text: `B1`, `B2`… are blocks, `R0`, `R1`… are table rows (`R0` = header), cells separated by ` | ` (`\|` = a literal bar, `\n` = a line break in a cell). Change it **only** with `block_edits`, `spine_ops` stays `[]`; where a rule above says to set `blocks`, use `block_edits`. Never copy the table back. Edits: `{ "op": "set_cell", "block", "row", "column", "old", "new" }` (`column` = a name listed after `columns:`; `old` = the whole cell exactly as printed, otherwise the edit is rejected; `new` = the whole new cell); `{ "op": "add_row", "block", "after_row", "cells": [one value per column] }`; `{ "op": "remove_row", "block", "row", "old": first cell of that row }`; `{ "op": "set_text", "block", "old", "new" }` for a paragraph / list item (`old` = the exact words to replace, occurring once). Numbers always refer to the content as printed. Read **every** row to the end and change each one the request touches. A row often states the value in two columns (e.g. Context and Text): give one `set_cell` per cell, and re-read the whole row for the old value before you answer. OUT OF SCOPE accepts only `set_cell` / `set_text`. PARTIAL VIEW at the end ⇒ edit the rows you see and say in `explanation` that the rest was not checked. Length is never a reason to conclude `comment`.
 {{#if diagram_slots}}
-20. **Diagram placement.** Besides `locations`, add `diagram_targets`: `{ "element_id", "target", "reason" }` for each NEW use case / actor you add. `target` is the key of the diagram below it belongs to (shared actors, include / extend), or `new:<group>` when none fits; `reason` is one short sentence. Diagrams (key | caption | members):
+21. **Diagram placement.** Besides `locations`, add `diagram_targets`: `{ "element_id", "target", "reason" }` for each NEW use case / actor you add. `target` is the key of the diagram below it belongs to (shared actors, include / extend), or `new:<group>` when none fits; `reason` is one short sentence. Diagrams (key | caption | members):
 {{diagram_slots}}
 {{/if}}
 
@@ -144,6 +143,7 @@ JSON only:
   { "location_id": "L001", "conclusion": "edit", "reason": "The actor is renamed by the CR.", "explanation": "Mình đổi tên tác nhân thành **Student** như bạn yêu cầu.",
     "spine_ops": [ { "op": "set", "path": "actors[id=A01].name", "value": "Student" } ], "assumptions": [] },
   { "location_id": "L002", "conclusion": "not_related", "reason": "\"learner\" here is the course level, not the actor.", "explanation": "Chữ \"learner\" ở đây là cấp độ khoá học, không phải tác nhân, nên mình giữ nguyên.", "spine_ops": [] },
+  { "location_id": "L004", "conclusion": "edit", "reason": "The edit window changes to 36 hours.", "explanation": "Mình đổi thời hạn trong thông báo thành **36 giờ**.", "spine_ops": [], "block_edits": [ { "op": "set_cell", "block": 1, "row": 7, "column": "Text", "old": "The 24-hour window has closed.", "new": "The 36-hour window has closed." } ], "assumptions": [] },
   { "location_id": "L003", "conclusion": "comment", "reason": "The CR conflicts with a kept rule.", "comment_text": "Removing the login step breaks BR-02.",
     "spine_ops": [], "warning": { "text": "Removing the login step breaks BR-02.", "reason": "BR-02 requires every order to be placed by a signed-in user." } } ] }
 ```

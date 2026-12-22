@@ -403,6 +403,7 @@ export const RULE_LABELS: Readonly<Record<string, string>> = {
   path_not_locked: "Chưa được khoá cho CR này",
   no_proposal: "Thiếu đề xuất",
   edit_without_ops: "Kết luận sửa nhưng chưa có nội dung sửa",
+  block_edit_invalid: "Chỗ sửa trong bảng không khớp nội dung hiện tại",
   edit_no_change: "Đề xuất không thay đổi gì",
   op_path_not_locked: "Sửa vào phần CR không giữ",
   op_outside_section: "Sửa ngoài phạm vi của vị trí",
