@@ -46,6 +46,10 @@ import { accountLocaleOf } from "../user/account-locale.js"
 import { elementSchemasText } from "./element-schemas.js"
 import { loadOutOfScopeSections, outOfScopeKind, type OutOfScopeKind } from "./out-of-scope.js"
 import { COUNT_COLLECTIONS, type CountCollection } from "./count-mentions.js"
+import { LOCATION_VALUE_CHARS } from "./change-request.constants.js"
+import { applyBlockEdits, blocksPromptText, isLongSection, sectionBlocks } from "./block-edits.js"
+import { crLiteralText, literalValues } from "./literal-values.js"
+import { elementCodes } from "./clarify.service.js"
 
 /**
  * Số vị trí gửi trong một lượt C-4. Trước là 12: prompt kèm giá trị JSON của từng phần tử (tới 2500 ký tự) và câu
@@ -185,18 +189,25 @@ export const seedOpsFor = (seedOps: readonly Record<string, unknown>[], path: st
 
 /** Mô tả vị trí trong prompt C-4: `[L001] path (section; tìm thấy vì…)` rồi giá trị hiện tại (JSON, thụt lề). */
 /**
- * FLF-517: trần ký tự giá trị một vị trí trong prompt C-4. Cũ 2500 cắt dở hầu hết chức năng (dự án thật: 51/55 chức năng > 2500,
- * dài nhất ~4400) ⇒ model không thấy hết `normal` / `abnormal`, không dám ghi đè cả mảng nên chỉ ghi chú, vị trí "Chưa đạt".
- * Lô ≤ `PROPOSE_BATCH` vị trí nên prompt vẫn có trần; phần tử khổng lồ (mục riêng nhiều bảng) vẫn bị cắt.
+ * FLF-551: dòng nào của mục dài liên quan tới CR — mang giá trị cụ thể CR nêu ("24 giờ" = "24-hour"), mã phần tử hoặc từ khoá C-2.
+ * Chỉ dùng khi mục quá dài phải lọc dòng, và để tra tài liệu đính kèm.
  */
-export const LOCATION_VALUE_CHARS = 6000
+export const rowRelevance = (cr: Pick<IChangeRequest, "title" | "description" | "clarifications" | "amendments" | "targets">): ((text: string) => boolean) => {
+  const text = crLiteralText(cr)
+  const values = new Set(literalValues(text).map((l) => l.folded))
+  const words = [...elementCodes(text), ...(cr.targets?.keywords ?? [])].map((w) => w.trim().toLowerCase()).filter((w) => w.length >= 3)
+  return (row) => literalValues(row).some((l) => values.has(l.folded)) || words.some((w) => row.toLowerCase().includes(w))
+}
+
+type LongSectionOptions = { relevant?: (text: string) => boolean; limit?: number }
 
 export const locationPromptText = (
   spine: Spine,
   l: PromptLocation,
   seedOps: readonly Record<string, unknown>[] = [],
   outOfScope: OutOfScopeKind | null = null,
-  countAfter?: ReadonlyMap<CountCollection, number>
+  countAfter?: ReadonlyMap<CountCollection, number>,
+  longSection: LongSectionOptions = {}
 ): string => {
   const why = `found by ${l.found_by.join(", ")}${l.entity_paths.length ? `; about ${l.entity_paths.join(", ")}` : ""}`
   const failed = l.verify && !l.verify.code_ok ? `\n  Previous proposal failed checks: ${l.verify.violations.map((v) => v.message).join("; ")}` : ""
@@ -209,8 +220,12 @@ export const locationPromptText = (
       : `\n  COUNT CHECK: after this change request, "${collection}" has exactly ${correct} elements (computed from data). If this text has a sentence stating that count, change ONLY the number to ${correct} - never compute it yourself.`
   const section = l.section_id === "misc" ? "-" : titleOfSection(spine, l.section_id)
   // FLF-480 (ChoViet #12c): khoá ảnh (`word/media/...`) là mã nội bộ, model chép vào ghi chú ⇒ thay bằng "[hình]"
-  const shown = valueText(elementValue(spine, l.path)).replace(/("image_ref"\s*:\s*)"[^"]*"/g, '$1"[hình]"')
-  const value = truncate(shown, LOCATION_VALUE_CHARS).split("\n").join("\n  ")
+  const raw = elementValue(spine, l.path)
+  const long = isLongSection(l.path, raw)
+  const shown = long
+    ? `LONG SECTION - change it only with \`block_edits\` (rule 20), never set \`blocks\`:\n${blocksPromptText(sectionBlocks(raw)!, longSection.relevant, longSection.limit).text}`
+    : truncate(valueText(raw).replace(/("image_ref"\s*:\s*)"[^"]*"/g, '$1"[hình]"'), LOCATION_VALUE_CHARS)
+  const value = shown.split("\n").join("\n  ")
   // Ô thêm mới: path là cả mảng ⇒ việc hợp lệ duy nhất là thêm phần tử mới. Mục trống (phương án B) hoặc mục đã có
   // dữ liệu mà CR cần phần tử chưa có (2026-09-24) — phần tử có sẵn là các vị trí riêng, không sửa từ đây.
   const isEmpty = isArrayPath(l.path) && !(elementValue(spine, l.path) as unknown[] | undefined)?.length
@@ -328,16 +343,44 @@ export const plainProposal = (out: ProposalOut): ProposalOut => ({
   ...(out.warning ? { warning: { text: plain(out.warning.text), reason: plain(out.warning.reason) } } : {})
 })
 
+/** Op ghi đè `blocks` (hoặc cả phần tử) của mục riêng. */
+const rewritesBlocks = (path: string, op: { op: string; path: string }): boolean => op.op === "set" && (op.path === path || op.path === `${path}.blocks`)
+
+/**
+ * FLF-551: op của một đề xuất sửa. Mục riêng dài ⇒ ghép `block_edits` vào nội dung hiện tại thành một op `set …blocks`, để duyệt /
+ * ghi / hoàn tác như mọi đề xuất. Model tự ghi đè `blocks` của mục dài ⇒ từ chối (dễ mất các dòng nó không chép lại).
+ */
+export const opsOfProposal = (
+  spine: Spine,
+  path: string,
+  out: Pick<ProposalOut, "spine_ops" | "block_edits" | "reason">,
+  outOfScope: OutOfScopeKind | null = null
+): { ops: ProposalOut["spine_ops"]; error: string | null } => {
+  const value = elementValue(spine, path)
+  const long = isLongSection(path, value)
+  if (long && out.spine_ops.some((op) => rewritesBlocks(path, op))) {
+    return { ops: [], error: "Đề xuất ghi đè cả mục dài, dễ mất nội dung - chỉ nêu các dòng cần đổi" }
+  }
+  if (!out.block_edits?.length) return { ops: out.spine_ops, error: null }
+  const blocks = sectionBlocks(value)
+  if (!long || !blocks) {
+    return out.spine_ops.length ? { ops: out.spine_ops, error: null } : { ops: [], error: "Phần này không sửa theo dòng được - cần đề xuất sửa trực tiếp nội dung" }
+  }
+  const result = applyBlockEdits(blocks, out.block_edits, { textOnly: outOfScope !== null })
+  if (!result.ok) return { ops: [], error: result.error }
+  return { ops: [...out.spine_ops, { op: "set", path: `${path}.blocks`, value: result.blocks, reason: out.reason }], error: null }
+}
+
 /**
  * Ghi kết quả C-4 của một vị trí. Có `warning` mà BA chưa chọn "Vẫn làm" ⇒ chỉ cảnh báo (kết luận `comment`, chưa soạn op)
  * để BA quyết; đã `kept_intent` thì bỏ qua cảnh báo model trả. Đề xuất mới ⇒ "giữ theo ý mình" cũ hết hiệu lực (gắn với
  * đúng đề xuất lúc giữ).
  */
-export const applyProposal = (loc: IChangeLocation, spine: Spine, rawOut: ProposalOut): void => {
+export const applyProposal = (loc: IChangeLocation, spine: Spine, rawOut: ProposalOut, outOfScope: OutOfScopeKind | null = null): void => {
   const out = plainProposal(rawOut)
   const warned = !loc.kept_intent && !!out.warning && out.conclusion !== "not_related"
   const conclusion = warned ? "comment" : out.conclusion
-  const ops = conclusion === "edit" ? out.spine_ops : []
+  const { ops, error } = conclusion === "edit" ? opsOfProposal(spine, loc.path, out, outOfScope) : { ops: [], error: null }
   loc.conclusion = conclusion
   loc.reason = out.reason
   loc.warning = warned ? out.warning! : loc.warning
@@ -349,7 +392,8 @@ export const applyProposal = (loc: IChangeLocation, spine: Spine, rawOut: Propos
     spine_ops: ops,
     assumptions: conclusion === "not_related" ? [] : out.assumptions,
     // Cảnh báo thay cho đề xuất ⇒ câu giải thích của model (nói về bản sửa) không còn khớp
-    explanation: warned ? null : (out.explanation ?? null)
+    explanation: warned ? null : (out.explanation ?? null),
+    edit_error: error
   }
   loc.kept_violations = []
   loc.verify = null
@@ -413,15 +457,24 @@ export interface ProposeEstimate {
   credits: number
 }
 
-/** Ước chi phí C-4: số lô (vị trí chia theo skill sở hữu, ≤ `PROPOSE_BATCH` mỗi lô, bỏ sơ đồ gốc) × giá một lô. */
+/** Chia vị trí cùng skill sở hữu thành lô ≤ `PROPOSE_BATCH`; mục riêng dài đi một lô riêng để không lấn ngân sách của vị trí khác (FLF-551). */
+export const proposeBatches = <L extends Pick<IChangeLocation, "path">>(spine: Spine, group: readonly L[]): L[][] => {
+  const long = group.filter((l) => isLongSection(l.path, elementValue(spine, l.path)))
+  const rest = group.filter((l) => !long.includes(l))
+  const out: L[][] = []
+  for (let i = 0; i < rest.length; i += PROPOSE_BATCH) out.push(rest.slice(i, i + PROPOSE_BATCH))
+  return [...out, ...long.map((l) => [l])]
+}
+
+/** Ước chi phí C-4: số lô (vị trí chia theo skill sở hữu, bỏ sơ đồ gốc) × giá một lô. */
 export const proposeEstimate = (spine: Spine, locations: readonly IChangeLocation[], unitCost: number): ProposeEstimate => {
-  const byOwner = new Map<string, number>()
+  const byOwner = new Map<string, IChangeLocation[]>()
   for (const l of locations) {
     if (!needsProposal(l) || isDiagramLocation(l)) continue
     const key = ownerKeyOf(spine, l)
-    byOwner.set(key, (byOwner.get(key) ?? 0) + 1)
+    byOwner.set(key, [...(byOwner.get(key) ?? []), l])
   }
-  const batches = [...byOwner.values()].reduce((n, c) => n + Math.ceil(c / PROPOSE_BATCH), 0)
+  const batches = [...byOwner.values()].reduce((n, group) => n + proposeBatches(spine, group).length, 0)
   return { locations: locations.length, batches, credits: batches * unitCost }
 }
 
@@ -443,7 +496,8 @@ export const runPropose = async (cr: IChangeRequest, userId: string): Promise<vo
   const countAfter = countAfterOf(cr, spine)
   let locations = await ChangeLocation.find({ projectId: cr.projectId, cr_id: cr.cr_id }).sort({ location_id: 1 })
   const outOfScope = await loadOutOfScopeSections(String(cr.projectId))
-  const promptOf = (l: IChangeLocation) => locationPromptText(spine, l, cr.seed?.ops ?? [], outOfScopeKind(spine, l, outOfScope), countAfter)
+  const relevant = rowRelevance(cr)
+  const promptOf = (l: IChangeLocation, limit?: number) => locationPromptText(spine, l, cr.seed?.ops ?? [], outOfScopeKind(spine, l, outOfScope), countAfter, { relevant, limit })
 
   // FLF-318: CR thêm / xoá use case ⇒ soạn trọn lô một lượt như chat trước baseline (luật 3e / 3g), vị trí còn
   // lại đề xuất theo lô như dưới. Hết credit ⇒ dừng như C-4.
@@ -474,8 +528,7 @@ export const runPropose = async (cr: IChangeRequest, userId: string): Promise<vo
     byOwner.set(key, [...(byOwner.get(key) ?? []), l])
   }
   for (const [owner, group] of byOwner) {
-    const queue: IChangeLocation[][] = []
-    for (let i = 0; i < group.length; i += PROPOSE_BATCH) queue.push(group.slice(i, i + PROPOSE_BATCH))
+    const queue = proposeBatches(spine, group)
     while (queue.length) {
       // Model bỏ sót vị trí ⇒ gọi lại một lần cho riêng phần thiếu; vẫn thiếu thì để `conclusion = null` (sửa tay)
       let batch = queue.shift()!
@@ -486,9 +539,9 @@ export const runPropose = async (cr: IChangeRequest, userId: string): Promise<vo
           owner_skill: ownerSkillText(owner || null),
           target_sections: targetSectionsText(spine, cr, locations, guidance),
           // FLF-375: chỉ đoạn tài liệu đính kèm liên quan tới CR + các chỗ của lô (Tree-sitter + BM25)
-          materials: await relevantMaterialsText(cr, crQuery(cr, ...batch.map(promptOf))),
+          materials: await relevantMaterialsText(cr, crQuery(cr, ...batch.map((l) => promptOf(l, LOCATION_VALUE_CHARS)))),
           missing_info: missingInfoText(cr),
-          locations: batch.map(promptOf).join("\n"),
+          locations: batch.map((l) => promptOf(l)).join("\n"),
           element_schemas: elementSchemasText(batch),
           glossary: glossaryText(spine),
           document_language: documentLanguage,
@@ -511,7 +564,7 @@ export const runPropose = async (cr: IChangeRequest, userId: string): Promise<vo
         }
         const matched = matchProposals(batch, result.data.locations)
         for (const [loc, out] of matched) {
-          applyProposal(loc, spine, out)
+          applyProposal(loc, spine, out, outOfScopeKind(spine, loc, outOfScope))
           await loc.save()
         }
         aiDiagramTargets.push(...(result.data.diagram_targets ?? []).map((t) => ({ element_id: t.element_id, target: t.target, reason: t.reason })))
@@ -642,7 +695,10 @@ export const draftInOwnerStep = async (cr: IChangeRequest, userId: string, locat
     cr.markModified("clarifications")
     await cr.save()
   }
-  const promptOne = locationPromptText(spine, loc, cr.seed?.ops ?? [], outOfScopeKind(spine, loc, await loadOutOfScopeSections(String(cr.projectId))), countAfterOf(cr, spine))
+  const scopeKind = outOfScopeKind(spine, loc, await loadOutOfScopeSections(String(cr.projectId)))
+  const countAfter = countAfterOf(cr, spine)
+  const relevant = rowRelevance({ ...cr.toObject(), description: `${cr.description}\n${instruction}` })
+  const promptOne = (limit?: number): string => locationPromptText(spine, loc, cr.seed?.ops ?? [], scopeKind, countAfter, { relevant, limit })
   const result = await withMeteredAi<CrProposeOutput>({ projectId: String(cr.projectId), userId, stepId: `C-4:${cr.cr_id}` }, ActionType.CR_PROPOSE, {
     ...crHeader(cr),
     answers: `${answersText(cr)}
@@ -655,9 +711,9 @@ Analyst's instruction for ${loc.location_id} (${loc.owner_step ? `fix in owner s
       await ChangeLocation.find({ projectId: cr.projectId, cr_id: cr.cr_id }).select("path section_id").lean(),
       templateGuidanceBySection(await TemplateProfile.findOne({ projectId: cr.projectId }).select("heading_map layout").lean())
     ),
-    materials: await relevantMaterialsText(cr, crQuery(cr, instruction, promptOne)),
+    materials: await relevantMaterialsText(cr, crQuery(cr, instruction, promptOne(LOCATION_VALUE_CHARS))),
     missing_info: missingInfoText(cr),
-    locations: promptOne,
+    locations: promptOne(),
     element_schemas: elementSchemasText([loc]),
     glossary: glossaryText(spine),
     document_language: documentLanguageText(await crDocumentLanguage(String(cr.projectId), spine)),
@@ -671,7 +727,7 @@ Analyst's instruction for ${loc.location_id} (${loc.owner_step ? `fix in owner s
   const out = matchProposals([loc], result.data.locations).get(loc)
   if (!out) throw new ApiError(502, "AI chưa đưa ra đề xuất cho chỗ này - thử lại, hoặc gõ hướng sửa cụ thể hơn", "AI_PROVIDER_ERROR")
   // FLF-375: "AI soạn lại trên nội dung hiện tại" sau màn so sánh 3 cột ⇒ đề xuất mới chụp nội dung hiện tại, hết xung đột
-  applyProposal(loc, spine, out)
+  applyProposal(loc, spine, out, scopeKind)
   loc.manual = true
   await loc.save()
   // Ô "thêm mới" (kể cả phần tử thêm lại sau khi người khác xoá): mã trùng / mã đã xoá ⇒ mã mới (FLF-307, FLF-474)

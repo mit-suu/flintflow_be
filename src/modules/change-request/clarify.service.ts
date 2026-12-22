@@ -83,8 +83,13 @@ const questionKey = (q: string): string => q.replace(/\s+/g, " ").trim().toLower
  * Câu hỏi "ai / bao nhiêu" (trả lời bằng một giá trị): lựa chọn mặc định "Đổi theo CR / Giữ như cũ" không khớp câu này (EduCampus
  * B9: "tác nhân của UC-11 nên là ai" mà chỉ có hai nút đổi / giữ) ⇒ model không gợi ý thì để người dùng tự gõ.
  */
-export const asksForValue = (question: string): boolean =>
-  /(?<![\p{L}\p{N}])(ai|who|whom|bao nhiêu|how many|how much)(?![\p{L}\p{N}])/iu.test(question)
+export const asksForValue = (question: string): boolean => {
+  // FLF-551: chỉ xét câu hỏi cuối, bỏ phần trích tài liệu ("a lecturer who submits…") và chữ "AI" - trước đây các chữ đó làm
+  // câu mâu thuẫn mất cả hai lựa chọn mặc định
+  const plain = question.replace(/["“”][^"“”]*["“”]|(?<![\p{L}\p{N}])['‘][^'‘’]*['’](?![\p{L}\p{N}])/gu, " ").replace(/(?<![\p{L}\p{N}])AI(?![\p{L}\p{N}])/gu, " ")
+  const last = (plain.match(/[^.!?\n]*\?/g) ?? []).pop()
+  return !!last && /(?<![\p{L}\p{N}])(ai|who|whom|bao nhiêu|how many|how much)(?![\p{L}\p{N}])/iu.test(last)
+}
 
 type NewContradictionOptions = {
   /** Đổi mã nội bộ trong câu mới sang tên như câu đã lưu (câu đã lưu qua `nameElementIds` rồi) — so cùng một dạng. */
@@ -96,6 +101,11 @@ type NewContradictionOptions = {
    * khi áp câu trả lời thường là hệ quả của quyết định đó (cùng NFR, khác use case), không hỏi lại.
    */
   minOverlap?: number
+  /**
+   * FLF-551: câu C-5 luôn là "chỗ vừa sửa trái với chỗ khác" ⇒ luôn có lựa chọn mặc định khi model không gợi ý, kể cả CR từ cờ -
+   * không thì khung câu hỏi chỉ còn ô tự gõ.
+   */
+  alwaysChoices?: boolean
 }
 
 export type ContradictionFound = { question: string; suggestions: readonly string[]; refs?: readonly string[] }
@@ -191,7 +201,7 @@ export const newContradictions = (
     if (priorDecision(seen, { named, refs }, options.minOverlap) >= 0) continue
     seen.push({ question: named, refs })
     const suggestions = [...new Set(c.suggestions.map((s) => s.trim()).filter(Boolean))]
-    const fallback = options.fromFlag || asksForValue(c.question) ? [] : [...CONTRADICTION_CHOICES[language]]
+    const fallback = !options.alwaysChoices && (options.fromFlag || asksForValue(c.question)) ? [] : [...CONTRADICTION_CHOICES[language]]
     out.push({ question: c.question.trim(), suggestions: suggestions.length ? suggestions : fallback, ...(refs.length ? { refs } : {}) })
   }
   return out
@@ -394,15 +404,20 @@ export const answerClarification = async (cr: IChangeRequest, userId: string, an
 
 /**
  * FLF-546: người dùng gõ tự do trong ô chat lúc AI đang hỏi (trả lời gộp, đổi ý, câu mơ hồ) ⇒ lưu nguyên chữ vào vòng đang chờ
- * (`free_reply`, `answers` để `[]`) rồi chạy lại C-2 như `/answers`: rõ thì đi tiếp, thiếu / mơ hồ thì hỏi lại (trần 3 vòng
+ * (`free_reply`, `answers` để `[]`; `single`: vòng có đúng một câu và tin là câu trả lời ⇒ vào `answers` như trả lời trên thẻ, để C-5 biết
+ * mâu thuẫn đó đã được quyết - FLF-551) rồi chạy lại C-2 như `/answers`: rõ thì đi tiếp, thiếu / mơ hồ thì hỏi lại (trần 3 vòng
  * giữ nguyên), lời rút lại ⇒ `withdraw_suggested`. Vòng hỏi giữ trong lịch sử nên câu mâu thuẫn đã hỏi không bị hỏi lại.
  */
-export const freeReplyClarification = async (cr: IChangeRequest, userId: string, text: string): Promise<void> => {
+export const freeReplyClarification = async (cr: IChangeRequest, userId: string, text: string, single = false): Promise<void> => {
   assertCrStatus(cr, ["awaiting_answers"], "clarifying")
   const last = cr.clarifications[cr.clarifications.length - 1]
   if (!last) throw new ApiError(409, "CR không có câu hỏi đang chờ trả lời", "CR_INVALID_TRANSITION")
-  last.answers = []
-  last.free_reply = text.trim().slice(0, 5000)
+  const reply = text.trim().slice(0, 5000)
+  if (single && last.questions.length === 1) last.answers = [reply]
+  else {
+    last.answers = []
+    last.free_reply = reply
+  }
   cr.markModified("clarifications")
   await transitionCr(cr, "clarifying")
   await runClarify(cr, userId)

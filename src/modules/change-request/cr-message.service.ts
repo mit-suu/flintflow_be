@@ -123,7 +123,7 @@ export const handleCrMessage = async (
   const editRequest = chatAskedForEdit(result.data)
   // Đang chờ trả lời: câu trả lời / đổi ý / mơ hồ - và cả lệnh sửa gõ lúc này (đổi ý thay cho vòng hỏi) ⇒ câu trả lời tự do
   if (pending && (clarifyReply || editRequest)) {
-    await freeReplyClarification(cr, userId, text)
+    await freeReplyClarification(cr, userId, text, clarifyReply)
     return { kind: "clarified" }
   }
   // Ngoài vòng hỏi (đã có đề xuất, đang soạn…) mà người dùng muốn bỏ cả yêu cầu ⇒ FE hỏi "Huỷ CR?"; không tự huỷ, không lưu gì

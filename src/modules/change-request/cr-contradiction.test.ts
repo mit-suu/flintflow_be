@@ -8,6 +8,7 @@ import { parseResponse } from "../../shared/ai/response-parser.js"
 import { ActionType } from "../../shared/ai/ai-action.types.js"
 import { createEmptySpine } from "../spine/spine.repository.js"
 import type { Spine } from "../spine/spine.types.js"
+import { planContradictions } from "./verify.service.js"
 import { CONTRADICTION_CHOICES, WARNING_CHOICES, asksForValue, newContradictions, pickedProceed, unansweredContradictions } from "./clarify.service.js"
 import { answersText } from "./cr-context.js"
 import { clarifyRoundOf } from "./change-request.service.js"
@@ -192,5 +193,27 @@ describe("FLF-474: câu mâu thuẫn không hỏi lại khi model diễn đạt 
     expect(clarifyRoundOf({ status: "awaiting_answers", clarifications: rounds(4), amendments: [] } as never)).toEqual({ n: 4, max: 3, extra: true })
     expect(clarifyRoundOf({ status: "awaiting_answers", clarifications: rounds(4), amendments: [{ text: "x", at: new Date(), after_round: 3 }] } as never)).toEqual({ n: 1, max: 3, extra: false })
     expect(clarifyRoundOf({ status: "impact_review", clarifications: rounds(1), amendments: [] } as never)).toBeNull()
+  })
+})
+
+describe("FLF-551: câu hỏi mâu thuẫn không mất lựa chọn", () => {
+  const ask = (question: string, over: Record<string, unknown> = {}, suggestions?: string[], language: "vi" | "en" = "vi") => {
+    const [plan] = planContradictions({ clarifications: [], amendments: [], ...over } as never, [{ question, refs: [], suggestions }], undefined, language)
+    return plan.kind === "ask" ? plan.question.suggestions : null
+  }
+
+  it("C-5: câu trích 'who', nhắc 'AI', hỏi 'ai' hoặc CR từ cờ đều có lựa chọn; ưu tiên lựa chọn của model", () => {
+    expect(ask('ATT-003 ghi 36 giờ nhưng Record Attendance ghi "a lecturer who submits after 24 hours is blocked".')).toEqual(CONTRADICTION_CHOICES.vi)
+    expect(ask("Mục kiểm tra của AI vẫn ghi 24 giờ.")).toEqual(CONTRADICTION_CHOICES.vi)
+    expect(ask("Ai được sửa sau 36 giờ?", { flag_ids: ["F1"] })).toEqual(CONTRADICTION_CHOICES.vi)
+    expect(ask("The rule still says 24 hours.", {}, undefined, "en")).toEqual(CONTRADICTION_CHOICES.en)
+    expect(ask("Hai chỗ ghi khác nhau.", {}, ["Đổi cả hai thành 36 giờ", "Giữ 24 giờ ở NFR-04"])).toEqual(["Đổi cả hai thành 36 giờ", "Giữ 24 giờ ở NFR-04"])
+  })
+
+  it("asksForValue chỉ xét câu hỏi, bỏ phần trích và chữ AI", () => {
+    expect(asksForValue('Tài liệu ghi "a lecturer who submits late". Áp dụng con số nào?')).toBe(false)
+    expect(asksForValue("Phần AI chấm điểm áp dụng con số nào?")).toBe(false)
+    expect(asksForValue("UC-11 và BR-04 khác nhau. Ai được duyệt?")).toBe(true)
+    expect(asksForValue("Who approves the request?")).toBe(true)
   })
 })
