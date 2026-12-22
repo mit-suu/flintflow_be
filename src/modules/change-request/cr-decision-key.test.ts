@@ -141,9 +141,9 @@ describe("FLF-519 C-5 không hỏi lại điều đã quyết", () => {
     expect(planContradictions(cr(rounds), [{ question: "FR-2.1 ngược BR-04.", refs: ["FR-2.1", "BR-04"] }])).toEqual([{ kind: "flag" }])
   })
 
-  it("CR từ cờ ⇒ câu hỏi C-5 không gắn lựa chọn đổi / giữ", () => {
+  it("CR từ cờ ⇒ câu hỏi C-5 vẫn có lựa chọn mặc định (FLF-551: không để khung chỉ còn ô tự gõ)", () => {
     const [plan] = planContradictions(cr([], { flag_ids: ["F1"] }), [{ question: "FR-2.1 ngược BR-04.", refs: ["FR-2.1", "BR-04"] }])
-    expect(plan).toMatchObject({ kind: "ask", question: { suggestions: [] } })
+    expect(plan).toMatchObject({ kind: "ask", question: { suggestions: ["Đổi theo CR và sửa cả chỗ cũ", "Giữ như cũ, không áp dụng phần này của CR"] } })
   })
 })
 

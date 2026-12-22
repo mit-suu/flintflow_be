@@ -62,5 +62,14 @@ export const clipMaterialText = (raw: string): { text: string; truncated: boolea
   return text.length > CR_MATERIAL_MAX_CHARS ? { text: text.slice(0, CR_MATERIAL_MAX_CHARS), truncated: true } : { text, truncated: false }
 }
 
+/**
+ * FLF-517: trần ký tự giá trị một vị trí trong prompt C-4. Cũ 2500 cắt dở hầu hết chức năng (dự án thật: 51/55 chức năng > 2500,
+ * dài nhất ~4400) ⇒ model không thấy hết `normal` / `abnormal`, không dám ghi đè cả mảng nên chỉ ghi chú, vị trí "Chưa đạt".
+ * Lô ≤ `PROPOSE_BATCH` vị trí nên prompt vẫn có trần. Mục riêng dài hơn trần đi đường sửa theo dòng (`block-edits.ts`).
+ */
+export const LOCATION_VALUE_CHARS = 6000
+/** FLF-551: trần chữ của một mục riêng dài in dạng gọn (bảng thật 203 dòng ~41.000 ký tự gửi đủ); dài hơn ⇒ chỉ in dòng liên quan. */
+export const LONG_SECTION_CHARS = 60_000
+
 export const LOCATION_ID_PATTERN = /^L\d{3,}$/
 export const GROUP_ID_PATTERN = /^G\d{2,}$/

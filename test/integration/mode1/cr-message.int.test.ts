@@ -180,6 +180,9 @@ describe("FLF-546: gõ tự do lúc AI đang hỏi (awaiting_answers)", () => {
     const doc = await load()
     expect(doc.status).toBe("awaiting_answers")
     expect(doc.clarifications.map((r) => r.free_reply ?? null)).toEqual([VAGUE, null])
+    // FLF-551: vòng 2 chỉ có một câu ⇒ chữ gõ ở ô chat là câu trả lời của đúng câu đó
+    await send(REDRAW)
+    expect((await load()).clarifications[1]).toMatchObject({ answers: [REDRAW] })
   })
 
   it("câu hỏi lúc đang chờ ⇒ chỉ được trả lời; vòng hỏi + bộ đếm vòng không đổi", async () => {

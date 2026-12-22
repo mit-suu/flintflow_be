@@ -39,6 +39,21 @@ const itemKey = (item: unknown, index: number): string => {
   return typeof id === "string" ? `id=${id}` : String(index)
 }
 
+/**
+ * FLF-551: dòng bảng (mảng ô) nhận ra bằng chữ ô đầu + lần xuất hiện, không bằng vị trí: thêm / xoá một dòng làm mọi dòng sau
+ * lệch chỗ, so theo vị trí sẽ tưởng các dòng đó vừa đổi giá trị.
+ */
+const rowKeys = (rows: readonly unknown[]): string[] => {
+  const seen = new Map<string, number>()
+  return rows.map((row, i) => {
+    const first = Array.isArray(row) && typeof row[0] === "string" ? row[0].trim() : ""
+    if (!first) return itemKey(row, i)
+    const n = (seen.get(first) ?? 0) + 1
+    seen.set(first, n)
+    return `row=${first}#${n}`
+  })
+}
+
 const walk = (value: unknown, key: string, top: string, index: number | null, out: TextLeaf[]): void => {
   if (typeof value === "string") {
     const base = fieldLabel(top)
@@ -47,7 +62,8 @@ const walk = (value: unknown, key: string, top: string, index: number | null, ou
     return
   }
   if (Array.isArray(value)) {
-    value.forEach((item, i) => walk(item, `${key}[${itemKey(item, i)}]`, top, STEP_FIELDS.has(top) ? i : null, out))
+    const keys = rowKeys(value)
+    value.forEach((item, i) => walk(item, `${key}[${keys[i]}]`, top, STEP_FIELDS.has(top) ? i : null, out))
     return
   }
   if (value && typeof value === "object") {

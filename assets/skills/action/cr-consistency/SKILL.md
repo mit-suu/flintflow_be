@@ -1,7 +1,7 @@
 ---
 skill_id: cr-consistency
 kind: action
-version: 2.4.0
+version: 2.5.0
 description: Mode 1 C-5 (node 3.8) - consistency check limited to the scope a change request touches → contradictions go back to the user, other findings are yellow
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -28,7 +28,7 @@ the asked work is done; every other finding is a yellow note for the reviewer. S
 
 - CR {{cr_id}}: {{title}} - {{description}}
 - Clarification answers (when rounds disagree, the later round wins): {{answers}}
-- Proposed changes (`[L001][element path] (section)` then the element as JSON before and after, or `(comment) …`):
+- Proposed changes (`[L001][element path] (section)` then the element as JSON before and after, or only its changed lines `- before` / `+ after` when it is long, or `(comment) …`):
 {{edits}}
 - Other elements of the same sections, related elements of other sections (`[element path] (section) value`) and
   related passages of the document kept verbatim (`custom_sections[id=…] "heading"` then its sentences):
@@ -66,6 +66,10 @@ the asked work is done; every other finding is a yellow note for the reviewer. S
    proposal is written on the current draft (`before` is today's value). A gap between the description and the current
    `before` value (the description quotes an old number or name) is **not** a contradiction - compare `after` with the scope.
 
+8. A `contradiction` also carries `suggestions`: 2-3 short answers the requester can pick, in the reply language, each a concrete
+   decision naming the value or place ("Đổi cả hai chỗ thành 36 giờ", "Giữ 24 giờ ở NFR-04"). They must be different decisions, never
+   "other" or "not sure". Other rules have no `suggestions`.
+
 ## Output
 
-JSON only: `{ "findings": [ { "rule": "dangling_reference", "section_id": "fixed:2.1", "message": "…", "block_ids": [] } ] }`
+JSON only: `{ "findings": [ { "rule": "dangling_reference", "section_id": "fixed:2.1", "message": "…", "block_ids": [] }, { "rule": "contradiction", "section_id": "fixed:4.2", "message": "…", "block_ids": [], "suggestions": ["…", "…"] } ] }`
