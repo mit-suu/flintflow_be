@@ -23,6 +23,8 @@ import { expectedContentOf, partOfHeading, partsMentionedIn, skillOfPart, skillO
 import { splitInstruction } from "../../shared/utils/instruction-text.js"
 import { TemplateProfile, type HeadingMapEntry, type LayoutEntry } from "../import/template-profile.model.js"
 import { TransactionRejectedError, planTransaction } from "../spine/op-engine.js"
+import type { SectionSegments } from "../spine/segment-hash.js"
+import { syncMessageTables } from "./message-table-sync.js"
 import { retiredIds } from "../spine/change-log.js"
 import { userOpSchema, type Op } from "../spine/op.types.js"
 import * as spineRepository from "../spine/spine.repository.js"
@@ -124,6 +126,20 @@ export const fixDuplicateIds = async (spine: Spine, locations: IChangeLocation[]
   const retired = await retiredIds(projectId)
   for (const l of reassignDuplicateIds(spine, locations, retired)) {
     l.proposal!.new_text = previewAfter(spine, l.path, l.proposal!.spine_ops)
+    l.verify = null
+    l.markModified("proposal")
+    await l.save()
+  }
+}
+
+/**
+ * FLF-552: đề xuất sửa bảng thông báo của file kéo theo op `messages[]` (`message-table-sync.ts`), không thì chỗ vừa sửa mất khi in.
+ * `locations` = mọi vị trí của CR. Vị trí có op đổi phải kiểm lại.
+ */
+export const syncTableEdits = async (spine: Spine, locations: IChangeLocation[], projectId: string): Promise<void> => {
+  if (!locations.some((l) => l.conclusion === "edit" && l.path.startsWith("custom_sections["))) return
+  const profile = (await TemplateProfile.findOne({ projectId }).select("section_segments").lean()) as { section_segments?: SectionSegments[] } | null
+  for (const l of syncMessageTables(spine, profile?.section_segments ?? [], locations)) {
     l.verify = null
     l.markModified("proposal")
     await l.save()
@@ -573,6 +589,7 @@ export const runPropose = async (cr: IChangeRequest, userId: string): Promise<vo
       if (batch.length) console.warn(`[C-4] ${cr.cr_id}: model bỏ sót ${batch.map((l) => l.location_id).join(", ")} sau ${PROPOSE_ATTEMPTS} lượt - chờ sửa tay`)
     }
   }
+  await syncTableEdits(spine, locations, String(cr.projectId))
   await fixDuplicateIds(spine, locations, String(cr.projectId))
   await refreshDiagramLocations(spine, locations, aiDiagramTargets)
   await regroup(cr)
@@ -730,6 +747,8 @@ Analyst's instruction for ${loc.location_id} (${loc.owner_step ? `fix in owner s
   applyProposal(loc, spine, out, scopeKind)
   loc.manual = true
   await loc.save()
+  const all = await ChangeLocation.find({ projectId: cr.projectId, cr_id: cr.cr_id }).sort({ location_id: 1 })
+  await syncTableEdits(spine, all.map((l) => (l.location_id === loc.location_id ? loc : l)), String(cr.projectId))
   // Ô "thêm mới" (kể cả phần tử thêm lại sau khi người khác xoá): mã trùng / mã đã xoá ⇒ mã mới (FLF-307, FLF-474)
   if (isArrayPath(loc.path)) await fixDuplicateIds(spine, [loc], String(cr.projectId))
   // Đã đạt kiểm mà soạn lại một vị trí ⇒ phải kiểm lại (như sửa tay)
