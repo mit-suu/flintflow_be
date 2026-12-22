@@ -19,6 +19,7 @@ import { ChangeLocation } from "./change-location.model.js"
 import { ChangeRequest } from "./change-request.model.js"
 import type { CrStatus } from "./change-request.state.js"
 import { elementValue, isArrayPath, sha256, unchangedSince, valueText } from "./spine-location.js"
+import { isTableSyncOp } from "./message-table-sync.js"
 import { merge3 } from "../spine/concurrent-merge.js"
 import { userLabel } from "../user/user-identity.js"
 
@@ -34,7 +35,7 @@ const parse = (text: string | null | undefined): unknown => {
   }
 }
 
-const opsOf = (p: Pick<LocationProposal, "spine_ops">): Row[] => (p.spine_ops ?? []).filter(isRow)
+const opsOf = (p: Pick<LocationProposal, "spine_ops">): Row[] => (p.spine_ops ?? []).filter(isRow).filter((o) => !isTableSyncOp(o))
 
 /** Op chỉ chạm chính phần tử của vị trí (không lan sang phần tử khác). */
 const onlyTouches = (path: string, ops: Row[]): boolean =>

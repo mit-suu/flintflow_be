@@ -574,6 +574,11 @@ export const crClarifySchema = z
      * Code chỉ hỏi người dùng có huỷ CR không, không tự huỷ. Sai hình ⇒ bỏ qua.
      */
     withdraw: z.boolean().optional().catch(undefined),
+    /**
+     * FLF-552: CR chỉ thêm phần tử mới (thông báo, quy tắc…) vào một mục, không đổi phần tử có sẵn ⇒ `true`. C-3 khi đó chỉ mở
+     * chỗ thêm mới của mục, không kéo mọi phần tử cũ. Sai hình / vắng ⇒ coi như không.
+     */
+    adds_only: z.boolean().optional().catch(undefined),
     targets: z.object({
       entity_paths: z.array(z.string().min(1)).default([]),
       keywords: z.array(z.string().min(1)).default([])
