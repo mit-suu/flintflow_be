@@ -41,9 +41,10 @@ import { crDocumentLanguage, crReplyLanguage, crRequesterText, foreignTexts, isF
 import { accountLocaleOf } from "../user/account-locale.js"
 import type { UserLocale } from "../../shared/i18n/locale.js"
 import { refreshDiagramLocations } from "./diagram-location.js"
-import { fixDuplicateIds } from "./propose.service.js"
+import { fixDuplicateIds, syncTableEdits } from "./propose.service.js"
 import { elementPathOf, elementValue, isArrayPath, listElements, opElement, sectionOfElement, unchangedSince, valueText } from "./spine-location.js"
 import { structuralRequest } from "./structural-intent.js"
+import { isTableSyncOp } from "./message-table-sync.js"
 import { emptiedUseCases, unlinkedNewFunctions } from "../spine/use-case-propagation.js"
 import { elementText, hasRemoveOp } from "./location-display.js"
 import { loadOutOfScopeSections, outOfScopeKind, type OutOfScopeKind } from "./out-of-scope.js"
@@ -141,7 +142,9 @@ export const checkLocation = (
     if (p.edit_error) out.push({ rule: "block_edit_invalid", message: `Chưa ghép được đề xuất vào ${pathLabel(loc.path)}: ${p.edit_error}`, path: loc.path })
     else if (!p.spine_ops.length) out.push({ rule: "edit_without_ops", message: "Kết luận là sửa nhưng chưa có nội dung sửa" })
     else if (p.new_text !== null && p.new_text === p.old_text) out.push({ rule: "edit_no_change", message: "Đề xuất không thay đổi gì ở phần tử này" })
-    for (const el of opElements(loc)) {
+    // Op `messages[]` do code suy từ bảng thông báo (FLF-552) đi cùng vị trí của bảng, không phải AI lấn sang chỗ khác
+    const drafted = p.spine_ops.filter((o) => !isTableSyncOp(o))
+    for (const el of opElements({ proposal: { ...p, spine_ops: drafted } })) {
       if (el !== loc.path && locks.get(el) !== cr.cr_id) out.push({ rule: "op_path_not_locked", message: `Đề xuất sửa cả ${pathLabel(el)} - phần này không thuộc các vị trí của change request`, path: el })
     }
     // Vị trí "mục trống" (`arr[]`): chỉ được thêm phần tử vào đúng mảng đó, không lấn sang mảng khác
@@ -154,7 +157,7 @@ export const checkLocation = (
     } else {
       // Phần tử mới chỉ thêm từ ô "thêm mới" của đúng mục (2026-09-24: AI chèn bảng phân quyền thành mục riêng mới từ vị
       // trí tác nhân A01 / màn SCR-06 — thêm phần tử không qua khoá nên trước đây lọt kiểm)
-      for (const raw of p.spine_ops) {
+      for (const raw of drafted) {
         const path = opPath(raw)
         if (isArrayPath(path)) {
           out.push({ rule: "add_outside_slot", message: `Đề xuất thêm ${pathLabel(path)} từ ${pathLabel(loc.path)} - phần tử mới phải thêm ở ô “thêm mới” của đúng mục`, path })
@@ -618,6 +621,8 @@ export const runVerify = async (cr: IChangeRequest, userId: string): Promise<voi
   if (!record) throw new ApiError(404, "Không tìm thấy dữ liệu tài liệu của dự án.", spineRepository.SPINE_NOT_FOUND)
   const spine = stripRecord(record)
   const locations = await ChangeLocation.find({ projectId: cr.projectId, cr_id: cr.cr_id }).sort({ location_id: 1 })
+  // FLF-552: chỗ khác của CR có thể vừa đổi / bị bỏ ⇒ tính lại phần danh sách thông báo đi theo bảng
+  await syncTableEdits(spine, locations, String(cr.projectId))
   // Sửa tay / "Sửa lại" cũng có thể mang id trùng ⇒ đổi trước khi chạy khô (FLF-307)
   await fixDuplicateIds(spine, locations, String(cr.projectId))
   // Đề xuất của vị trí khác có thể đã đổi (sửa tay, "Sửa lại") ⇒ kết luận vẽ lại sơ đồ gốc tính lại trước khi kiểm (§4.13)
