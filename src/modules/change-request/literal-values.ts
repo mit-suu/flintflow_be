@@ -46,7 +46,8 @@ const NUMBER = "\\d{1,3}(?:[.,]\\d{3})+|\\d+(?:[.,]\\d+)?"
 const START = "(?<![\\p{L}\\p{N}.,-])"
 const END = "(?![\\p{L}\\p{N}])"
 const MONEY = new RegExp(`${START}(${NUMBER})\\s*(${Object.keys(MONEY_UNITS).sort((a, b) => b.length - a.length).join("|")})${END}`, "giu")
-const PHRASE = new RegExp(`${START}(${NUMBER})\\s*(${OTHER_UNITS})${END}`, "giu")
+/** FLF-551: nhận cả dạng nối tiếng Anh "24-hour", "30-minute" (trước đây bỏ sót nên CR "24 giờ" không thấy "24-hour"). */
+const PHRASE = new RegExp(`${START}(${NUMBER})(?:\\s*|-)(${OTHER_UNITS})${END}`, "giu")
 
 /** "5.000.000" / "5,000,000" ⇒ 5000000; "1,5" / "1.5" ⇒ 1.5. */
 const parseNumber = (s: string): number => (/^\d{1,3}(?:[.,]\d{3})+$/.test(s) ? Number(s.replace(/[.,]/g, "")) : Number(s.replace(",", ".")))
