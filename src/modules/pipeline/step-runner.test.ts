@@ -807,6 +807,7 @@ describe("step-runner: trạng thái lượt chạy (FLF-177 BUG-05, BUG-07, BUG
     expect(cancelled.cancelled).toBe(true)
     expect(controller.signal.aborted).toBe(true)
     expect(await run).toBeInstanceOf(ApiError)
+    expect(await getRunState(PROJECT, "S-3.1")).toMatchObject({ status: "cancelled", error: null })
 
     // Chạy lại ngay, không phải chờ hết thời gian chờ trả lời
     const { events: events2, emit: emit2 } = collectEvents()
