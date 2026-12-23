@@ -515,6 +515,9 @@ export const extractRequirementsSchema = z.object({
     .default([])
 })
 
+/** Mã phần tử phải sửa theo từng lựa chọn, song song `suggestions`; sai khuôn ⇒ bỏ (coi như không biết). */
+const suggestionEdits = z.array(z.array(z.string().trim().min(1)).max(20)).max(4).optional().catch(undefined)
+
 export const findingsSchema = z.object({
   findings: z
     .array(
@@ -526,7 +529,11 @@ export const findingsSchema = z.object({
         /** FLF-453: finding đề xuất cách sửa cho một cờ đỏ (`red_flags` của prompt rà soát) mang `ref` của cờ đó. */
         target_id: z.string().min(1).nullish(),
         /** FLF-551: lựa chọn trả lời cho mâu thuẫn C-5 (`cr-consistency`); sai khuôn ⇒ bỏ, code gắn lựa chọn mặc định. */
-        suggestions: z.array(z.string().trim().min(1)).max(4).optional().catch(undefined)
+        suggestions: z.array(z.string().trim().min(1)).max(4).optional().catch(undefined),
+        /** FLF-555: phần tử sẽ sửa nếu chọn từng lựa chọn (song song `suggestions`). */
+        suggestion_edits: suggestionEdits,
+        /** FLF-555: mã phần tử mà chữ của nó còn phải đổi thì nhận xét mới hết - C-5 gắn lỗi vào đúng phần tử này. */
+        fix_in: z.array(z.string().trim().min(1)).max(10).optional().catch(undefined)
       })
     )
     .max(30)
@@ -551,7 +558,8 @@ export const crClarifySchema = z
         z.object({
           question: z.string().trim().min(1),
           suggestions: z.array(z.string().min(1)).max(4).default([]),
-          refs: z.array(z.string().trim().min(1)).max(10).optional().catch(undefined)
+          refs: z.array(z.string().trim().min(1)).max(10).optional().catch(undefined),
+          suggestion_edits: suggestionEdits
         })
       )
       .max(5)

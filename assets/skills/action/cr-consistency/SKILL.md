@@ -1,7 +1,7 @@
 ---
 skill_id: cr-consistency
 kind: action
-version: 2.5.0
+version: 2.6.0
 description: Mode 1 C-5 (node 3.8) - consistency check limited to the scope a change request touches → contradictions go back to the user, other findings are yellow
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -69,7 +69,13 @@ the asked work is done; every other finding is a yellow note for the reviewer. S
 8. A `contradiction` also carries `suggestions`: 2-3 short answers the requester can pick, in the reply language, each a concrete
    decision naming the value or place ("Đổi cả hai chỗ thành 36 giờ", "Giữ 24 giờ ở NFR-04"). They must be different decisions, never
    "other" or "not sure". Other rules have no `suggestions`.
+   With them goes `suggestion_edits`: one list per suggestion, same order, with the codes (`FR-3.7.5`; no code ⇒ element path) of
+   **every** element whose text must change if that suggestion is picked. An element the suggestion keeps as it is, is not
+   listed, even when the suggestion names it.
+9. `fix_in`: codes (or element paths) of the elements whose text **still has to change** for the finding to go away - usually the
+   untouched element that says otherwise, not the edited one that is already right. For `request_not_met`: the elements that
+   should have been edited. Leave it out only when no existing element is concerned.
 
 ## Output
 
-JSON only: `{ "findings": [ { "rule": "dangling_reference", "section_id": "fixed:2.1", "message": "…", "block_ids": [] }, { "rule": "contradiction", "section_id": "fixed:4.2", "message": "…", "block_ids": [], "suggestions": ["…", "…"] } ] }`
+JSON only: `{ "findings": [ { "rule": "dangling_reference", "section_id": "fixed:2.1", "message": "…", "block_ids": [] }, { "rule": "contradiction", "section_id": "fixed:4.2", "message": "…", "block_ids": [], "suggestions": ["Đổi FR-3.7.5 thành tối đa 3 lần", "Giữ chạy lại không giới hạn ở NFR-27"], "suggestion_edits": [["FR-3.7.5"], ["NFR-27"]], "fix_in": ["FR-3.7.5"] } ] }`

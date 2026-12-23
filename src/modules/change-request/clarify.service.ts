@@ -109,9 +109,9 @@ type NewContradictionOptions = {
   alwaysChoices?: boolean
 }
 
-export type ContradictionFound = { question: string; suggestions: readonly string[]; refs?: readonly string[] }
+export type ContradictionFound = { question: string; suggestions: readonly string[]; refs?: readonly string[]; suggestion_edits?: readonly (readonly string[])[] }
 /** `refs` chỉ có khi biết được khoá (model trả, hoặc câu có từ 2 mã). */
-export type NewContradiction = { question: string; suggestions: string[]; refs?: string[] }
+export type NewContradiction = { question: string; suggestions: string[]; refs?: string[]; suggestion_edits?: string[][] }
 
 /** Mã phần tử trong tài liệu (`FR-3.7.5`, `NFR-27`, `UC-01`, `BR-04`) — dự phòng khi model không trả `refs`. */
 const ELEMENT_CODE = /(?<![\p{L}\p{N}-])[A-Z]{1,4}-\d+(?:\.\d+)*(?![\p{L}\p{N}])/gu
@@ -203,7 +203,15 @@ export const newContradictions = (
     seen.push({ question: named, refs })
     const suggestions = [...new Set(c.suggestions.map((s) => s.trim()).filter(Boolean))]
     const fallback = !options.alwaysChoices && (options.fromFlag || asksForValue(c.question)) ? [] : [...CONTRADICTION_CHOICES[language]]
-    out.push({ question: c.question.trim(), suggestions: suggestions.length ? suggestions : fallback, ...(refs.length ? { refs } : {}) })
+    // FLF-555: danh sách phần tử phải sửa đi theo từng lựa chọn (lựa chọn trùng đã bị bỏ ở trên); lệch số lượng ⇒ không tin
+    const listed = c.suggestion_edits?.length === c.suggestions.length ? c.suggestion_edits : undefined
+    const edits = suggestions.map((s) => normalizeRefs(listed?.[c.suggestions.findIndex((x) => x.trim() === s)] ?? []))
+    out.push({
+      question: c.question.trim(),
+      suggestions: suggestions.length ? suggestions : fallback,
+      ...(refs.length ? { refs } : {}),
+      ...(edits.some((e) => e.length) ? { suggestion_edits: edits } : {})
+    })
   }
   return out
 }
@@ -355,7 +363,8 @@ export const runClarify = async (cr: IChangeRequest, userId: string): Promise<vo
       warning_questions: contradictions.flatMap((c, i) => (warningKeys.has(questionKey(c.question)) ? [i] : [])),
       kinds: [...contradictions.map(() => "contradiction" as const), ...ambiguous.map(() => "ambiguous" as const)],
       // FLF-519: khoá quyết định của từng câu mâu thuẫn (song song `questions`; câu mơ hồ `[]`)
-      contradiction_refs: [...contradictions.map((c) => c.refs ?? []), ...ambiguous.map(() => [])]
+      contradiction_refs: [...contradictions.map((c) => c.refs ?? []), ...ambiguous.map(() => [])],
+      suggestion_edits: [...contradictions.map((c) => c.suggestion_edits ?? []), ...ambiguous.map(() => [])]
     })
     await transitionCr(cr, "awaiting_answers")
     return

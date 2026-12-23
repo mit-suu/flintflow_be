@@ -160,6 +160,8 @@ export const changeLocationDtoSchema = z.object({
     .nullable(),
   manual: z.boolean(),
   redo_count: z.number().int().min(0).max(2),
+  /** FLF-555: vì sao AI đã soạn lại đề xuất đang hiện (lỗi của lần kiểm trước); rỗng khi chưa soạn lại hoặc đã đạt kiểm. */
+  redo_reasons: z.array(z.object({ rule: z.string(), message: z.string() })).optional(),
   verify: z
     .object({
       code_ok: z.boolean(),
