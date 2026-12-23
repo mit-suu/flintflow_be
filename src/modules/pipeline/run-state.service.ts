@@ -246,7 +246,8 @@ const TERMINAL_STATUSES = ["gate", "done", "interrupted", "cancelled"] as const 
  * Cũng bỏ qua khi lượt ĐÃ kết thúc: `tracker.emit`/`tracker.stage` gọi hàm này kiểu bắn-và-quên, nên một
  * lượt touch của sự kiện cuối có thể về đích SAU `finishRun` và gia hạn lại khoá vừa nhả — bước kế tiếp
  * (hoặc chính cổng chốt) nhận "bước đang chạy ở lượt trước" và phải chờ hết TTL. Cùng lý do, lượt đã nhả khoá
- * (đang chờ trả lời) chỉ nhận cập nhật có `status` — một nhịp trễ không được giành lại khoá cho lượt chờ.
+ * (đang chờ trả lời) chỉ nhận cập nhật có `status` — một nhịp trễ không được giành lại khoá cho lượt chờ. Lượt người dùng
+ * đã huỷ thì không nhận cập nhật nào nữa.
  */
 export const touchRun = async (projectId: string, stepId: string, runId: string, patch: PatchRun = {}): Promise<boolean> => {
   const now = new Date()
@@ -259,7 +260,7 @@ export const touchRun = async (projectId: string, stepId: string, runId: string,
 
   if (useMemory()) {
     const doc = memory.get(memoryKey(projectId, stepId))
-    if (!doc || doc.run_id !== runId) return false
+    if (!doc || doc.run_id !== runId || doc.status === "cancelled") return false
     if (patch.status === undefined && ((TERMINAL_STATUSES as readonly string[]).includes(String(doc.status)) || new Date(doc.locked_until as Date).getTime() <= RELEASED.getTime())) return false
     Object.assign(doc, set)
     if (patch.appendEvent !== undefined) doc.events = [...((doc.events as unknown[]) ?? []), patch.appendEvent].slice(-MAX_KEPT_EVENTS)
@@ -267,13 +268,17 @@ export const touchRun = async (projectId: string, stepId: string, runId: string,
   }
 
   const result = await StepRun.updateOne(
-    { projectId: asObjectId(projectId), step_id: stepId, run_id: runId, ...(patch.status === undefined ? { status: { $nin: TERMINAL_STATUSES as unknown as RunStatus[] }, locked_until: { $gt: RELEASED } } : {}) },
+    { projectId: asObjectId(projectId), step_id: stepId, run_id: runId, ...(patch.status === undefined ? { status: { $nin: TERMINAL_STATUSES as unknown as RunStatus[] }, locked_until: { $gt: RELEASED } } : { status: { $ne: "cancelled" } }) },
     update
   )
   return result.matchedCount > 0
 }
 
-/** Kết thúc lượt: nhả khoá (đặt `locked_until` về quá khứ) và ghi trạng thái cuối. Lượt đã xong không còn chờ trả lời. */
+/**
+ * Kết thúc lượt: nhả khoá (đặt `locked_until` về quá khứ) và ghi trạng thái cuối. Lượt đã xong không còn chờ trả lời.
+ * Lượt người dùng đã huỷ giữ nguyên `cancelled`: chính lượt bị ngắt còn chạy tới đây với lỗi của lệnh ngắt, ghi đè thì mở
+ * lại trang thấy "hệ thống gặp lỗi" cho một việc họ tự dừng.
+ */
 export const finishRun = async (projectId: string, stepId: string, runId: string, status: RunStatus, patch: PatchRun = {}): Promise<void> => {
   const set: Record<string, unknown> = { status, last_event_at: new Date(), locked_until: RELEASED, pending_answer: null }
   for (const key of ["stage", "detail_vi", "questions", "gate_payload", "phase_gate", "error"] as const) {
@@ -285,9 +290,9 @@ export const finishRun = async (projectId: string, stepId: string, runId: string
     status !== "interrupted" ? null : isAiErrorCode(patch.error?.code) ? "ai_error" : patch.error?.code === CREDIT_ERROR_CODE ? "credits" : null
   if (useMemory()) {
     const doc = memory.get(memoryKey(projectId, stepId))
-    if (doc && doc.run_id === runId) Object.assign(doc, set)
+    if (doc && doc.run_id === runId && doc.status !== "cancelled") Object.assign(doc, set)
   } else {
-    await StepRun.updateOne({ projectId: asObjectId(projectId), step_id: stepId, run_id: runId }, { $set: set })
+    await StepRun.updateOne({ projectId: asObjectId(projectId), step_id: stepId, run_id: runId, status: { $ne: "cancelled" } }, { $set: set })
   }
   unregisterAbort(runId)
 }
@@ -422,7 +427,7 @@ export const cancelRun = async (projectId: string, stepId: string, runId?: strin
 
   activeAborts.get(current.run_id)?.abort(RUN_CANCELLED_REASON)
   unregisterAbort(current.run_id)
-  const cancelled = { status: "cancelled" as RunStatus, last_event_at: new Date(), locked_until: RELEASED, questions: null, pending_answer: null }
+  const cancelled = { status: "cancelled" as RunStatus, last_event_at: new Date(), locked_until: RELEASED, questions: null, pending_answer: null, error: null, paused_reason: null }
   if (useMemory()) {
     const doc = memory.get(memoryKey(projectId, stepId))
     if (doc) Object.assign(doc, cancelled)

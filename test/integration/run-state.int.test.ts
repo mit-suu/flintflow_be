@@ -48,6 +48,19 @@ describe("run-state qua HTTP (BUG-05, BUG-07)", () => {
     expect(active.step_id).toBe("S-3.1")
   })
 
+  it("huỷ xong thì lượt bị ngắt ghi trạng thái cuối trễ không đè được ⇒ mở lại trang không thấy lỗi", async () => {
+    const seeded = await seedFixture("minimal")
+    const client = api(seeded)
+    const run = await acquireRun(seeded.projectId, "S-3.1", { sessionId: seeded.sessionId, by: seeded.userId })
+    expect((await client.post("/steps/S-3.1/cancel")).body.data).toMatchObject({ cancelled: true })
+
+    await finishRun(seeded.projectId, "S-3.1", run.run_id, "interrupted", { error: { code: "AI_PROVIDER_ERROR", message: "Lượt chạy đã bị huỷ." } })
+    expect(await touchRun(seeded.projectId, "S-3.1", run.run_id, { status: "gate", stage: "gate" })).toBe(false)
+
+    expect((await client.get("/steps/S-3.1/run-state")).body.data).toMatchObject({ status: "cancelled", error: null })
+    expect((await client.get("/run-state/active")).body.data).toBeNull()
+  })
+
   it("BF §3.2: câu hỏi đang chờ treo ở người khởi động lượt — run-state trả by/by_name; người khác /answer ⇒ 403 STEP_NOT_REQUESTER", async () => {
     const seeded = await seedFixture("minimal")
     const run = await acquireRun(seeded.projectId, "S-3.1", { sessionId: seeded.sessionId, by: seeded.userId })
