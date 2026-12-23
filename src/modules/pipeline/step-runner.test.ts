@@ -2571,6 +2571,40 @@ describe("FLF-260: runPhase - ngôn ngữ đi qua phỏng vấn đầu giai đo�
     expect(said).toEqual(["Mình hỏi nhanh một câu.", NO_QUESTION_ACK_EN])
   })
 
+  it("lượt hỏi gộp báo việc đang làm: stage intake, stage ask, rồi answer_needed; run-state giữ đúng chuỗi đó", async () => {
+    seedB1()
+    const question = [{ question: "Bệnh nhân đặt lịch thế nào?", options: [], topic_key: "current_booking" }] as never as ElicitOutput["questions"]
+    const t = tracked({ reply: "Mình hỏi nhanh một câu.", questions: question }, "Đã rõ.")
+    let duringChat: Awaited<ReturnType<typeof getRunState>> = null
+    const elicitExecutor = async (input: AiActionInput) => {
+      if ((input.promptVariables as Record<string, unknown>).chat_turn) duringChat = await getRunState(PROJECT, "B-1")
+      return (t.elicitExecutor as unknown as (i: AiActionInput) => Promise<AiActionResult<ElicitOutput>>)(input)
+    }
+    const { events, emit } = collectEvents()
+    const run = runPhase(PROJECT, "B-1", SESSION, USER, emit, { elicitExecutor: elicitExecutor as never, draftExecutor: t.draftExecutor })
+    await waitForCount(events, "answer_needed", 1)
+    const kinds = events.filter((e) => "step_id" in e && e.step_id === "B-1").map((e) => (e.type === "stage" ? `stage ${e.stage}` : e.type))
+    expect(kinds).toEqual(["stage intake", "stage ask", "elicit", "answer_needed"])
+    submitAnswer(PROJECT, "B-1", SESSION, { answers: [], message: "Qua điện thoại" })
+    await run
+
+    // Tải lại trang lúc AI đang đọc tin: lượt đang chạy, không còn thẻ hỏi cũ, việc cuối là đã nhận câu trả lời
+    const state = duringChat as Awaited<ReturnType<typeof getRunState>>
+    expect(state).toMatchObject({ status: "running", stage: "ask", questions: null })
+    expect((state?.events as StepEvent[]).map((e) => (e.type === "stage" ? `stage ${e.stage}` : e.type))).toEqual(["stage intake", "stage ask", "answer_needed", "answer_received"])
+    expect(t.calls.filter((c) => c.kind === "interview" || c.kind === "chat")).toHaveLength(2)
+  })
+
+  it("giai đoạn bỏ qua lượt hỏi gộp ⇒ không có stage nào mang mã giai đoạn", async () => {
+    seedB1()
+    db.sessions[0]!.messages = [{ role: "ai", content: "Đã hỏi", step: "B-1", createdAt: new Date() }]
+    const t = tracked()
+    const { events, emit } = collectEvents()
+    await runPhase(PROJECT, "B-1", SESSION, USER, emit, { elicitExecutor: t.elicitExecutor, draftExecutor: t.draftExecutor })
+    expect(t.calls.some((c) => c.kind === "interview")).toBe(false)
+    expect(events.filter((e) => e.type === "stage" && e.step_id === "B-1")).toEqual([])
+  })
+
   it("FLF-398: đính kèm tệp khi trả lời lượt hỏi gộp B-1 ⇒ lượt chat nhận tài liệu tải sau lúc hỏi", async () => {
     seedB1()
     vi.mocked(buildDocumentContext).mockClear()
