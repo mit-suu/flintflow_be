@@ -29,6 +29,7 @@ import { isSystemChangeActor } from "../doc-version/doc-version.constants.js"
 import type { CrRecordSummary } from "../change-request/change-request.model.js"
 import { changeKindOf, crRecordDescription, crRowDescription, type ChangeKind } from "./cr-record.js"
 import { diagramErrorMarker } from "./diagram-placeholder.js"
+import { triggerText } from "../import/spec-fields.js"
 import { matchTableHeader } from "../import/table-header-dictionary.js"
 import { loadStepRegistry } from "../pipeline/step-registry.js"
 import {
@@ -545,7 +546,7 @@ const nonScreenFunctions = (spine: Spine, ctx: SectionRenderContext): Block[] =>
         case "feature_id":
           return featureName(f.feature_id)
         case "trigger":
-          return f.trigger
+          return triggerText(f.trigger)
         case "description":
           return f.description
         case "priority":
@@ -558,7 +559,7 @@ const nonScreenFunctions = (spine: Spine, ctx: SectionRenderContext): Block[] =>
   }
   const fns = spine.functions.filter((f) => f.screen_id === null && !isTemplateSlotName(f.name))
   if (fns.length === 0) return []
-  return [tableBlock(["Name", "Trigger", "Description"], fns.map((f) => [f.name, f.trigger, f.description]), pathsOf("functions", fns))]
+  return [tableBlock(["Name", "Trigger", "Description"], fns.map((f) => [f.name, triggerText(f.trigger), f.description]), pathsOf("functions", fns))]
 }
 
 /** Đoạn mô tả dưới hình state machine của một entity: điểm bắt đầu, điểm kết thúc, số trạng thái / chuyển trạng thái. */
@@ -751,7 +752,7 @@ const fptFunctionDetail = (spine: Spine, functionId: string, ctx: SectionRenderC
     heading("Function trigger", 4),
     ...subItems([
       { label: "Navigation path", value: screen ? navigationPath(spine, screen.id, na) : na },
-      { label: "Timing frequency", value: fn.trigger }
+      { label: "Timing frequency", value: triggerText(fn.trigger) }
     ], na),
     heading("Function description", 4),
     ...subItems([
@@ -778,7 +779,7 @@ const legacyFunctionDetail = (spine: Spine, functionId: string, ctx: SectionRend
   const fn = spine.functions.find((f) => f.id === functionId)
   if (!fn) return []
   const blocks: Block[] = []
-  if (fn.trigger) blocks.push(labeled("Trigger", fn.trigger))
+  if (fn.trigger) blocks.push(labeled("Trigger", triggerText(fn.trigger)))
   if (fn.description) blocks.push(labeled("Description", fn.description))
   if (fn.normal.length > 0) blocks.push(heading("Normal Flow", 4), numberedList(fn.normal))
   if (fn.abnormal.length > 0) blocks.push(heading("Abnormal Flow", 4), numberedList(fn.abnormal))
