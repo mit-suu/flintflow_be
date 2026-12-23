@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { FUNCTION_LABELS, USE_CASE_LABELS, flowSteps, functionSpecValue, readSpecLines, screenRefOf, sentences, useCaseSpecValue, type SpecSource } from "./spec-fields.js"
+import { FUNCTION_LABELS, USE_CASE_LABELS, flowSteps, functionSpecValue, readSpecLines, screenRefOf, sentences, triggerText, useCaseSpecValue, type SpecSource } from "./spec-fields.js"
 
 const para = (block_id: string, text: string, kind = "list_item"): SpecSource => ({ block_id, kind, text })
 
@@ -61,6 +61,20 @@ describe("readSpecLines + functionSpecValue (FLF-252)", () => {
     expect(value("Navigation path: Home > Grades > Grade Entry", "Timing frequency: On demand.").screen_id).toBe("Grade Entry")
     expect(value("Navigation path: N/A").screen_id).toBeUndefined()
     expect(value("Navigation path: N/A", "Interface: N/A").screen_id).toBeUndefined()
+  })
+
+  it("chức năng chạy nền: \"Navigation path: N/A\" không lọt vào trigger; mọi dòng N/A ⇒ một \"N/A\"", () => {
+    const trigger = (...lines: string[]) => functionSpecValue(readSpecLines(lines.map((t, i) => para(`B${i}`, t)), FUNCTION_LABELS).values).trigger
+    expect(trigger("Navigation path: N/A", "Timing frequency: Every night, after the day's attendance is final.")).toBe("Every night, after the day's attendance is final.")
+    expect(trigger("Đường dẫn điều hướng: Không có", "Kích hoạt: Mỗi đêm.")).toBe("Mỗi đêm.")
+    expect(trigger("Navigation path: Home > Grades", "Timing frequency: On demand.")).toBe("Home > Grades; On demand.")
+    expect(trigger("Navigation path: N/A", "Timing frequency: N/A")).toBe("N/A")
+  })
+
+  it("triggerText: chỉ bỏ đoạn \"không có\" đứng đầu", () => {
+    expect(triggerText("N/A; Mỗi đêm; theo yêu cầu.")).toBe("Mỗi đêm; theo yêu cầu.")
+    expect(triggerText("None of the jobs is running; retry.")).toBe("None of the jobs is running; retry.")
+    expect(triggerText("")).toBe("")
   })
 
   it("FLF-518 screenRefOf: tên màn trơn từ câu Interface", () => {
