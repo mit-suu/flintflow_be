@@ -152,6 +152,22 @@ describe("huỷ lượt", () => {
     await expect(acquireRun(PROJECT, STEP)).resolves.toMatchObject({ status: "running" })
   })
 
+  it("lượt bị ngắt kết thúc sau khi huỷ ⇒ vẫn là đã huỷ, không thành gián đoạn vì lỗi; mở lại trang không còn lượt nào", async () => {
+    const run = await acquireRun(PROJECT, STEP)
+    await cancelRun(PROJECT, STEP)
+    await finishRun(PROJECT, STEP, run.run_id, "interrupted", { error: { code: "AI_PROVIDER_ERROR", message: "Lượt chạy đã bị huỷ." } })
+    expect(await touchRun(PROJECT, STEP, run.run_id, { status: "gate", stage: "gate" })).toBe(false)
+    expect(await getRunState(PROJECT, STEP)).toMatchObject({ status: "cancelled", error: null, paused_reason: null })
+    expect(await getActiveRun(PROJECT)).toBeNull()
+  })
+
+  it("lượt bị ngắt kịp ghi lỗi trước khi lệnh huỷ ghi ⇒ lệnh huỷ xoá lỗi đó", async () => {
+    const run = await acquireRun(PROJECT, STEP)
+    await touchRun(PROJECT, STEP, run.run_id, { error: { code: "UNKNOWN", message: "x" } })
+    await cancelRun(PROJECT, STEP)
+    expect(await getRunState(PROJECT, STEP)).toMatchObject({ status: "cancelled", error: null })
+  })
+
   it("huỷ khi không có lượt nào ⇒ cancelled = false", async () => {
     expect(await cancelRun(PROJECT, "S-1.1")).toEqual({ cancelled: false, run_id: null })
   })
