@@ -10,6 +10,7 @@
  * §4.13: vị trí sơ đồ gốc (`found_by: diagram`) không gửi AI — code kết luận sau cùng (`diagram-location.ts`).
  */
 
+import { leftUnedited, requiredEdits } from "./answer-edits.js"
 import { ActionType } from "../../shared/ai/ai-action.types.js"
 import { ApiError } from "../../shared/utils/api-error.js"
 import { Mode1Error } from "../import/mode1.errors.js"
@@ -215,7 +216,12 @@ export const rowRelevance = (cr: Pick<IChangeRequest, "title" | "description" | 
   return (row) => literalValues(row).some((l) => values.has(l.folded)) || words.some((w) => row.toLowerCase().includes(w))
 }
 
-type LongSectionOptions = { relevant?: (text: string) => boolean; limit?: number }
+type LongSectionOptions = {
+  relevant?: (text: string) => boolean
+  limit?: number
+  /** FLF-555: câu trả lời đã chọn đòi sửa vị trí này. */
+  requiredAnswer?: string
+}
 
 export const locationPromptText = (
   spine: Spine,
@@ -255,7 +261,10 @@ export const locationPromptText = (
   const suggested = mine.length ? `\n  Requester's previewed ops for this location (suggestion): ${JSON.stringify(mine)}` : ""
   // C-4: BA đã chọn "Vẫn làm" sau cảnh báo ⇒ soạn theo yêu cầu, không cảnh báo lại
   const proceed = l.kept_intent ? "\n  The requester read your warning for this location and chose to proceed: draft the edit as asked, never warn again here." : ""
-  return `[${l.location_id}] ${l.path} (section: ${section}; ${why})\n  ${value}${how}${suggested}${proceed}${outOfScopeNote(outOfScope)}${failed}${count}`
+  const required = longSection.requiredAnswer
+    ? `\n  REQUIRED EDIT: the requester picked the answer "${longSection.requiredAnswer}", which changes this element. Conclude \`edit\` and make its text follow that answer; \`not_related\` is not accepted here.`
+    : ""
+  return `[${l.location_id}] ${l.path} (section: ${section}; ${why})\n  ${value}${how}${suggested}${required}${proceed}${outOfScopeNote(outOfScope)}${failed}${count}`
 }
 
 /**
@@ -513,7 +522,8 @@ export const runPropose = async (cr: IChangeRequest, userId: string): Promise<vo
   let locations = await ChangeLocation.find({ projectId: cr.projectId, cr_id: cr.cr_id }).sort({ location_id: 1 })
   const outOfScope = await loadOutOfScopeSections(String(cr.projectId))
   const relevant = rowRelevance(cr)
-  const promptOf = (l: IChangeLocation, limit?: number) => locationPromptText(spine, l, cr.seed?.ops ?? [], outOfScopeKind(spine, l, outOfScope), countAfter, { relevant, limit })
+  const required = new Map(requiredEdits(cr, spine).map((r) => [r.path, r.answer]))
+  const promptOf = (l: IChangeLocation, limit?: number) => locationPromptText(spine, l, cr.seed?.ops ?? [], outOfScopeKind(spine, l, outOfScope), countAfter, { relevant, limit, requiredAnswer: required.get(l.path) })
 
   // FLF-318: CR thêm / xoá use case ⇒ soạn trọn lô một lượt như chat trước baseline (luật 3e / 3g), vị trí còn
   // lại đề xuất theo lô như dưới. Hết credit ⇒ dừng như C-4.
@@ -584,8 +594,10 @@ export const runPropose = async (cr: IChangeRequest, userId: string): Promise<vo
           await loc.save()
         }
         aiDiagramTargets.push(...(result.data.diagram_targets ?? []).map((t) => ({ element_id: t.element_id, target: t.target, reason: t.reason })))
-        batch = batch.filter((l) => !matched.has(l))
+        // FLF-555: đáp án đòi sửa mà AI vẫn để nguyên ⇒ hỏi lại riêng chỗ đó ngay, trước khi người dùng thấy đề xuất
+        batch = batch.filter((l) => !matched.has(l) || (required.has(l.path) && leftUnedited(l)))
       }
+      batch = batch.filter((l) => l.conclusion === null)
       if (batch.length) console.warn(`[C-4] ${cr.cr_id}: model bỏ sót ${batch.map((l) => l.location_id).join(", ")} sau ${PROPOSE_ATTEMPTS} lượt - chờ sửa tay`)
     }
   }
@@ -746,6 +758,8 @@ Analyst's instruction for ${loc.location_id} (${loc.owner_step ? `fix in owner s
   // FLF-375: "AI soạn lại trên nội dung hiện tại" sau màn so sánh 3 cột ⇒ đề xuất mới chụp nội dung hiện tại, hết xung đột
   applyProposal(loc, spine, out, scopeKind)
   loc.manual = true
+  // Bản mới do chính người dùng yêu cầu ⇒ lý do AI tự soạn lại trước đó không còn đúng
+  loc.redo_reasons = []
   await loc.save()
   const all = await ChangeLocation.find({ projectId: cr.projectId, cr_id: cr.cr_id }).sort({ location_id: 1 })
   await syncTableEdits(spine, all.map((l) => (l.location_id === loc.location_id ? loc : l)), String(cr.projectId))

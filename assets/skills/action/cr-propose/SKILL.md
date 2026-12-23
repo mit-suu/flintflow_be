@@ -1,7 +1,7 @@
 ---
 skill_id: cr-propose
 kind: action
-version: 2.15.0
+version: 2.16.0
 description: Mode 1 C-4 - for every affected Spine element conclude edit | comment | not_related and propose the Spine ops
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -87,7 +87,7 @@ and keep every other field exactly as it is - each changed field is a revision t
 9. **Contradiction answered** (an answer to a question quoting the CR against existing content): "change it to follow
    the CR" ⇒ also edit the old element / passage that said otherwise so the document no longer says both (a passage
    kept verbatim: set that `custom_sections` element's `blocks`, changing only the conflicting sentence); when no op
-   can express it, conclude `comment` naming the passage to fix. "keep it as it is" ⇒ do not change that content.
+   can express it, conclude `comment` naming the passage to fix. "keep it as it is" ⇒ do not change that content. A location marked **REQUIRED EDIT** is one the picked answer changes: always `edit` it so its text says what the answer says.
 10. **Language.** All new or changed text - values in `spine_ops`, `reason`, `comment_text`, `assumptions` - is in the
     *Document language* above, matching the language and terms the element's current value and the glossary already
     use (a Vietnamese document gets a Vietnamese step "Sau khi GVCN lưu điểm danh, …", never an English one "After the
