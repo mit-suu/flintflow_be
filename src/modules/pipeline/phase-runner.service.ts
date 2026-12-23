@@ -15,7 +15,7 @@
  * cổng chốt rơi đúng vào S-5.5 của màn đó (Phases §6.2).
  */
 
-import { runStep, defaultStepRunnerDeps, recordUserMessage, B0_FIELD_STEPS, type Emit, type GateResolution, type StepRunnerDeps } from "./step-runner.service.js"
+import { runStep, defaultStepRunnerDeps, recordUserMessage, B0_FIELD_STEPS, createTracker, type Emit, type GateResolution, type RunTracker, type StepRunnerDeps } from "./step-runner.service.js"
 import { ChatSession, type IChatMessage } from "../project/chat-session.model.js"
 import { addendumForUnit, assumptionsForPrompt, loadConversationVariables, projectStep, sectionsFedBy, settledProjection } from "./context-projection.js"
 import { mergeStepDocumentQueries, stepDocumentQuery } from "./step-document-query.js"
@@ -250,12 +250,18 @@ export const resumePhaseInterview = async (
   const message = payload.message?.trim()
   // Chiếm khoá để hai `/answer` cùng lúc không ghi hai lần (lượt sau 409)
   const run = await acquireRun(projectId, unit, { sessionId: pending.session_id, by: userId, stage: "ask", detail_vi: message ? "Đang đọc tin nhắn của bạn" : `Đã nhận ${answers.length} câu trả lời` })
+  // Không còn SSE: sự kiện chỉ vào run-state (FE hỏi lại mỗi nhịp), nhịp `beat` giữ khoá suốt lượt gọi AI
+  const tracker = createTracker(projectId, unit, run.run_id, () => undefined)
   try {
+    const received: StepEvent = { type: "answer_received", step_id: unit, count: answers.length }
+    await tracker.save({ appendEvent: { ...received, at: new Date().toISOString() } })
     if (message) {
       const d: StepRunnerDeps = { ...defaultStepRunnerDeps(), ...deps }
       // FLF-260: tin chat là chữ user gõ ⇒ đoán ngôn ngữ trả lời; mơ hồ ⇒ ngôn ngữ phiên (lượt chạy tiếp không có ngôn ngữ đang dùng)
       const language = await replyLanguageAfterMessage({ projectId, sessionId: pending.session_id, userId, message }, d.replyLanguage)
-      const { reply, remaining } = await interviewChatTurn(projectId, unit, pending.session_id, userId, d, pending.asked, payload, message, language, pending.reply ?? "", pending.asked_at)
+      const { reply, remaining } = await tracker.beat("ask", () =>
+        interviewChatTurn(projectId, unit, pending.session_id, userId, d, pending.asked, payload, message, language, pending.reply ?? "", pending.asked_at)
+      )
       if (remaining.length > 0) {
         const { questions } = shapeQuestions(remaining)
         const elicit: StepEvent = { type: "elicit", step_id: unit, delta: reply }
@@ -360,12 +366,13 @@ const runPhaseInterview = async (
   }))].filter((field) => field !== SYSTEM_NAME_FIELD)
   if (missing.length === 0) return "skipped"
 
-  const run = await acquireRun(projectId, unit, { sessionId, by: userId, stage: "ask", detail_vi: userMessage ? "Đọc tin nhắn của bạn và tài liệu để trả lời" : "Xem giai đoạn này còn thiếu gì để hỏi bạn" })
+  const run = await acquireRun(projectId, unit, { sessionId, by: userId, stage: "intake" })
+  const tracker = createTracker(projectId, unit, run.run_id, emit)
   if (deps.abort) registerAbort(run.run_id, deps.abort)
   let outcome: InterviewOutcome | null = null
   let caughtErr: unknown = null
   try {
-    outcome = await askPhaseInterview(projectId, unit, sessionId, userId, emit, deps, spine, missing, run.run_id, replyLanguage, userMessage)
+    outcome = await askPhaseInterview(projectId, unit, sessionId, userId, emit, deps, spine, missing, tracker, replyLanguage, userMessage)
     return outcome
   } catch (err) {
     caughtErr = err
@@ -390,45 +397,50 @@ const askPhaseInterview = async (
   deps: StepRunnerDeps,
   spine: Spine,
   missing: string[],
-  runId: string,
+  tracker: RunTracker,
   replyLanguage: ReplyLanguage,
   userMessage?: string
 ): Promise<InterviewOutcome> => {
+  tracker.stage("intake", { detail_vi: "Đọc dữ liệu dự án" })
   const conversation = await loadConversationVariables(sessionId, spine)
+  // FLF-292: lượt hỏi gộp thấy tài liệu upload ⇒ chỉ hỏi điều tài liệu chưa có. Đọc trước khi báo "ask" để mỗi việc báo đúng lúc
+  const documents = (await unitDocuments(projectId, spine, unit, { userMessage })) || "(none)"
   // Fast path (FLF-234): đây là lượt hỏi DUY NHẤT của giai đoạn ⇒ thấy việc của mọi bước, hỏi nhiều/ít theo mức độ quan trọng
   const fast = FAST_PATH_PHASES.has(unit)
   const budget = fast ? interviewBudget(spine.project.stakes) : PROMPT_QUESTIONS_PER_TURN
   const reservedId = await meter.reserveCall(projectId, userId, unit, "elicit")
+  tracker.stage("ask", { detail_vi: userMessage ? "Đọc tin nhắn của bạn và tài liệu để trả lời" : "Xem giai đoạn này còn thiếu gì để hỏi bạn" })
   let result
   try {
-    result = await deps.elicitExecutor(
-      {
-        promptVariables: {
-          step_id: unit,
-          step_name: `Phỏng vấn đầu giai đoạn ${unit}`,
-          phase_interview: true,
-          max_questions: budget,
-          fast_path: fast,
-          missing,
-          pending_questions: [],
-          // FLF-472: giai đoạn thường vẫn thấy quy tắc cấp cao + phạm vi 1.0 đã chốt (trước đây `{}` ở S-* ⇒ hỏi lại 4 giờ / 10 năm)
-          projection: fast ? interviewProjection(spine, unit) : unit.startsWith("S-") ? settledProjection(spine) : {},
-          addendum: addendumForUnit(spine, unit),
-          // FLF-358: giả định còn mở của giai đoạn
-          assumptions: assumptionsForPrompt(spine, unit),
-          content_guidance: fast ? interviewGuidance(spine, unit) : "",
-          // FLF-292: lượt hỏi gộp thấy tài liệu upload ⇒ chỉ hỏi điều tài liệu chưa có
-          documents: (await unitDocuments(projectId, spine, unit, { userMessage })) || "(none)",
-          decisions: ledgerForPrompt(spine),
-          // FLF-221: user mở giai đoạn bằng một tin chat — lượt hỏi gộp phải thấy điều user vừa nói. FLF-232: kèm đuôi hội
-          // thoại của các bước trước, để sang giai đoạn mới AI nối mạch thay vì chào lại.
-          ...conversation,
-          user_message: userMessage ?? "(tự động - hỏi gộp đầu giai đoạn)"
+    result = await tracker.beat("ask", () =>
+      deps.elicitExecutor(
+        {
+          promptVariables: {
+            step_id: unit,
+            step_name: `Phỏng vấn đầu giai đoạn ${unit}`,
+            phase_interview: true,
+            max_questions: budget,
+            fast_path: fast,
+            missing,
+            pending_questions: [],
+            // FLF-472: giai đoạn thường vẫn thấy quy tắc cấp cao + phạm vi 1.0 đã chốt (trước đây `{}` ở S-* ⇒ hỏi lại 4 giờ / 10 năm)
+            projection: fast ? interviewProjection(spine, unit) : unit.startsWith("S-") ? settledProjection(spine) : {},
+            addendum: addendumForUnit(spine, unit),
+            // FLF-358: giả định còn mở của giai đoạn
+            assumptions: assumptionsForPrompt(spine, unit),
+            content_guidance: fast ? interviewGuidance(spine, unit) : "",
+            documents,
+            decisions: ledgerForPrompt(spine),
+            // FLF-221: user mở giai đoạn bằng một tin chat — lượt hỏi gộp phải thấy điều user vừa nói. FLF-232: kèm đuôi hội
+            // thoại của các bước trước, để sang giai đoạn mới AI nối mạch thay vì chào lại.
+            ...conversation,
+            user_message: userMessage ?? "(tự động - hỏi gộp đầu giai đoạn)"
+          },
+          replyLanguage
         },
-        replyLanguage
-      },
-      projectId,
-      userId
+        projectId,
+        userId
+      )
     )
   } catch (err) {
     await meter.releaseCall(reservedId)
@@ -474,7 +486,7 @@ const askPhaseInterview = async (
     const answerNeeded: StepEvent = { type: "answer_needed", step_id: unit, questions: shown }
     try {
       emit(answerNeeded)
-      await touchRun(projectId, unit, runId, {
+      await tracker.save({
         status: "waiting_answer",
         stage: "ask",
         detail_vi: `Chờ bạn trả lời ${shown.length} câu`,
@@ -507,7 +519,17 @@ const askPhaseInterview = async (
     }
     const message = payload.message?.trim()
     const cardAnswers = payload.answers.filter((a) => indexOfQuestion(pending, a.question_id) >= 0)
-    emit({ type: "answer_received", step_id: unit, count: cardAnswers.length })
+    // Lưu trước khi phát: tải lại trang lúc AI đang đọc câu trả lời thấy đúng việc đang làm, không thấy lại thẻ đã trả lời
+    const received: StepEvent = { type: "answer_received", step_id: unit, count: cardAnswers.length }
+    await tracker.save({
+      status: "running",
+      stage: "ask",
+      questions: null,
+      pending_answer: null,
+      detail_vi: message ? "Đang đọc tin nhắn của bạn" : `Đã nhận ${cardAnswers.length} câu trả lời`,
+      appendEvent: { ...received, at: new Date().toISOString() }
+    })
+    emit(received)
     if (!message) {
       // FLF-355: thẻ chỉ mang nhóm câu của lượt này; nhóm khác loại hỏi tiếp ngay sau, không gọi model
       await recordInterviewAnswers(projectId, unit, sessionId, userId, reply, pending, cardAnswers)
@@ -523,7 +545,9 @@ const askPhaseInterview = async (
     }
     // FLF-260: tin chat là chữ user gõ ⇒ đoán lại ngôn ngữ trả lời (rõ ⇒ đổi và ghi lên phiên; mơ hồ ⇒ giữ)
     language = await replyLanguageAfterMessage({ projectId, sessionId, userId, message }, language)
-    const turn = await interviewChatTurn(projectId, unit, sessionId, userId, deps, pending, payload, message, language, reply, askedAt)
+    const turn = await tracker.beat("ask", () =>
+      interviewChatTurn(projectId, unit, sessionId, userId, deps, pending, payload, message, language, reply, askedAt)
+    )
     if (turn.reply) emit({ type: "elicit", step_id: unit, delta: turn.reply })
     if (turn.remaining.length === 0) return "answered"
     pending = turn.remaining
