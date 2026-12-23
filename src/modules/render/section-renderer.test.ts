@@ -325,22 +325,6 @@ describe("renderSection - fixed sections", () => {
     expect(table.type === "table" && table.rows[0][0]).toEqual([{ text: "Nightly Aggregate" }])
   })
 
-  it("Spine nhập trước đây còn trigger \"N/A; …\" ⇒ bảng 3.1.4 và mục chức năng in không có \"N/A; \"", () => {
-    const s = spine()
-    s.functions.find((f) => f.id === "FN02")!.trigger = "N/A; Every night."
-    const listed = { nonScreenFunctionIds: new Set(["FN02"]), nonScreenHeader: ["Name", "Trigger", "Description"] }
-    const printed = [
-      renderSection(s, "fixed:3.1.4", ctx({ number: "3.1.4" })),
-      renderSection(s, "fixed:3.1.4", ctx({ number: "3.1.4", ...listed })),
-      renderSection(s, "function:FN02", ctx({ number: "3.3.1" })),
-      renderSection(s, "function:FN02", ctx({ number: "3.3.1", functionLayout: "fpt" }))
-    ].map((section) => JSON.stringify(section.blocks))
-    for (const text of printed) {
-      expect(text).toContain('"Every night."')
-      expect(text).not.toContain("N/A; ")
-    }
-  })
-
   it("FLF-411: chức năng khung của mẫu (<<Function Name 1>>) không in ở bảng 3.1.4", () => {
     const s = spine()
     const slot = { ...s.functions.find((f) => f.screen_id === null)!, id: "FR-3.2.1", name: "<<Function Name 1>>" }

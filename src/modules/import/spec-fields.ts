@@ -163,15 +163,6 @@ export const lastNavigationStep = (value: string): string => {
 /** Giá trị "không có" của mẫu (chức năng chạy nền không có màn). */
 const NOT_APPLICABLE = /^(?:n\/?a|none|không có|-)$/i
 
-/** Các đoạn "không có" đứng đầu trigger ghép ("N/A; Every night…"), khi sau chúng còn chữ khác. */
-const LEADING_NOT_APPLICABLE = /^(?:\s*(?:n\/?a|none|không có|-)\s*;)+\s*(?=\S)/i
-
-/**
- * Trigger không kèm "N/A" của dòng "Navigation path" (chức năng chạy nền không có màn): "N/A; Every night" ⇒ "Every night".
- * Chỉ có "N/A" ⇒ giữ nguyên. Dùng lúc nhập và lúc in (Spine nhập trước đây còn giữ giá trị ghép).
- */
-export const triggerText = (trigger: string): string => trigger.replace(LEADING_NOT_APPLICABLE, "")
-
 const BR_CODE = /\bBR[-_ ]?\d{1,4}\b/gi
 /** Câu bắt đầu bằng mã quy tắc ("BR-11: …") — đã thành `business_rule_ids`, không lặp lại thành kiểm tra. */
 const STARTS_WITH_BR = /^BR[-_ ]?\d{1,4}\b/i
@@ -184,7 +175,7 @@ export const functionSpecValue = (values: Map<string, string[]>): Record<string,
   const out: Record<string, unknown> = {}
   const get = (f: string) => values.get(f) ?? []
   const trigger = [...get("navigation_path"), ...get("trigger")]
-  if (trigger.length) out.trigger = triggerText(trigger.join("; "))
+  if (trigger.length) out.trigger = trigger.join("; ")
   if (get("description").length) out.description = get("description").join("\n")
   const head = get("screen_id").length ? screenHeadOf(get("screen_id")[0]) : ""
   const screen = (NOT_APPLICABLE.test(head) ? "" : head) || lastNavigationStep(get("navigation_path")[0] ?? "")
