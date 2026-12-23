@@ -65,6 +65,8 @@ export const withoutKept = (violations: readonly VerifyViolation[], kept: readon
 export const hasPendingWarning = (l: Pick<IChangeLocation, "warning" | "kept_intent" | "conclusion">): boolean => !!l.warning && !l.kept_intent && l.conclusion !== "not_related"
 import { COUNT_COLLECTIONS, findCountMentionsInText, type CountCollection } from "./count-mentions.js"
 import { removedItems } from "./content-removal.js"
+import { ANSWER_NOT_APPLIED_RULE, answerListsEdits, elementPathsOf, leftUnedited, locationsOfPaths, requiredEdits } from "./answer-edits.js"
+import { formatLocationId } from "./cr-impact.service.js"
 import { OLD_VALUE_LEFT_RULE, checkOldValueLeft } from "./old-value-left.js"
 
 export const valueChanged = (loc: Pick<IChangeLocation, "location_id" | "path">): Mode1Error =>
@@ -514,7 +516,7 @@ export type ContradictionPlan = { kind: "ask"; question: NewContradiction } | { 
 export const planContradictions = (
   cr: Pick<IChangeRequest, "clarifications" | "amendments" | "flag_ids">,
   /** `refs`: mã nhắc trong nhận xét (khoá lưu lại khi hỏi); `at`: path vị trí bị nhận xét (chỉ để nhận ra hệ quả của quyết định cũ). */
-  found: readonly { question: string; refs: readonly string[]; at?: readonly string[]; suggestions?: readonly string[] }[],
+  found: readonly { question: string; refs: readonly string[]; at?: readonly string[]; suggestions?: readonly string[]; suggestion_edits?: readonly (readonly string[])[] }[],
   name: (text: string) => string = (t) => t,
   language: UserLocale = "vi"
 ): ContradictionPlan[] => {
@@ -534,7 +536,7 @@ export const planContradictions = (
   })
   // Câu mới: chống trùng giữa chính chúng (cùng luật C-2); câu bị gộp vào câu trước thì không hỏi lần nữa
   const freshList = [...fresh]
-  const kept = newContradictions(cr, freshList.map((i) => ({ question: found[i].question, suggestions: found[i].suggestions ?? [], refs: found[i].refs })), language, { name, alwaysChoices: true })
+  const kept = newContradictions(cr, freshList.map((i) => ({ question: found[i].question, suggestions: found[i].suggestions ?? [], refs: found[i].refs, suggestion_edits: found[i].suggestion_edits })), language, { name, alwaysChoices: true })
   const byQuestion = new Map(kept.map((k) => [k.question, k]))
   for (const i of freshList) {
     const k = byQuestion.get(found[i].question.trim())
@@ -559,6 +561,7 @@ const askContradictions = async (cr: IChangeRequest, locations: IChangeLocation[
     l.proposal = null
     l.verify = null
     l.redo_count = 0
+    l.redo_reasons = []
   }
   await Promise.all(locations.map((l) => l.save()))
   await regroup(cr)
@@ -569,7 +572,8 @@ const askContradictions = async (cr: IChangeRequest, locations: IChangeLocation[
     answers: [],
     suggestions: questions.map((q) => q.suggestions),
     kinds: questions.map(() => "contradiction" as const),
-    contradiction_refs: questions.map((q) => q.refs ?? [])
+    contradiction_refs: questions.map((q) => q.refs ?? []),
+    suggestion_edits: questions.map((q) => q.suggestion_edits ?? [])
   })
   cr.markModified("clarifications")
   await transitionCr(cr, "awaiting_answers")
@@ -612,6 +616,17 @@ export const autoSubmitHold = (
   return null
 }
 
+/** FLF-555: thêm phần tử C-5 chỉ ra là còn thiếu vào CR (chưa kết luận ⇒ C-4 soạn ở lượt sau, các chỗ khác giữ nguyên). */
+const addLocations = async (cr: IChangeRequest, spine: Spine, locations: readonly IChangeLocation[], paths: readonly string[]): Promise<IChangeLocation[]> => {
+  const have = new Set(locations.map((l) => l.path))
+  const fresh = [...new Set(paths)].filter((p) => !have.has(p))
+  if (!fresh.length) return []
+  const last = locations.reduce((n, l) => Math.max(n, Number(l.location_id.slice(1)) || 0), 0)
+  return ChangeLocation.insertMany(
+    locationsOfPaths(spine, fresh).map((f, i) => ({ projectId: cr.projectId, cr_id: cr.cr_id, location_id: formatLocationId(last + i + 1), ...f, ...(cr.proceed_after_warning ? { kept_intent: true } : {}) }))
+  ) as unknown as Promise<IChangeLocation[]>
+}
+
 export const runVerify = async (cr: IChangeRequest, userId: string): Promise<void> => {
   assertCrStatus(cr, ["proposing", "manual_fix", "ready_to_submit", "verifying"], "verifying")
   await transitionCr(cr, "verifying")
@@ -620,7 +635,7 @@ export const runVerify = async (cr: IChangeRequest, userId: string): Promise<voi
   const record = await spineRepository.get(String(cr.projectId))
   if (!record) throw new ApiError(404, "Không tìm thấy dữ liệu tài liệu của dự án.", spineRepository.SPINE_NOT_FOUND)
   const spine = stripRecord(record)
-  const locations = await ChangeLocation.find({ projectId: cr.projectId, cr_id: cr.cr_id }).sort({ location_id: 1 })
+  const locations: IChangeLocation[] = await ChangeLocation.find({ projectId: cr.projectId, cr_id: cr.cr_id }).sort({ location_id: 1 })
   // FLF-552: chỗ khác của CR có thể vừa đổi / bị bỏ ⇒ tính lại phần danh sách thông báo đi theo bảng
   await syncTableEdits(spine, locations, String(cr.projectId))
   // Sửa tay / "Sửa lại" cũng có thể mang id trùng ⇒ đổi trước khi chạy khô (FLF-307)
@@ -642,6 +657,13 @@ export const runVerify = async (cr: IChangeRequest, userId: string): Promise<voi
   for (const [locId, vs] of checkSpineOps(spine, cr, checked, exempt)) violations.set(locId, [...(violations.get(locId) ?? []), ...vs])
   // FLF-469 (C.1): yêu cầu chính (xoá / thêm cả chức năng) phải thật sự được làm
   for (const [locId, vs] of checkRequestDone(cr, spine, afterAllOps(spine, cr, locations), locations)) violations.set(locId, [...(violations.get(locId) ?? []), ...vs])
+  // FLF-555: đáp án người yêu cầu đã chọn phải được làm đủ - phần tử nó đòi sửa mà còn để nguyên thì chính phần tử đó trượt
+  const required = new Map(requiredEdits(cr, spine).map((r) => [r.path, r.answer]))
+  for (const l of checked) {
+    const answer = required.get(l.path)
+    if (!answer || l.conclusion === null || !leftUnedited(l)) continue
+    violations.set(l.location_id, [...(violations.get(l.location_id) ?? []), { rule: ANSWER_NOT_APPLIED_RULE, message: `Bạn đã chọn "${humanizeText(answer)}" nhưng chỗ này chưa được sửa theo.` }])
+  }
   // C-5 "giữ theo ý mình": lỗi luật BA đã giữ không tính (cờ đỏ thật hiện sau khi ghi)
   for (const l of locations) if (l.kept_violations.length) violations.set(l.location_id, withoutKept(violations.get(l.location_id) ?? [], l.kept_violations))
   // FLF-473 (B14): câu đếm phải khớp số đúng SAU khi ghi cả CR — op đã lỗi thì bỏ qua (checkSpineOps đã báo lỗi thật)
@@ -684,7 +706,7 @@ export const runVerify = async (cr: IChangeRequest, userId: string): Promise<voi
     const contradictionFindings = result.data.findings.filter((f) => f.rule === "contradiction")
     const plans = planContradictions(
       cr,
-      contradictionFindings.map((f) => ({ question: humanizeText(f.message), refs: elementCodes(f.message), suggestions: (f.suggestions ?? []).map(humanizeText),
+      contradictionFindings.map((f) => ({ question: humanizeText(f.message), refs: elementCodes(f.message), suggestions: (f.suggestions ?? []).map(humanizeText), suggestion_edits: f.suggestion_edits,
         at: hitsOf(f.section_id).flatMap((l) => (l.path.includes("[id=") ? [l.path] : []))
       })),
       // FLF-474: so với câu đã lưu (đã đổi mã sang tên) theo độ trùng từ, không nguyên văn
@@ -696,24 +718,59 @@ export const runVerify = async (cr: IChangeRequest, userId: string): Promise<voi
       await askContradictions(cr, locations, toAsk)
       return
     }
+    /**
+     * FLF-555: phần tử còn phải đổi thì nhận xét mới hết: `fix_in` của model, không có thì phần tử nhắc trong câu mà CR chưa sửa,
+     * rồi mới tới vị trí sửa cùng mục. Không bao giờ gắn sang một chỗ sửa khác: chỗ đó soạn lại mấy lần cũng không hết lỗi.
+     * `here` = vị trí của CR, `missing` = phần tử chưa có trong CR.
+     */
+    const placesOf = (f: { section_id: string; message: string; fix_in?: string[] }): { here: IChangeLocation[]; missing: string[] } => {
+      const byPath = new Map(locations.map((l) => [l.path, l]))
+      const touched = new Set(changed.map((l) => l.path))
+      const given = elementPathsOf(spine, f.fix_in ?? [])
+      const mentioned = elementPathsOf(spine, elementCodes(f.message))
+      const untouched = mentioned.filter((p) => !touched.has(p))
+      const paths = given.length ? given : untouched.length ? untouched : mentioned
+      if (!paths.length) return { here: changed.filter((c) => c.section_id === f.section_id), missing: [] }
+      return { here: paths.flatMap((p) => byPath.get(p) ?? []), missing: paths.filter((p) => !byPath.has(p)) }
+    }
+    const pending: { path: string; violation: VerifyViolation }[] = []
     const redoFindings = new Set<(typeof contradictionFindings)[number]>()
     contradictionFindings.forEach((f, i) => {
       const p = plans[i]
       if (p.kind !== "decided") return
-      const targets = hitsOf(f.section_id).filter((l) => !l.manual && l.redo_count < MAX_REDO_PER_LOCATION)
-      if (!targets.length) return
+      const { here, missing } = placesOf(f)
+      // Câu tự gõ / lựa chọn mặc định không kèm danh sách phần tử ⇒ chỗ bị sót được thêm vào CR cho AI xem (một lần)
+      const added = answerListsEdits(cr, p.answer) ? [] : missing
+      const targets = here.filter((l) => changed.includes(l) && !l.manual && l.redo_count < MAX_REDO_PER_LOCATION)
+      if (!targets.length && !added.length) return
       redoFindings.add(f)
       const message = `Mâu thuẫn này đã được quyết: "${p.answer}". Sửa lại cho đúng câu trả lời đó: ${humanizeText(f.message)}`
       for (const l of targets) violations.set(l.location_id, [...(violations.get(l.location_id) ?? []), { rule: DECIDED_CONTRADICTION_RULE, message }])
+      for (const path of added) pending.push({ path, violation: { rule: DECIDED_CONTRADICTION_RULE, message } })
     })
     // FLF-469 (C.2): `request_not_met` = yêu cầu chính chưa được làm ⇒ vi phạm chặn (quay về soạn lại, 2 lần rồi sửa tay),
     // không phải ghi chú vàng. Gắn vào vị trí ghi chú (chỗ đáng lẽ phải làm), không có thì vị trí sửa đầu tiên.
     const notMet = result.data.findings.filter((f) => f.rule === "request_not_met")
-    if (notMet.length) {
-      const holder = changed.find((l) => l.conclusion === "comment") ?? changed[0]
-      for (const f of notMet) violations.set(holder.location_id, [...(violations.get(holder.location_id) ?? []), { rule: "request_not_met", message: `Yêu cầu chính chưa làm: ${humanizeText(f.message)}` }])
+    // FLF-555: model chỉ ra phần tử còn thiếu ⇒ gắn đúng phần tử đó (chưa có trong CR thì thêm vào). Người dùng đã tự quyết chỗ
+    // đó (bỏ / giữ nguyên) thì chỉ còn là ghi chú vàng.
+    const settled = new Set<(typeof notMet)[number]>()
+    for (const f of notMet) {
+      const violation = { rule: "request_not_met", message: `Yêu cầu chính chưa làm: ${humanizeText(f.message)}` }
+      const { here, missing } = f.fix_in?.length ? placesOf(f) : { here: [], missing: [] }
+      const open = here.filter((l) => !l.manual)
+      if (here.length && !open.length && !missing.length) {
+        settled.add(f)
+        continue
+      }
+      for (const path of missing) pending.push({ path, violation })
+      const holders = open.length || missing.length ? open : [changed.find((l) => l.conclusion === "comment") ?? changed[0]]
+      for (const l of holders) violations.set(l.location_id, [...(violations.get(l.location_id) ?? []), violation])
     }
-    for (const f of result.data.findings.filter((x) => x.rule !== "request_not_met" && !redoFindings.has(x))) {
+    for (const l of await addLocations(cr, spine, locations, pending.map((x) => x.path))) {
+      locations.push(l)
+      violations.set(l.location_id, pending.filter((x) => x.path === l.path).map((x) => x.violation))
+    }
+    for (const f of result.data.findings.filter((x) => (x.rule !== "request_not_met" || settled.has(x)) && !redoFindings.has(x))) {
       // Nhận xét gắn vào vị trí sửa cùng section; không khớp section nào thì vị trí sửa đầu tiên (người duyệt vẫn thấy)
       const hit = changed.filter((c) => c.section_id === f.section_id)
       const flag = { rule: f.rule, message: humanizeText(f.message) }
@@ -750,6 +807,8 @@ export const runVerify = async (cr: IChangeRequest, userId: string): Promise<voi
     next = keptIntentFails || failing.some((l) => l.manual || l.redo_count >= MAX_REDO_PER_LOCATION) ? "manual_fix" : "proposing"
     if (next === "proposing") for (const l of failing) l.redo_count += 1
   }
+  // FLF-555: đề xuất soạn lại phải kèm lý do; đạt kiểm rồi thì thôi
+  for (const l of locations) l.redo_reasons = next === "proposing" && failing.includes(l) ? (l.verify?.violations ?? []).map((v) => ({ rule: v.rule, message: v.message })) : failing.includes(l) ? (l.redo_reasons ?? []) : []
   await Promise.all(locations.map((l) => l.save()))
   await transitionCr(cr, next)
   // FLF-337: mức "Chỉ ở mốc chốt" sau baseline — CR qua C-5 (Code + AI không phàn nàn) tự xác nhận, ghi vào bản nháp (C-6 FLF-330).

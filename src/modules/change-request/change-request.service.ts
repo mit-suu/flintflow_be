@@ -186,6 +186,7 @@ export const toDetail = async (cr: IChangeRequest): Promise<ChangeRequestDetail>
           : null,
         manual: l.manual,
         redo_count: l.redo_count,
+        redo_reasons: (l.redo_reasons ?? []).map((v) => ({ rule: v.rule, message: v.message })),
         verify: l.verify
           ? {
               code_ok: l.verify.code_ok,
@@ -451,7 +452,7 @@ export const reviseCr = async (cr: IChangeRequest): Promise<void> => {
   await ChangeGroup.deleteMany({ projectId: cr.projectId, cr_id: cr.cr_id })
   await ChangeLocation.updateMany(
     { projectId: cr.projectId, cr_id: cr.cr_id },
-    { $set: { conclusion: null, reason: null, proposal: null, manual: false, redo_count: 0, verify: null, group_id: null } }
+    { $set: { conclusion: null, reason: null, proposal: null, manual: false, redo_count: 0, redo_reasons: [], verify: null, group_id: null } }
   )
   cr.submitted_at = null
   await transitionCr(cr, "proposing")

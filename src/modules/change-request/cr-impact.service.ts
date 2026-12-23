@@ -24,6 +24,7 @@ import { Mode1Error } from "../import/mode1.errors.js"
 import { loadLayout, titleOfSection } from "../import/gap-report.service.js"
 import { ownerStepOf } from "../spine/section-registry.js"
 import { messageSlotToTable } from "./message-table-sync.js"
+import { locationsOfPaths, requiredEdits } from "./answer-edits.js"
 import { crQueryText } from "./embedding/element-text.js"
 import { vectorCandidates } from "./embedding/vector-search.js"
 import { TransactionRejectedError, planTransaction } from "../spine/op-engine.js"
@@ -119,6 +120,8 @@ ${cr.description}`) : null
   const countAfter = approved ? approved.after : plannedAfterSeed(spine, cr.seed?.ops ?? [])
   if (countAfter) located = mergeFoundLocations(located, countMentionLocations(spine, countAfter))
   // BF §3.2 C-3: đoạn văn giữ nguyên của file gốc nhắc phần tử bị đụng tới ⇒ vị trí "sửa chữ" (không cắt trần số vị trí)
+  // FLF-555: phần tử mà đáp án đã chọn đòi sửa luôn là vị trí, không phụ thuộc đích model nêu
+  located = mergeFoundLocations(located, locationsOfPaths(spine, requiredEdits(cr, spine).map((r) => r.path)))
   const segments = ((await TemplateProfile.findOne({ projectId: cr.projectId }).select("section_segments").lean()) as { section_segments?: SectionSegments[] } | null)?.section_segments ?? []
   // FLF-552: thêm thông báo mới ⇒ chỗ sửa là bảng của file. CR mang sẵn op (lô đã duyệt, bản xem trước) đã nhắm danh sách thì giữ nguyên
   if (segments.length && !approved && !cr.seed?.ops?.length) located = messageSlotToTable(spine, segments, located)
