@@ -152,6 +152,16 @@ describe("FLF-361 mục chức năng sau CR - chỉ sửa đúng phần tử đ�
     expect(texts(patchFunctionOriginal(naTagged, naBefore, naAfter)!)).toEqual(["# Function details", "Validation: Email must be valid."])
   })
 
+  it("file ghi \"Navigation path: N/A\", trigger chỉ có thời điểm: CR sửa thời điểm / thêm đường dẫn ⇒ sửa đúng từng dòng", () => {
+    const lines = [head("Function trigger"), item("Navigation path: N/A"), item("Timing frequency: Every night after the attendance is final.")]
+    const was = functionFieldValues(spine, fnOf({ trigger: "Every night after the attendance is final." }))
+    const patch = (trigger: string) => texts(patchFunctionOriginal(tagFunctionBlocks(lines, was), was, functionFieldValues(spine, fnOf({ trigger })))!)
+    expect(patch("Every hour.")).toEqual(["# Function trigger", "Navigation path: N/A", "Timing frequency: Every hour."])
+    expect(patch("Home > Attendance; Every hour.")).toEqual(["# Function trigger", "Navigation path: Home > Attendance", "Timing frequency: Every hour."])
+    // "; " trong chính câu thời điểm không phải đường dẫn
+    expect(patch("Every hour; on demand.")).toEqual(["# Function trigger", "Navigation path: N/A", "Timing frequency: Every hour; on demand."])
+  })
+
   it("FLF-530: trigger ghép hai dòng, CR thêm đoạn (đường dẫn có \"; \") ⇒ vẫn sửa tại chỗ: đoạn dư dồn vào dòng đầu, dòng cuối giữ đoạn cuối", () => {
     const after = functionFieldValues(spine, fnOf({ trigger: "Login; Home > Attendance; A user enters their credentials and presses Enter." }))
     const t = texts(patchFunctionOriginal(tagged, before, after)!)

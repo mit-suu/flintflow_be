@@ -78,6 +78,14 @@ const newPartFor = (old: string, to: string, part: number): string | null => {
   return part === 0 ? next.slice(0, extra + 1).join(PART_SEPARATOR) : next[part + extra]
 }
 
+/** Dòng "Navigation path: N/A" của file: import không đưa "N/A" vào trigger nên dòng này không mang thẻ. */
+const EMPTY_PATH_LINE = /^(\s*(?:navigation path|đường dẫn điều hướng)\s*:\s*)(?:n\/?a|none|không có|-)\s*$/i
+/** CR thêm đường dẫn vào trigger chỉ có thời điểm ("Home > X; Every night") ⇒ đường dẫn và phần còn lại; không phải ⇒ `null`. */
+const addedPath = (old: string, to: string): { path: string; rest: string } | null => {
+  const [path, ...rest] = partsOf(to)
+  return partsOf(old).length === 1 && rest.length > 0 && /\s(?:>|→)\s/.test(path) ? { path, rest: rest.join(PART_SEPARATOR) } : null
+}
+
 /** Khối chứa chữ `v`: bằng cả khối, bằng phần sau nhãn đầu dòng ("Validation: N/A"), hoặc nằm trong khối (chữ đủ dài). */
 const holds = (blockText: string, value: string): boolean => {
   // không phân biệt hoa thường: model trích viết hoa đầu câu ("The system scans…") phần nằm giữa câu của file ("…2:00 AM the system scans…")
@@ -227,12 +235,18 @@ export const patchFunctionOriginal = (blocks: readonly FunctionOriginalBlock[], 
     }
   }
 
+  // Đường dẫn CR thêm vào đúng dòng "Navigation path: N/A" của file, không dồn vào dòng "Timing frequency"
+  const newTrigger = diffs.get("trigger")?.replaced.get(0)
+  const pathAt = blocks.findIndex((b) => EMPTY_PATH_LINE.test(textOf(b) ?? ""))
+  const added = newTrigger && pathAt >= 0 ? addedPath(before.trigger[0], newTrigger) : null
+
   const out: FunctionOriginalBlock[] = []
   blocks.forEach((b, i) => {
     out.push(...(insertBefore.get(i) ?? []))
     const tags = (b.tags ?? []).filter((t) => changed.has(t.field))
     const text = textOf(b)
-    if (!tags.length || text === null) out.push(b)
+    if (added && i === pathAt) out.push({ ...b, text: text!.replace(EMPTY_PATH_LINE, (_, label: string) => `${label}${added.path}`) } as FunctionOriginalBlock)
+    else if (!tags.length || text === null) out.push(b)
     else {
       let next = text
       for (const t of tags) {
@@ -240,7 +254,7 @@ export const patchFunctionOriginal = (blocks: readonly FunctionOriginalBlock[], 
         const toWhole = diffs.get(t.field)?.replaced.get(t.index)
         if (toWhole === undefined || !whole) continue
         const old = t.part === undefined ? whole : partsOf(whole)[t.part]
-        const to = toWhole === null ? null : t.part === undefined ? toWhole : newPartFor(whole, toWhole, t.part)
+        const to = toWhole === null ? null : t.part === undefined ? (added && t.field === "trigger" ? added.rest : toWhole) : newPartFor(whole, toWhole, t.part)
         next = replaceIn(next, old, to ?? "")
       }
       // khối chỉ còn nhãn ⇒ phần tử đã xoá: bỏ khối (nhãn riêng dòng của file — "Abnormal case:" — là khối khác, vẫn giữ)
