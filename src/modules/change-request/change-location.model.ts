@@ -108,6 +108,8 @@ export interface IChangeLocation extends Document {
   /** Người dùng đã tự quyết chỗ này (giữ nguyên / bỏ, hoặc gõ hướng sửa cho AI soạn lại) — AI không đè lên. */
   manual: boolean
   redo_count: number
+  /** FLF-555: lỗi kiểm khiến AI phải soạn lại đề xuất đang hiện - người dùng thấy vì sao phải đồng ý lại. Đạt kiểm thì xoá. */
+  redo_reasons?: VerifyViolation[]
   verify: LocationVerify | null
   group_id: string | null
   conflict: LocationConflict | null
@@ -157,6 +159,7 @@ const changeLocationSchema = new Schema<IChangeLocation>(
     dropped_proposal: { type: Schema.Types.Mixed, default: null },
     manual: { type: Boolean, default: false },
     redo_count: { type: Number, default: 0, min: 0, max: MAX_REDO_PER_LOCATION },
+    redo_reasons: { type: [new Schema({ rule: String, message: String }, opts)], default: [] },
     verify: {
       type: new Schema(
         {

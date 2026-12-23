@@ -1,7 +1,7 @@
 ---
 skill_id: cr-clarify
 kind: action
-version: 1.14.0
+version: 1.15.0
 description: Mode 1 C-2 - decide whether a change request is clear, has the facts it needs and does not contradict the document; ask questions or return targets for impact search
 provider: anthropic
 aiModel: claude-haiku-5-5
@@ -110,7 +110,7 @@ You never write edits.
    that place too ⇒ add one entry to `contradictions`: `question` quotes **both sides** (what the CR asks, what the
    document says and where - section heading or document code) and asks which applies; `refs` = the codes of the
    elements on both sides; `suggestions` = `"Đổi theo CR và sửa cả chỗ cũ"`, `"Giữ như cũ, không áp dụng phần này của CR"`
-   (reply language) when it asks to change or keep, the candidates for "who" / "how many" (or none). Independent of
+   (reply language) when it asks to change or keep, the candidates for "who" / "how many" (or none); `suggestion_edits` = one list per suggestion, same order, with the codes (no code ⇒ element path) of every existing element whose text must change if it is picked - an element the suggestion keeps as it is, is not listed (`[]` = none). Independent of
    `ambiguous`. **One decision, asked once**: a conflict about the same elements as a question above is decided -
    answered or left empty - even in other words and even though the document still shows the old text (see the
    reference below, also for CRs made from flags and answers pointing to attached material). When the answer is
@@ -146,4 +146,4 @@ When clear: `{ "ambiguous": false, "questions": [], "suggestions": [], "contradi
 
 When the request is unreasonable: `{ "ambiguous": false, "questions": [], "suggestions": [], "contradictions": [], "warnings": [{ "question": "Bỏ bước đăng nhập sẽ làm quy tắc BR-02 (đơn hàng phải do người dùng đã đăng nhập đặt) không còn đúng. Bạn vẫn muốn làm?", "suggestions": ["Vẫn làm", "Bỏ yêu cầu này"] }], "missing_info": [], "targets": { "entity_paths": ["use_cases[id=UC-01]"], "keywords": ["đăng nhập"] } }`
 
-When contradicting (with or without other questions): `{ "ambiguous": false, "questions": [], "suggestions": [], "contradictions": [{ "question": "CR yêu cầu khoá tài khoản sau 3 lần đăng nhập sai, nhưng BR-04 đang ghi \"khoá sau 5 lần\". Áp dụng con số nào?", "suggestions": ["Đổi theo CR và sửa cả chỗ cũ", "Giữ như cũ, không áp dụng phần này của CR"], "refs": ["BR-04"] }], "missing_info": [], "targets": { "entity_paths": ["business_rules[id=BR-04]"], "keywords": ["khoá tài khoản"] } }`
+When contradicting (with or without other questions): `{ "ambiguous": false, "questions": [], "suggestions": [], "contradictions": [{ "question": "CR yêu cầu khoá tài khoản sau 3 lần đăng nhập sai, nhưng BR-04 đang ghi \"khoá sau 5 lần\". Áp dụng con số nào?", "suggestions": ["Đổi theo CR và sửa cả chỗ cũ", "Giữ như cũ, không áp dụng phần này của CR"], "suggestion_edits": [["BR-04"], []], "refs": ["BR-04"] }], "missing_info": [], "targets": { "entity_paths": ["business_rules[id=BR-04]"], "keywords": ["khoá tài khoản"] } }`
