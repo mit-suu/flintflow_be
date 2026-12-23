@@ -31,6 +31,11 @@ export interface CrClarification {
    */
   contradiction_refs?: string[][]
   /**
+   * FLF-555: mã phần tử phải sửa theo từng lựa chọn: `suggestion_edits[câu][lựa chọn]`, song song `suggestions`. Người dùng bấm
+   * lựa chọn nào thì các phần tử đó phải vào CR và được sửa (`answer-edits.ts`). Rỗng = không biết; CR cũ không có.
+   */
+  suggestion_edits?: string[][][]
+  /**
    * FLF-546: người dùng gõ tự do trong ô chat thay cho trả lời từng câu (đổi ý, trả lời gộp, câu mơ hồ). Có thì `answers` để
    * `[]`; vòng vẫn tính là đã trả lời, C-2 đọc chữ này để quyết đi tiếp hay hỏi lại.
    */
@@ -190,6 +195,7 @@ const changeRequestSchema = new Schema<IChangeRequest>(
             warning_questions: { type: [Number], default: [] },
             kinds: { type: [String], default: [] },
             contradiction_refs: { type: [[String]], default: [] },
+            suggestion_edits: { type: [[[String]]], default: [] },
             free_reply: { type: String, maxlength: 5000 }
           },
           opts
